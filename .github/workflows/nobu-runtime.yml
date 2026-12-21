@@ -43,18 +43,37 @@ jobs:
           path: nobu
           persist-credentials: false
 
+      - name: Cache key
+        id: key
+        run: |
+          set -euo pipefail
+          script=$(shasum -a 256 nobu/.github/ios/build-jvm.sh | cut -c1-16)
+          modules=$(echo "$JVM_MODULES" | shasum -a 256 | cut -c1-16)
+          echo "key=jvm-${{ matrix.target }}-$JDK_TAG-${RECIPE_COMMIT:0:12}-$modules-$script" >> "$GITHUB_OUTPUT"
+
+      - name: Restore runtime
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: jvm-out
+          key: ${{ steps.key.outputs.key }}
+
       - name: Boot JDK
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '27'
 
       - name: Build runtime
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           brew install autoconf
           bash -n "$PWD/nobu/.github/ios/build-jvm.sh"
-          ./nobu/.github/ios/build-jvm.sh ${{ matrix.target }} jvm-out 2>&1 | tee jvm-build.log
+          # The recipe looks for its boot JDK at /usr/libexec/java_home unless BOOT_JDK says
+          # where: the runner's own JDKs (25) are too old, so the setup's 27 goes in.
+          BOOT_JDK="$JAVA_HOME" ./nobu/.github/ios/build-jvm.sh ${{ matrix.target }} jvm-out 2>&1 | tee jvm-build.log
 
       - name: Report failure
         if: failure()
