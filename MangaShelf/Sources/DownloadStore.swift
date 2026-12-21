@@ -1,0 +1,327 @@
+//
+//  DownloadStore.swift
+//  MangaShelf
+//
+//  Chapters kept offline: a chapter's pages are fetched once and written into
+//  the app's container, so the reader can show them with no network at all.
+//  What is queued, downloading, downloaded or failed is held here.
+//
+
+import CryptoKit
+import Foundation
+import Observation
+
+enum DownloadError: LocalizedError {
+    case noSource
+    case empty
+    case http(Int)
+    case unreadable
+
+    var errorDescription: String? {
+        switch self {
+        case .noSource:
+            return "The source for this chapter is no longer available."
+        case .empty:
+            return "The chapter has no pages to download."
+        case .http(let status):
+            return "A page answered with status \(status)."
+        case .unreadable:
+            return "A page could not be read as an image."
+        }
+    }
+}
+
+@Observable
+final class DownloadStore {
+    enum State: Equatable {
+        case queued
+        case downloading
+        case downloaded
+        case failed(String)
+    }
+
+    struct Entry: Codable, Identifiable, Hashable {
+        var id: String { key }
+
+        let key: String
+        let mangaID: String
+        let chapterURL: String
+        let chapterName: String
+        let mangaTitle: String
+        let chapterNumber: Double
+        let dateUpload: Date
+        let pageCount: Int
+        let byteCount: Int64
+        let completedAt: Date
+    }
+
+    struct Pending: Identifiable {
+        var id: String { key }
+
+        let key: String
+        let mangaID: String
+        let chapterName: String
+        let mangaTitle: String
+        var state: State
+    }
+
+    private(set) var entries: [Entry] = []
+    private(set) var pending: [Pending] = []
+
+    /// Finds the source a queued chapter belongs to, set by the app store.
+    var sourceLookup: ((String) -> (any MangaSource)?)?
+
+    private let root: URL
+    private let metadataURL: URL
+    private var jobs: [Job] = []
+    private var isRunning = false
+
+    private struct Job {
+        let chapter: Chapter
+        let manga: Manga
+    }
+
+    init(root: URL) {
+        self.root = root
+        metadataURL = root.appendingPathComponent("downloads.json")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        load()
+    }
+
+    // MARK: - What there is
+
+    var totalSize: Int64 {
+        entries.reduce(0) { $0 + $1.byteCount }
+    }
+
+    var summary: String {
+        if entries.isEmpty {
+            return pending.isEmpty ? "None" : "\(pending.count) in progress"
+        }
+
+        let size = ByteCountFormatter.string(fromByteCount: totalSize, countStyle: .file)
+        let chapters = entries.count == 1 ? "1 chapter" : "\(entries.count) chapters"
+        return "\(chapters) · \(size)"
+    }
+
+    func entries(for mangaID: String) -> [Entry] {
+        entries.filter { $0.mangaID == mangaID }
+    }
+
+    func pendingCount(for mangaID: String) -> Int {
+        pending.filter { $0.mangaID == mangaID }.count
+    }
+
+    func state(of chapter: Chapter) -> State? {
+        if entries.contains(where: { $0.key == chapter.id }) { return .downloaded }
+        return pending.first(where: { $0.key == chapter.id })?.state
+    }
+
+    /// Whether a chapter can be asked for now: not downloaded and not waiting.
+    func canDownload(_ chapter: Chapter) -> Bool {
+        guard let state = state(of: chapter) else { return true }
+        if case .failed = state { return true }
+        return false
+    }
+
+    /// A downloaded chapter's pages, read from the container. Nil when there is
+    /// no complete copy.
+    func pages(for chapter: Chapter) -> [PageRef]? {
+        guard let entry = entries.first(where: { $0.key == chapter.id }) else { return nil }
+
+        let folder = folderURL(for: chapter.id)
+        var pages: [PageRef] = []
+
+        for index in 0..<entry.pageCount {
+            let file = folder.appendingPathComponent(Self.fileName(for: index))
+            guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+            pages.append(
+                PageRef(id: "\(chapter.id)|downloaded|\(index)", index: index, kind: .file(file))
+            )
+        }
+
+        return pages
+    }
+
+    // MARK: - Asking for downloads
+
+    func enqueue(_ chapter: Chapter, manga: Manga) {
+        guard canDownload(chapter) else { return }
+
+        let key = chapter.id
+        pending.removeAll { $0.key == key }
+        pending.append(
+            Pending(
+                key: key,
+                mangaID: chapter.mangaID,
+                chapterName: chapter.name,
+                mangaTitle: manga.title,
+                state: .queued
+            )
+        )
+        jobs.append(Job(chapter: chapter, manga: manga))
+        start()
+    }
+
+    func enqueue(chapters: [Chapter], manga: Manga) {
+        for chapter in chapters {
+            enqueue(chapter, manga: manga)
+        }
+    }
+
+    func remove(_ entry: Entry) {
+        entries.removeAll { $0.key == entry.key }
+        try? FileManager.default.removeItem(at: folderURL(for: entry.key))
+        save()
+    }
+
+    /// Removes a download by its chapter, or drops a chapter that is waiting.
+    func remove(key: String) {
+        if let entry = entries.first(where: { $0.key == key }) {
+            remove(entry)
+        } else {
+            jobs.removeAll { $0.chapter.id == key }
+            pending.removeAll { $0.key == key }
+        }
+    }
+
+    // MARK: - The queue
+
+    private func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        Task { @MainActor in
+            await self.run()
+        }
+    }
+
+    @MainActor
+    private func run() async {
+        while !jobs.isEmpty {
+            let job = jobs.removeFirst()
+            await process(job)
+        }
+        isRunning = false
+    }
+
+    @MainActor
+    private func process(_ job: Job) async {
+        let key = job.chapter.id
+        setState(.downloading, for: key)
+
+        do {
+            let entry = try await download(job)
+
+            if pending.contains(where: { $0.key == key }) {
+                entries.append(entry)
+                pending.removeAll { $0.key == key }
+                save()
+            } else {
+                // The chapter was removed while it was downloading.
+                try? FileManager.default.removeItem(at: folderURL(for: key))
+            }
+        } catch {
+            setState(.failed(error.localizedDescription), for: key)
+        }
+    }
+
+    private func setState(_ state: State, for key: String) {
+        guard let index = pending.firstIndex(where: { $0.key == key }) else { return }
+        pending[index].state = state
+    }
+
+    // MARK: - Writing the pages
+
+    @MainActor
+    private func download(_ job: Job) async throws -> Entry {
+        guard let source = sourceLookup?(job.manga.sourceID) else {
+            throw DownloadError.noSource
+        }
+
+        let pages = try await source.pages(for: job.chapter, in: job.manga)
+        guard !pages.isEmpty else { throw DownloadError.empty }
+
+        let folder = folderURL(for: job.chapter.id)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        var byteCount: Int64 = 0
+
+        for (index, page) in pages.enumerated() {
+            let data = try await content(of: page, manga: job.manga, chapter: job.chapter)
+            let file = folder.appendingPathComponent(Self.fileName(for: index))
+            try data.write(to: file, options: .atomic)
+            byteCount += Int64(data.count)
+        }
+
+        return Entry(
+            key: job.chapter.id,
+            mangaID: job.chapter.mangaID,
+            chapterURL: job.chapter.url,
+            chapterName: job.chapter.name,
+            mangaTitle: job.manga.title,
+            chapterNumber: job.chapter.number,
+            dateUpload: job.chapter.dateUpload,
+            pageCount: pages.count,
+            byteCount: byteCount,
+            completedAt: Date()
+        )
+    }
+
+    @MainActor
+    private func content(of page: PageRef, manga: Manga, chapter: Chapter) async throws -> Data {
+        switch page.kind {
+        case .remote(let url):
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw DownloadError.http(http.statusCode)
+            }
+            return data
+
+        case .file(let url):
+            return try Data(contentsOf: url)
+
+        case .hosted(let sourceID, let index, let url, let imageUrl):
+            return try await NobuPageImage.data(
+                sourceID: sourceID,
+                index: index,
+                url: url,
+                imageUrl: imageUrl
+            )
+
+        case .generated:
+            let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+            guard let data = image.pngData() else { throw DownloadError.unreadable }
+            return data
+        }
+    }
+
+    // MARK: - Files
+
+    private static func fileName(for index: Int) -> String {
+        String(format: "%04d.img", index)
+    }
+
+    private func folderURL(for key: String) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent(name, isDirectory: true)
+    }
+
+    // MARK: - Persistence
+
+    private func load() {
+        guard let data = try? Data(contentsOf: metadataURL),
+              let saved = try? JSONDecoder().decode([Entry].self, from: data)
+        else { return }
+
+        entries = saved.filter {
+            FileManager.default.fileExists(atPath: folderURL(for: $0.key).path)
+        }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? data.write(to: metadataURL, options: .atomic)
+    }
+}

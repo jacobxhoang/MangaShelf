@@ -1,0 +1,236 @@
+//
+//  ExtensionStore.swift
+//  MangaShelf
+//
+//  Imported extension packages, kept in the app's container next to their
+//  parsed metadata.
+//
+
+import Foundation
+import Observation
+import WebKit
+
+/// The browser user agent the app's web views and bot checks wear.
+let nobuBrowserUserAgent =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+struct InstalledExtension: Identifiable, Hashable, Codable {
+    var id: String { packageName }
+
+    let packageName: String
+    let displayName: String
+    let versionName: String
+    let versionCode: Int
+    let extensionLib: String?
+    let sourceClasses: [String]
+    let hasDex: Bool
+    let isSigned: Bool
+    let fileName: String
+    let importedAt: Date
+
+    var fileNameOnDisk: String { fileName }
+}
+
+@Observable
+final class ExtensionStore {
+    /// The one the app's web views and the extension runtime share: the cookies a
+    /// Cloudflare check sets live here, apart from the list of imported packages.
+    static let shared: ExtensionStore = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return ExtensionStore(
+            root: base.appendingPathComponent("MangaShelf", isDirectory: true)
+                .appendingPathComponent("Extensions", isDirectory: true)
+        )
+    }()
+
+    let userAgent = nobuBrowserUserAgent
+
+    private(set) var extensions: [InstalledExtension] = []
+    private(set) var lastError: String?
+
+    private let root: URL
+    private let metadataURL: URL
+
+    init(root: URL) {
+        self.root = root
+        metadataURL = root.appendingPathComponent("extensions.json")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        load()
+    }
+
+    /// The package file for an extension, for reading its icon or size.
+    func packageURL(for `extension`: InstalledExtension) -> URL {
+        root.appendingPathComponent(`extension`.fileName)
+    }
+
+    func iconData(for `extension`: InstalledExtension) -> Data? {
+        try? Data(contentsOf: iconURL(for: `extension`))
+    }
+
+    private func iconURL(for `extension`: InstalledExtension) -> URL {
+        root.appendingPathComponent(`extension`.fileName).appendingPathExtension("png")
+    }
+
+    func sizeDescription(for `extension`: InstalledExtension) -> String {
+        let url = packageURL(for: `extension`)
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+
+    func install(fileURL: URL) throws -> InstalledExtension {
+        let scoped = fileURL.startAccessingSecurityScopedResource()
+        defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
+
+        let data = try Data(contentsOf: fileURL)
+        let fileExtension = fileURL.pathExtension.isEmpty ? "apk" : fileURL.pathExtension.lowercased()
+        return try install(data: data, fileExtension: fileExtension)
+    }
+
+    /// Installs a package already in memory — a download, or a file picked earlier.
+    func install(data: Data, fileExtension: String = "apk") throws -> InstalledExtension {
+        let info = try ExtensionPackage.read(data: data)
+
+        let fileName = "\(info.packageName).\(fileExtension.isEmpty ? "apk" : fileExtension)"
+        let target = root.appendingPathComponent(fileName)
+        try? FileManager.default.removeItem(at: target)
+        try data.write(to: target, options: .atomic)
+
+        let installed = InstalledExtension(
+            packageName: info.packageName,
+            displayName: info.displayName,
+            versionName: info.versionName,
+            versionCode: info.versionCode,
+            extensionLib: info.extensionLib,
+            sourceClasses: info.sourceClasses,
+            hasDex: info.hasDex,
+            isSigned: info.isSigned,
+            fileName: fileName,
+            importedAt: Date()
+        )
+
+        extensions.removeAll { $0.packageName == installed.packageName }
+        extensions.insert(installed, at: 0)
+        extensions.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        lastError = nil
+
+        // The icon is written out once, so listing does not re-read a whole package.
+        let iconTarget = iconURL(for: installed)
+        if let icon = info.iconPNG {
+            try? icon.write(to: iconTarget, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: iconTarget)
+        }
+
+        save()
+
+        return installed
+    }
+
+    func remove(_ `extension`: InstalledExtension) {
+        try? FileManager.default.removeItem(at: packageURL(for: `extension`))
+        try? FileManager.default.removeItem(at: iconURL(for: `extension`))
+        extensions.removeAll { $0.packageName == `extension`.packageName }
+        save()
+    }
+
+    func removeAll() {
+        for item in extensions {
+            try? FileManager.default.removeItem(at: packageURL(for: item))
+            try? FileManager.default.removeItem(at: iconURL(for: item))
+        }
+        extensions.removeAll()
+        save()
+    }
+
+    // MARK: - Cookies
+
+    /// The cookies the app's web views hold for a URL.
+    func webViewCookies(for url: URL) async -> [HTTPCookie] {
+        let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+                continuation.resume(returning: cookies)
+            }
+        }
+        guard let host = url.host?.lowercased() else { return [] }
+        let path = url.path.isEmpty ? "/" : url.path
+        return all.filter { cookie in
+            let domain = cookie.domain.lowercased()
+            let bare = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+            let hostMatches = bare.isEmpty || host == bare || host.hasSuffix("." + bare)
+            let cookiePath = cookie.path.isEmpty ? "/" : cookie.path
+            let pathMatches = cookiePath == "/" || path.hasPrefix(cookiePath)
+            return hostMatches && pathMatches
+        }
+    }
+
+    /// The cookies the app's own requests hold for a URL.
+    func hostCookies(for url: URL) async -> [HTTPCookie] {
+        HTTPCookieStorage.shared.cookies(for: url) ?? []
+    }
+
+    /// Hands the cookies a web view got to the app's own requests and to the Nobu host's
+    /// extensions, which need a site's clearance (Cloudflare's) for their own requests.
+    func passCookiesToHost(_ cookies: [HTTPCookie], for url: URL) async throws {
+        if ExtensionRuntime.shared.isBundled {
+            let payload = cookies.map(Self.json(for:))
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let list = String(bytes: data, encoding: .utf8) ?? "[]"
+            let _: Int = try await ExtensionRuntime.shared.call(
+                "setCookies",
+                ["url": url.absoluteString, "cookies": list]
+            )
+        }
+        for cookie in cookies {
+            HTTPCookieStorage.shared.setCookie(cookie)
+        }
+    }
+
+    /// Takes a site's old clearance away, so a web view's check gets a new one.
+    func removeClearance(for url: URL) async {
+        for cookie in await webViewCookies(for: url) where cookie.isSiteClearance {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.default().httpCookieStore.delete(cookie) { continuation.resume() }
+            }
+        }
+    }
+
+    /// A cookie as the extension host's web view takes it.
+    static func json(for cookie: HTTPCookie) -> [String: Any] {
+        var json: [String: Any] = [
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": cookie.domain,
+            "path": cookie.path.isEmpty ? "/" : cookie.path,
+            "secure": cookie.isSecure,
+            "httpOnly": cookie.isHTTPOnly,
+        ]
+        if let expires = cookie.expiresDate {
+            json["expiresAt"] = Int64(expires.timeIntervalSince1970 * 1000)
+        }
+        return json
+    }
+
+    // MARK: - Persistence
+
+    private struct Payload: Codable {
+        var extensions: [InstalledExtension]
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: metadataURL),
+              let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
+            return
+        }
+
+        // Drop entries whose file went away.
+        extensions = payload.extensions.filter {
+            FileManager.default.fileExists(atPath: packageURL(for: $0).path)
+        }
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(Payload(extensions: extensions)) else { return }
+        try? data.write(to: metadataURL, options: .atomic)
+    }
+}

@@ -1,0 +1,177 @@
+name: Nobu runtime
+
+# Builds what the app needs to run extensions the way Nobuyomi does (see NOBU-RUNTIME.md):
+#   jvm   OpenJDK's iOS port (Zero interpreter) as static libraries + java.home, by Nobuyomi's recipe
+#   host  the extension host's JARs, from Nobuyomi's ExtensionHost (with its Suwayomi-Server submodule)
+#   ipa   an unsigned IPA with the two linked and bundled: extensions run out of the box
+# The jvm and host jobs also run on their own, for a simulator build that keeps the runtime out.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NOBU_REPO: Shojoian/Nobu
+  NOBU_COMMIT: a269ccbd5856e0f167a5b39f3316595744ac4728
+  # The recipe and OpenJDK tag Nobuyomi v0.9.2 builds with.
+  RECIPE_COMMIT: 3419b7a39841edbccdf58ba0a301340d76e73f6d
+  JDK_TAG: jdk-27.0.1.1-ga
+  JVM_MODULES: java.base java.logging java.management jdk.unsupported java.xml jdk.zipfs jdk.charsets jdk.localedata
+  SUPPORT_SHA256: 5793dd8700612fe0c5a1cbbfb280464167aea5944b3c01f32b340542976e9440
+  LIBFFI_SHA256: f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc
+
+jobs:
+  jvm:
+    name: Java runtime (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ios-device, ios-simulator]
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out Nobuyomi
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.NOBU_REPO }}
+          ref: ${{ env.NOBU_COMMIT }}
+          path: nobu
+          persist-credentials: false
+
+      - name: Boot JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+
+      - name: Build runtime
+        run: |
+          set -euo pipefail
+          brew install autoconf
+          bash -n "$PWD/nobu/.github/ios/build-jvm.sh"
+          ./nobu/.github/ios/build-jvm.sh ${{ matrix.target }} jvm-out 2>&1 | tee jvm-build.log
+
+      - name: Report failure
+        if: failure()
+        run: |
+          [ -f jvm-build.log ] || exit 0
+          { grep -nE "error|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" jvm-build.log | tail -8; tail -4 jvm-build.log; } |
+            while IFS= read -r line; do echo "::error title=jvm ${{ matrix.target }}::${line:0:1000}"; done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jvm-${{ matrix.target }}
+          path: jvm-out/jvm-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  host:
+    name: Extension host
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out Nobuyomi
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.NOBU_REPO }}
+          ref: ${{ env.NOBU_COMMIT }}
+          path: nobu
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build host JARs
+        working-directory: nobu/ExtensionHost
+        run: ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log
+
+      - name: Report failure
+        if: failure()
+        run: |
+          [ -f host-build.log ] || exit 0
+          { grep -nE "error|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -8; tail -4 host-build.log; } |
+            while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: host-jars
+          path: nobu/ExtensionHost/host/build/ios-runtime/*.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  ipa:
+    name: Unsigned IPA with the runtime
+    needs: [jvm, host]
+    if: ${{ !cancelled() && needs.host.result == 'success' && needs.jvm.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: jvm-ios-device
+          path: artifacts
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: host-jars
+          path: artifacts/host-jars
+
+      - name: Prepare the runtime
+        run: |
+          set -euo pipefail
+          jvm="$RUNNER_TEMP/jvm"
+          mkdir -p "$jvm" runtime/app
+          tar xzf artifacts/jvm-ios-device.tar.gz -C "$jvm"
+          # java.home (~12,000 files) ships as one Apple Archive that the app unpacks on first
+          # launch: on-device signers sign every file in the app and crash on that many. The
+          # host's JARs stay as files in MangaShelf.app/Runtime/app.
+          aa archive -d "$jvm/lib" -o runtime/java-home.aar
+          cp artifacts/host-jars/*.jar runtime/app/
+          # Links the VM into the app. -export_dynamic keeps its symbols findable with dlsym (the
+          # app looks up JNI_CreateJavaVM; the VM looks up its natives), so they mustn't be stripped.
+          s="$jvm/static"
+          {
+            # Every static library the runtime ships: the VM, the JDK's natives and libffi.
+            printf 'OTHER_LDFLAGS = $(inherited)'
+            for f in "$s"/*.a; do printf ' -force_load %s' "$f"; done
+            printf ' -Wl,-export_dynamic -lz -lc++ -framework Security -framework SystemConfiguration -framework JavaScriptCore\n'
+            echo 'STRIP_STYLE = non-global'
+            echo 'DEAD_CODE_STRIPPING = NO'
+          } > "$RUNNER_TEMP/runtime.xcconfig"
+          cat "$RUNNER_TEMP/runtime.xcconfig"
+          du -sh runtime
+
+      - name: Build the IPA
+        env:
+          RUNTIME_XCCONFIG: ${{ runner.temp }}/runtime.xcconfig
+          RUNTIME_DIR: ${{ github.workspace }}/runtime
+        run: .github/ios/build-ipa.sh build/ipa 2>&1 | tee ipa-build.log
+
+      - name: Report failure
+        if: failure()
+        run: |
+          [ -f ipa-build.log ] || exit 0
+          {
+            grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol" ipa-build.log | sort -u | head -20 || true
+            tail -15 ipa-build.log
+          } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mangashelf-ipa
+          path: build/ipa/MangaShelf-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

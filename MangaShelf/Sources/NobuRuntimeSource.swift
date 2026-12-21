@@ -1,0 +1,292 @@
+//
+//  NobuRuntimeSource.swift
+//  MangaShelf
+//
+//  A source run by the Nobu host: the extension's own Kotlin code on the JVM
+//  embedded in the app (ExtensionRuntime/), the way Mihon runs it on Android.
+//  Every call is one of the host's methods, JSON in and JSON out (HostApi).
+//
+
+import Foundation
+
+// MARK: - The host's answers
+
+// The JSON the host sends back (ExtensionHost's Dto.kt and ExtensionRegistry.kt).
+// Keep these in step with those files: new fields are optional, existing ones stay.
+
+nonisolated enum NobuKind: String, Codable, Sendable {
+    case manga = "MANGA"
+    case anime = "ANIME"
+}
+
+/// One source an installed extension provides (SourceDto).
+nonisolated struct NobuSourceInfo: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let lang: String
+    let kind: NobuKind
+    let packageName: String
+    let supportsLatest: Bool
+    let baseUrl: String?
+    /// Headers for loading covers (Referer, user agent).
+    let headers: [String: String]?
+    /// Its chapters are text.
+    let novel: Bool?
+}
+
+/// An extension the host installed (ExtensionRegistry's InstalledExtension).
+nonisolated struct NobuInstalled: Codable, Sendable, Hashable, Identifiable {
+    var id: String { packageName }
+
+    let packageName: String
+    let name: String
+    let kind: NobuKind
+    let versionName: String
+    let versionCode: Int64
+    let libVersion: Double
+    let sourceClassNames: [String]
+    let repoBaseUrl: String?
+    let nsfw: Bool
+}
+
+/// A title as listed in browse and search (EntryDto).
+nonisolated struct NobuEntry: Codable, Sendable, Hashable {
+    let url: String
+    let title: String
+    let thumbnailUrl: String?
+    let author: String?
+    let artist: String?
+    let description: String?
+    let genres: [String]
+    let status: Int
+    let initialized: Bool
+    /// Data the extension keeps with the title; passed back unchanged.
+    let memo: String?
+}
+
+nonisolated struct NobuEntriesPage: Codable, Sendable {
+    let entries: [NobuEntry]
+    let hasNextPage: Bool
+
+    /// One entry that can't be read is left out instead of failing the whole page.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var list = try container.nestedUnkeyedContainer(forKey: .entries)
+        var entries: [NobuEntry] = []
+        while !list.isAtEnd {
+            if let entry = try? list.decode(NobuEntry.self) {
+                entries.append(entry)
+            } else if (try? list.decode(Skipped.self)) == nil {
+                break
+            }
+        }
+        self.entries = entries
+        hasNextPage = try container.decodeIfPresent(Bool.self, forKey: .hasNextPage) ?? false
+    }
+
+    /// Reads any one value, to step past an entry that didn't decode.
+    private nonisolated struct Skipped: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+}
+
+/// A chapter (ItemDto).
+nonisolated struct NobuItem: Codable, Sendable, Hashable {
+    let url: String
+    let name: String
+    let number: Double
+    let dateUpload: Int64
+    let scanlator: String?
+    let summary: String?
+    let previewUrl: String?
+    let memo: String?
+}
+
+/// A page of a chapter (PageDto). `url` and `imageUrl` are opaque: passed back unchanged.
+nonisolated struct NobuPage: Codable, Sendable, Hashable {
+    let index: Int
+    let url: String
+    let imageUrl: String?
+    let headers: [String: String]?
+}
+
+/// A page image the host downloaded into its cache; the app reads the file directly.
+nonisolated struct NobuImage: Codable, Sendable {
+    let path: String
+    let contentType: String?
+    let size: Int64
+}
+
+/// Reads a list one item at a time, leaving out one that can't be read instead of failing all.
+nonisolated struct NobuList<Item: Decodable>: Decodable {
+    let items: [Item]
+
+    init(from decoder: any Decoder) throws {
+        var list = try decoder.unkeyedContainer()
+        var items: [Item] = []
+        while !list.isAtEnd {
+            if let item = try? list.decode(Item.self) {
+                items.append(item)
+            } else if (try? list.decode(Skipped.self)) == nil {
+                break
+            }
+        }
+        self.items = items
+    }
+
+    private nonisolated struct Skipped: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+}
+
+// MARK: - Calling the host
+
+/// Calls one of the host's methods for a source. A site that is busy, or that answers with a
+/// browser check, is asked once more: by itself for a busy site, after the check is passed in a
+/// web view for a challenge.
+nonisolated func nobuSourceCall<Result: Decodable>(
+    _ method: String,
+    _ params: [String: String]
+) async throws -> Result {
+    do {
+        return try await ExtensionRuntime.shared.call(method, params)
+    } catch let ExtensionRuntime.RuntimeError.host(message, type)
+        where ExtensionFailure(message: message, type: type).isTransient {
+        let busy = ExtensionFailure(message: message, type: type) == .http(429)
+        try await Task.sleep(for: .seconds(busy ? 3 : 1.5))
+        return try await ExtensionRuntime.shared.call(method, params)
+    } catch let ExtensionRuntime.RuntimeError.cloudflare(url, message) {
+        var passed = await CloudflareSolver.shared.solve(url)
+        if !passed { passed = await CloudflarePrompt.shared.ask(url) }
+        guard passed else { throw ExtensionRuntime.RuntimeError.cloudflare(url: url, message: message) }
+        return try await ExtensionRuntime.shared.call(method, params)
+    }
+}
+
+/// Downloads one page through the extension on the host: its client, headers, cookies and any
+/// unscrambling, as Mihon does. The host writes the image into its cache; this returns its bytes.
+enum NobuPageImage {
+    nonisolated static func data(sourceID: String, index: Int, url: String, imageUrl: String?) async throws -> Data {
+        var params = ["source": sourceID, "index": String(index), "url": url]
+        if let imageUrl, !imageUrl.isEmpty { params["imageUrl"] = imageUrl }
+        let image: NobuImage = try await nobuSourceCall("image", params)
+        return try Data(contentsOf: URL(fileURLWithPath: image.path))
+    }
+}
+
+// MARK: - The source
+
+/// An installed extension's source, run by the Nobu host.
+final class NobuRuntimeSource: MangaSource {
+    let id: String
+    let name: String
+    let summary: String
+    let symbol = "shippingbox"
+
+    private let info: NobuSourceInfo
+
+    /// What the host calls `source`: its own id for the source.
+    var sourceID: String { info.id }
+    var packageName: String { info.packageName }
+
+    init(info: NobuSourceInfo) {
+        self.info = info
+        id = "nobu:\(info.id)"
+        name = info.name
+        summary = info.novel == true ? "Novel extension on the Nobu runtime" : "Mihon extension on the Nobu runtime"
+    }
+
+    // MARK: - MangaSource
+
+    func popular() async throws -> [Manga] {
+        let page: NobuEntriesPage = try await sourceCall("popular", ["page": "1"])
+        return mangas(from: page)
+    }
+
+    func search(_ query: String) async throws -> [Manga] {
+        let page: NobuEntriesPage = try await sourceCall("search", ["page": "1", "query": query])
+        return mangas(from: page)
+    }
+
+    func chapters(for manga: Manga) async throws -> [Chapter] {
+        var params = ["url": manga.url, "title": manga.title]
+        if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        let items: NobuList<NobuItem> = try await sourceCall("chapters", params)
+        return items.items.compactMap { item in
+            guard !item.url.isEmpty else { return nil }
+            return Chapter(
+                mangaID: manga.id,
+                url: item.url,
+                name: item.name.isEmpty ? "Chapter" : item.name,
+                number: item.number.isFinite ? item.number : -1,
+                dateUpload: item.dateUpload > 0
+                    ? Date(timeIntervalSince1970: TimeInterval(item.dateUpload) / 1000)
+                    : Date(),
+                scanlator: item.scanlator?.isEmpty == false ? item.scanlator : nil,
+                memo: item.memo?.isEmpty == false ? item.memo : nil
+            )
+        }
+    }
+
+    func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef] {
+        // The whole chapter goes along, as Mihon hands it to the extension: sources pick a
+        // scanlation group's pages by its scanlator, and keep data in its memo.
+        var params = [
+            "url": chapter.url,
+            "name": chapter.name,
+            "number": String(chapter.number),
+            "dateUpload": String(Int64(chapter.dateUpload.timeIntervalSince1970 * 1000)),
+        ]
+        if let scanlator = chapter.scanlator, !scanlator.isEmpty { params["scanlator"] = scanlator }
+        if let memo = chapter.memo, !memo.isEmpty { params["memo"] = memo }
+
+        let list: NobuList<NobuPage> = try await sourceCall("pages", params)
+        return list.items.map { page in
+            PageRef(
+                id: "\(chapter.id)|\(page.index)",
+                index: page.index,
+                kind: .hosted(sourceID: info.id, index: page.index, url: page.url, imageUrl: page.imageUrl)
+            )
+        }
+    }
+
+    // MARK: - Asking the host
+
+    private func sourceCall<Result: Decodable>(_ method: String, _ params: [String: String] = [:]) async throws -> Result {
+        var body = params
+        body["source"] = info.id
+        return try await nobuSourceCall(method, body)
+    }
+
+    private func mangas(from page: NobuEntriesPage) -> [Manga] {
+        page.entries.compactMap { entry in
+            guard !entry.url.isEmpty else { return nil }
+
+            let status: Manga.Status
+            switch entry.status {
+            case 1: status = .ongoing
+            case 2: status = .completed
+            case 6: status = .hiatus
+            default: status = .unknown
+            }
+
+            var manga = Manga(
+                sourceID: id,
+                url: entry.url,
+                title: entry.title.isEmpty ? entry.url : entry.title,
+                author: entry.author ?? "",
+                artist: entry.artist ?? "",
+                summary: entry.description ?? "",
+                genres: entry.genres,
+                status: status,
+                coverSeed: abs(entry.url.hashValue % 1000)
+            )
+            if let thumbnail = entry.thumbnailUrl, !thumbnail.isEmpty, let link = URL(string: thumbnail) {
+                manga.thumbnailURL = link
+            }
+            // Passed back with the next calls: extension-lib 1.6 sources keep data in it.
+            if let memo = entry.memo, !memo.isEmpty { manga.memo = memo }
+            return manga
+        }
+    }
+}

@@ -7,9 +7,12 @@ import SwiftUI
 
 @main
 struct MangaShelfApp: App {
+    @State private var store = AppStore()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environment(store)
         }
     }
 }

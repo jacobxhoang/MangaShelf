@@ -1,0 +1,663 @@
+//
+//  ReaderView.swift
+//  MangaShelf
+//
+
+import SwiftUI
+import UIKit
+
+/// One screenful of a chapter: a page on its own, or two side by side.
+private struct ReaderSpread: Identifiable {
+    let id: String
+    let pages: [PageRef]
+}
+
+struct ReaderView: View {
+    let manga: Manga
+    let chapter: Chapter
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var pages: [PageRef] = []
+    @State private var currentPageID: String?
+    @State private var mode: ReadingMode = .pagedLTR
+    @State private var doublePage = false
+    @State private var showChrome = true
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var preload: Task<Void, Never>?
+
+    /// Width over height of a page's image, once it has loaded.
+    @State private var aspect: [String: CGFloat] = [:]
+    @State private var isZoomed = false
+    @State private var viewSize: CGSize = .zero
+
+    private var orderedPages: [PageRef] {
+        mode == .pagedRTL ? Array(pages.reversed()) : pages
+    }
+
+    /// The pages as they are shown: two side by side in double-page mode, with
+    /// a wide page kept on its own.
+    private var spreads: [ReaderSpread] {
+        let ordered = orderedPages
+        guard doublePage, mode.isPaged else {
+            return ordered.map { ReaderSpread(id: $0.id, pages: [$0]) }
+        }
+
+        var result: [ReaderSpread] = []
+        var index = 0
+        while index < ordered.count {
+            let first = ordered[index]
+            guard index + 1 < ordered.count else {
+                result.append(ReaderSpread(id: first.id, pages: [first]))
+                break
+            }
+            let second = ordered[index + 1]
+            if isWide(first) || isWide(second) {
+                result.append(ReaderSpread(id: first.id, pages: [first]))
+                index += 1
+            } else {
+                result.append(ReaderSpread(id: first.id, pages: [first, second]))
+                index += 2
+            }
+        }
+        return result
+    }
+
+    private func isWide(_ page: PageRef) -> Bool {
+        guard let ratio = aspect[page.id] else { return false }
+        return ratio > 1.05
+    }
+
+    private var currentSpreadIndex: Int {
+        guard let currentPageID,
+              let index = spreads.firstIndex(where: { $0.pages.contains { $0.id == currentPageID } })
+        else { return 0 }
+        return index
+    }
+
+    private var currentSpread: ReaderSpread? {
+        guard !spreads.isEmpty else { return nil }
+        return spreads.indices.contains(currentSpreadIndex) ? spreads[currentSpreadIndex] : spreads.first
+    }
+
+    private var currentIndex: Int {
+        guard let currentPageID,
+              let index = pages.firstIndex(where: { $0.id == currentPageID })
+        else { return 0 }
+        return index
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            content
+                .ignoresSafeArea()
+
+            if isLoading {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+            }
+
+            if let errorMessage {
+                VStack(spacing: 14) {
+                    Text(errorMessage)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                    Button("Close") { close() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+            }
+
+            if showChrome && !isLoading {
+                chrome
+            }
+        }
+        .statusBarHidden(!showChrome)
+        .background(
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { viewSize = geometry.size }
+                    .onChange(of: geometry.size) { _, size in
+                        viewSize = size
+                    }
+            }
+        )
+        .task { await load() }
+        .onChange(of: currentPageID) { _, _ in
+            handlePageChange()
+        }
+        .onChange(of: mode) { _, _ in
+            normalizePosition()
+            saveProgress()
+        }
+        .onChange(of: doublePage) { _, isOn in
+            normalizePosition()
+            if isOn {
+                Task { await loadAspects() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                saveProgress()
+            }
+        }
+        .onDisappear {
+            preload?.cancel()
+            saveProgress()
+            rememberMode()
+        }
+    }
+
+    // MARK: - Content
+
+    @ViewBuilder
+    private var content: some View {
+        switch mode {
+        case .webtoon:
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 4) {
+                    ForEach(pages) { page in
+                        WebtoonPageView(manga: manga, chapter: chapter, page: page) {
+                            toggleChrome()
+                        }
+                        .id(page.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollPosition(id: $currentPageID, anchor: .top)
+            .scrollIndicators(.hidden)
+
+        case .pagedLTR, .pagedRTL:
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(spreads) { spread in
+                            PagedSpreadView(
+                                manga: manga,
+                                chapter: chapter,
+                                pages: spread.pages,
+                                reversed: mode == .pagedRTL,
+                                onTap: { fraction in handleTap(fraction) },
+                                onZoom: { zoomed in isZoomed = zoomed },
+                                onAspect: { id, ratio in aspect[id] = ratio }
+                            )
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(spread.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: spreadBinding)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(isZoomed)
+                .onChange(of: viewSize) { _, _ in
+                    // After a rotation, back to the page being read.
+                    if let spread = currentSpread {
+                        proxy.scrollTo(spread.id, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Chrome
+
+    private var chrome: some View {
+        VStack {
+            topBar
+            Spacer()
+            bottomBar
+        }
+        .transition(.opacity)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                close()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(manga.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(chapter.name)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Menu {
+                Picker("Reading mode", selection: $mode) {
+                    ForEach(ReadingMode.allCases) { option in
+                        Label(option.title, systemImage: option.symbol).tag(option)
+                    }
+                }
+                Divider()
+                Toggle("Double page", isOn: $doublePage)
+                Divider()
+                Button("Use as default", systemImage: "pin") {
+                    rememberMode()
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, Space.edge)
+        .padding(.vertical, Space.tight)
+        .background(.black.opacity(0.55))
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Text("\(currentIndex + 1)")
+                    .monospacedDigit()
+                Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                Text("\(pages.count)")
+                    .monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.white)
+
+            HStack(spacing: 6) {
+                Image(systemName: mode.symbol)
+                Text(mode.title)
+                if doublePage && mode.isPaged {
+                    Text("· Double page")
+                }
+                Spacer()
+                Text("Tap the edges to turn pages")
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .font(.caption2)
+            .foregroundStyle(.white.opacity(0.8))
+        }
+        .padding(.horizontal, Space.edge)
+        .padding(.top, Space.tight)
+        .padding(.bottom, Space.inline)
+        .background(.black.opacity(0.55))
+    }
+
+    private var pageBinding: Binding<Double> {
+        Binding(
+            get: { Double(min(max(currentIndex + 1, 1), max(pages.count, 1))) },
+            set: { value in
+                guard !pages.isEmpty else { return }
+                let index = min(max(Int(value.rounded()) - 1, 0), pages.count - 1)
+                guard pages.indices.contains(index) else { return }
+                currentPageID = pages[index].id
+            }
+        )
+    }
+
+    /// The pager's position, kept by page and mapped onto the spread it is in.
+    private var spreadBinding: Binding<String?> {
+        Binding(
+            get: { currentSpread?.id },
+            set: { newValue in
+                guard let newValue,
+                      let spread = spreads.first(where: { $0.id == newValue }),
+                      let first = spread.pages.first
+                else { return }
+                currentPageID = first.id
+            }
+        )
+    }
+
+    // MARK: - Actions
+
+    private func toggleChrome() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            showChrome.toggle()
+        }
+    }
+
+    private func handleTap(_ fraction: CGFloat) {
+        if fraction < 0.32 {
+            turnSpread(by: -1)
+        } else if fraction > 0.68 {
+            turnSpread(by: 1)
+        } else {
+            toggleChrome()
+        }
+    }
+
+    private func turnSpread(by delta: Int) {
+        guard !spreads.isEmpty else { return }
+        let target = currentSpreadIndex + delta
+        guard spreads.indices.contains(target),
+              let first = spreads[target].pages.first
+        else { return }
+
+        withAnimation(.easeInOut(duration: 0.22)) {
+            currentPageID = first.id
+        }
+    }
+
+    private func normalizePosition() {
+        guard let first = currentSpread?.pages.first else { return }
+        if currentPageID != nil {
+            currentPageID = first.id
+        }
+    }
+
+    private func handlePageChange() {
+        guard !pages.isEmpty else { return }
+        store.updateProgress(
+            manga: manga,
+            chapter: chapter,
+            page: currentIndex,
+            total: pages.count
+        )
+        preloadUpcoming()
+    }
+
+    /// Loads the pages the reader will show next — the two spreads after the
+    /// one on screen — so turning the page finds them already in hand.
+    private func preloadUpcoming() {
+        preload?.cancel()
+        let ordered = spreads
+        let start = currentSpreadIndex + 1
+        guard start < ordered.count else { return }
+        let upcoming = ordered[start..<min(start + 2, ordered.count)].flatMap(\.pages)
+        guard !upcoming.isEmpty else { return }
+
+        let manga = self.manga
+        let chapter = self.chapter
+        preload = Task(priority: .utility) {
+            await ImageStore.shared.prefetch(pages: upcoming, manga: manga, chapter: chapter)
+        }
+    }
+
+    private func saveProgress() {
+        guard !pages.isEmpty else { return }
+        store.updateProgress(
+            manga: manga,
+            chapter: chapter,
+            page: currentIndex,
+            total: pages.count
+        )
+    }
+
+    private func rememberMode() {
+        store.settings.readingMode = mode
+        store.settings.doublePage = doublePage
+        store.save()
+    }
+
+    private func close() {
+        saveProgress()
+        rememberMode()
+        dismiss()
+    }
+
+    // MARK: - Loading
+
+    private func load() async {
+        guard pages.isEmpty else { return }
+
+        mode = store.settings.readingMode
+        doublePage = store.settings.doublePage
+
+        // A downloaded chapter is read from the container, with no network.
+        if let downloaded = store.downloads.pages(for: chapter) {
+            pages = downloaded
+        } else if let source = store.source(id: manga.sourceID) {
+            do {
+                pages = try await source.pages(for: chapter, in: manga)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+
+        if let saved = store.readingProgress(for: manga),
+           saved.chapterURL == chapter.url,
+           pages.indices.contains(saved.pageIndex) {
+            currentPageID = pages[saved.pageIndex].id
+        } else {
+            currentPageID = pages.first?.id
+        }
+
+        isLoading = false
+        preloadUpcoming()
+
+        await loadAspects()
+    }
+
+    /// Loads every page once so the spreads can be cut around the wide ones.
+    private func loadAspects() async {
+        guard doublePage, mode.isPaged else { return }
+
+        for page in pages where aspect[page.id] == nil {
+            let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+            let size = image.size
+            aspect[page.id] = size.height > 0 ? size.width / size.height : 1
+        }
+    }
+}
+
+// MARK: - Page views
+
+/// One spread: a page, or two side by side, with pinch to zoom, panning while
+/// zoomed and a double tap between fit and 2×.
+private struct PagedSpreadView: View {
+    let manga: Manga
+    let chapter: Chapter
+    let pages: [PageRef]
+    let reversed: Bool
+    let onTap: (CGFloat) -> Void
+    let onZoom: (Bool) -> Void
+    let onAspect: (String, CGFloat) -> Void
+
+    @State private var images: [UIImage] = []
+    @State private var zoom: CGFloat = 1
+    @State private var baseZoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+    @State private var pendingTap: Task<Void, Never>?
+    @State private var lastTapDate = Date.distantPast
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.black
+
+                if images.isEmpty {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    pannable(size: geometry.size)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        handleTap(at: value.location, in: geometry.size)
+                    }
+            )
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        zoom = min(max(baseZoom * value.magnification, 1), 4)
+                    }
+                    .onEnded { _ in
+                        baseZoom = zoom
+                        if zoom <= 1.01 {
+                            zoom = 1
+                            offset = .zero
+                            baseOffset = .zero
+                        } else {
+                            let clamped = clamp(offset, in: geometry.size, scale: zoom)
+                            offset = clamped
+                            baseOffset = clamped
+                        }
+                        onZoom(zoom > 1.01)
+                    }
+            )
+        }
+        .task(id: pages.map(\.id).joined(separator: "|")) {
+            zoom = 1
+            baseZoom = 1
+            offset = .zero
+            baseOffset = .zero
+            onZoom(false)
+
+            var loaded: [UIImage] = []
+            for page in pages {
+                loaded.append(
+                    await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+                )
+            }
+            images = loaded
+
+            for (page, image) in zip(pages, loaded) {
+                let size = image.size
+                onAspect(page.id, size.height > 0 ? size.width / size.height : 1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pannable(size: CGSize) -> some View {
+        let content = spread
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(zoom)
+            .offset(offset)
+            .contentShape(Rectangle())
+
+        if zoom > 1 {
+            content.gesture(dragGesture(in: size))
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var spread: some View {
+        if pages.count == 2, images.count == 2 {
+            HStack(spacing: 0) {
+                if reversed {
+                    pageImage(images[1])
+                    pageImage(images[0])
+                } else {
+                    pageImage(images[0])
+                    pageImage(images[1])
+                }
+            }
+        } else if let image = images.first {
+            pageImage(image)
+        }
+    }
+
+    private func pageImage(_ image: UIImage) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func dragGesture(in size: CGSize) -> some Gesture {
+        DragGesture()
+            .onChanged { value in
+                offset = CGSize(
+                    width: baseOffset.width + value.translation.width,
+                    height: baseOffset.height + value.translation.height
+                )
+            }
+            .onEnded { _ in
+                let clamped = clamp(offset, in: size, scale: zoom)
+                offset = clamped
+                baseOffset = clamped
+            }
+    }
+
+    private func clamp(_ offset: CGSize, in size: CGSize, scale: CGFloat) -> CGSize {
+        let maxX = max((scale - 1) * size.width / 2, 0)
+        let maxY = max((scale - 1) * size.height / 2, 0)
+        return CGSize(
+            width: min(max(offset.width, -maxX), maxX),
+            height: min(max(offset.height, -maxY), maxY)
+        )
+    }
+
+    private func handleTap(at location: CGPoint, in size: CGSize) {
+        let now = Date()
+        if now.timeIntervalSince(lastTapDate) < 0.3 {
+            lastTapDate = .distantPast
+            pendingTap?.cancel()
+            pendingTap = nil
+            toggleZoom()
+            return
+        }
+
+        lastTapDate = now
+        pendingTap?.cancel()
+        pendingTap = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            let fraction = min(max(location.x / max(size.width, 1), 0), 1)
+            onTap(fraction)
+        }
+    }
+
+    private func toggleZoom() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            zoom = zoom > 1 ? 1 : 2
+            offset = .zero
+            baseOffset = .zero
+        }
+        baseZoom = zoom
+        onZoom(zoom > 1)
+    }
+}
+
+private struct WebtoonPageView: View {
+    let manga: Manga
+    let chapter: Chapter
+    let page: PageRef
+    let onTap: () -> Void
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+            } else {
+                Rectangle()
+                    .fill(Color.black)
+                    .frame(height: 420)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onTap() }
+        .task(id: page.id) {
+            image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+        }
+    }
+}

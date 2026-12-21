@@ -1,0 +1,248 @@
+//
+//  RuntimeSource.swift
+//  MangaShelf
+//
+//  An imported Mihon extension as a source of its own: the app's popular,
+//  search, chapters and pages all go through the interpreter, which runs the
+//  extension's own bytecode on this device.
+//
+
+import Foundation
+
+final class RuntimeSource: MangaSource {
+    let id: String
+    let name: String
+    let summary: String
+    let symbol = "shippingbox"
+
+    private let packageURL: URL
+    private let sourceClass: String
+
+    init(item: InstalledExtension, packageURL: URL) {
+        id = "runtime:\(item.packageName)"
+        name = item.displayName
+        summary = "Mihon extension, run on device"
+        self.packageURL = packageURL
+        self.sourceClass = item.sourceClasses.first ?? "keiyoushi.source.Generated"
+    }
+
+    // MARK: - MangaSource
+
+    func popular() async throws -> [Manga] {
+        try await perform { vm, source in
+            let outcome = try vm.call(
+                method: "getPopularManga",
+                descriptor: "(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                on: source,
+                arguments: [.int(1), .object(0)]
+            )
+            return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+        }
+    }
+
+    func search(_ query: String) async throws -> [Manga] {
+        try await perform { vm, source in
+            let outcome = try vm.call(
+                method: "getSearchManga",
+                descriptor: "(ILjava/lang/String;Leu/kanade/tachiyomi/source/model/FilterList;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                on: source,
+                arguments: [
+                    .int(1),
+                    .object(vm.stringHandle(query)),
+                    .object(0),
+                    .object(0),
+                ]
+            )
+            return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+        }
+    }
+
+    func chapters(for manga: Manga) async throws -> [Chapter] {
+        try await perform { vm, source in
+            let mangaHandle = vm.allocateForeign(
+                "eu.kanade.tachiyomi.source.model.SManga",
+                NativeManga()
+            )
+            if let payload = vm.payload(at: mangaHandle, as: NativeManga.self) {
+                payload.url = vm.stringHandle(manga.url)
+                payload.title = vm.stringHandle(manga.title)
+                if let memo = manga.memo, !memo.isEmpty {
+                    payload.memo = (try? vm.jsonHandle(fromText: memo)) ?? 0
+                }
+            }
+
+            let outcome = try vm.call(
+                method: "getMangaUpdate",
+                descriptor: "(Leu/kanade/tachiyomi/source/model/SManga;Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                on: source,
+                arguments: [
+                    .object(mangaHandle),
+                    .object(vm.listHandle([])),
+                    .int(0),
+                    .int(1),
+                    .object(0),
+                ]
+            )
+            return Self.chapters(from: outcome, vm: vm, mangaID: manga.id)
+        }
+    }
+
+    func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef] {
+        try await perform { vm, source in
+            let chapterHandle = vm.allocateForeign(
+                "eu.kanade.tachiyomi.source.model.SChapter",
+                NativeChapter()
+            )
+            if let payload = vm.payload(at: chapterHandle, as: NativeChapter.self) {
+                payload.url = vm.stringHandle(chapter.url)
+                payload.name = vm.stringHandle(chapter.name)
+                if let memo = chapter.memo, !memo.isEmpty {
+                    payload.memo = (try? vm.jsonHandle(fromText: memo)) ?? 0
+                }
+            }
+
+            let outcome = try vm.call(
+                method: "getPageList",
+                descriptor: "(Leu/kanade/tachiyomi/source/model/SChapter;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                on: source,
+                arguments: [.object(chapterHandle), .object(0)]
+            )
+            return Self.pages(from: outcome, vm: vm, chapterID: chapter.id)
+        }
+    }
+
+    // MARK: - Running the package
+
+    private func perform<T>(
+        _ body: @escaping (VirtualMachine, UInt32) throws -> T
+    ) async throws -> T {
+        let url = packageURL
+        let className = sourceClass
+
+        return try await Task.detached(priority: .userInitiated) {
+            let data = try Data(contentsOf: url)
+            let archive = try ZipArchive(data: data)
+
+            guard let dexName = archive.names
+                .filter({ $0.hasPrefix("classes") && $0.hasSuffix(".dex") })
+                .sorted()
+                .first
+            else { throw DexError.notDex }
+
+            let dex = try DexFile(data: archive.data(forName: dexName))
+            let vm = VirtualMachine(dex: dex)
+            vm.resources = { name in try? archive.data(forName: name) }
+            vm.webUserAgent = browserUserAgent
+            vm.webChallenge = { url, userAgent in
+                WebChallenge.shared.solve(url: url, userAgent: userAgent)
+            }
+            let source = try vm.instantiate(className: className)
+            return try body(vm, source)
+        }.value
+    }
+
+    // MARK: - Turning the extension's objects into the app's
+
+    private static func mangas(
+        from outcome: VirtualMachine.Outcome,
+        vm: VirtualMachine,
+        sourceID: String
+    ) -> [Manga] {
+        guard case .object(let handle) = outcome.value,
+              let page = vm.payload(at: handle, as: NativeMangasPage.self),
+              let list = vm.payload(at: page.mangas, as: NativeList.self)
+        else { return [] }
+
+        return list.items.compactMap { item in
+            guard let value = vm.payload(at: item, as: NativeManga.self) else { return nil }
+            let url = vm.string(at: value.url) ?? ""
+            guard !url.isEmpty else { return nil }
+
+            let status: Manga.Status
+            switch value.status {
+            case 1: status = .ongoing
+            case 2: status = .completed
+            default: status = .unknown
+            }
+
+            var genres: [String] = []
+            if let genreList = vm.payload(at: value.genres, as: NativeList.self) {
+                genres = genreList.items.compactMap { vm.string(at: $0) }
+            }
+
+            var manga = Manga(
+                sourceID: sourceID,
+                url: url,
+                title: vm.string(at: value.title) ?? url,
+                author: vm.string(at: value.author) ?? "",
+                artist: vm.string(at: value.artist) ?? "",
+                summary: vm.string(at: value.description) ?? "",
+                genres: genres,
+                status: status,
+                coverSeed: abs(url.hashValue % 1000)
+            )
+            if let thumbnail = vm.string(at: value.thumbnailURL), let link = URL(string: thumbnail) {
+                manga.thumbnailURL = link
+            }
+            if let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array {
+                let text = vm.jsonText(from: value.memo)
+                if !text.isEmpty { manga.memo = text }
+            }
+            return manga
+        }
+    }
+
+    private static func chapters(
+        from outcome: VirtualMachine.Outcome,
+        vm: VirtualMachine,
+        mangaID: String
+    ) -> [Chapter] {
+        guard case .object(let handle) = outcome.value,
+              let update = vm.payload(at: handle, as: NativeMangaUpdate.self),
+              let list = vm.payload(at: update.chapters, as: NativeList.self)
+        else { return [] }
+
+        return list.items.compactMap { item in
+            guard let value = vm.payload(at: item, as: NativeChapter.self) else { return nil }
+            let url = vm.string(at: value.url) ?? ""
+            guard !url.isEmpty else { return nil }
+
+            let number = Double(value.chapterNumber)
+            let uploaded = value.dateUpload > 0
+                ? Date(timeIntervalSince1970: Double(value.dateUpload) / 1000)
+                : Date()
+
+            return Chapter(
+                mangaID: mangaID,
+                url: url,
+                name: vm.string(at: value.name) ?? "Chapter",
+                number: number.isFinite ? number : -1,
+                dateUpload: uploaded,
+                memo: {
+                    guard let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array else {
+                        return nil
+                    }
+                    let text = vm.jsonText(from: value.memo)
+                    return text.isEmpty ? nil : text
+                }()
+            )
+        }
+    }
+
+    private static func pages(
+        from outcome: VirtualMachine.Outcome,
+        vm: VirtualMachine,
+        chapterID: String
+    ) -> [PageRef] {
+        guard case .object(let handle) = outcome.value,
+              let list = vm.payload(at: handle, as: NativeList.self)
+        else { return [] }
+
+        return list.items.enumerated().compactMap { index, item in
+            guard let value = vm.payload(at: item, as: NativePage.self) else { return nil }
+            let address = vm.string(at: value.imageUrl) ?? vm.string(at: value.url) ?? ""
+            guard let url = URL(string: address) else { return nil }
+            return PageRef(id: "\(chapterID)|\(index)", index: Int(value.index), kind: .remote(url))
+        }
+    }
+}
