@@ -3,20 +3,28 @@
 //  MangaShelf
 //
 //  Covers and pages: drawn on device, read from disk, or downloaded from a
-//  Suwayomi server and cached.
+//  Suwayomi server or an extension and cached.
 //
 
 import CryptoKit
 import UIKit
 
-final class ImageStore {
+final class ImageStore: @unchecked Sendable {
     static let shared = ImageStore()
 
     private let cache = NSCache<NSString, UIImage>()
     private let remoteDirectory: URL
 
+    /// How many images download at the same time: the host runs its extensions on three threads.
+    private static let parallelLoads = 3
+    /// The width pages and covers are kept at: enough to zoom a page, and small enough to hold many.
+    private static let pageWidth: CGFloat = 2000
+    private static let coverWidth: CGFloat = 640
+
     private init() {
-        cache.countLimit = 80
+        cache.countLimit = 120
+        // Counted in decoded bytes: a page takes tens of megabytes in memory.
+        cache.totalCostLimit = 256 << 20
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -34,13 +42,16 @@ final class ImageStore {
 
         var loaded: UIImage?
         if let remote = manga.thumbnailURL {
-            loaded = await remoteImage(remote)
-        } else if let url = source?.coverURL(for: manga), let local = UIImage(contentsOfFile: url.path) {
-            loaded = downsampled(local, maxWidth: 640)
+            loaded = await remoteImage(remote, maxWidth: Self.coverWidth)
+        } else if let url = source?.coverURL(for: manga) {
+            loaded = await Task.detached(priority: .userInitiated) { [self] in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return self.prepared(data, maxWidth: Self.coverWidth)
+            }.value
         }
 
         let image = loaded ?? CoverArt.make(seed: manga.coverSeed, title: manga.title)
-        cache.setObject(image, forKey: key)
+        store(image, forKey: key)
         return image
     }
 
@@ -59,7 +70,7 @@ final class ImageStore {
                 title: manga.title,
                 chapterName: chapter.name
             )
-            cache.setObject(image, forKey: key)
+            store(image, forKey: key)
             return image
 
         case .file(let url):
@@ -67,9 +78,13 @@ final class ImageStore {
             if let cached = cache.object(forKey: key) {
                 return cached
             }
-            let image = UIImage(contentsOfFile: url.path)
-                ?? CoverArt.make(seed: page.index, title: manga.title)
-            cache.setObject(image, forKey: key)
+            let image = await Task.detached(priority: .userInitiated) { [self] in
+                if let data = try? Data(contentsOf: url), let shrunk = self.prepared(data, maxWidth: Self.pageWidth) {
+                    return shrunk
+                }
+                return UIImage(contentsOfFile: url.path) ?? CoverArt.make(seed: page.index, title: manga.title)
+            }.value
+            store(image, forKey: key)
             return image
 
         case .remote(let url):
@@ -78,9 +93,8 @@ final class ImageStore {
                 return cached
             }
 
-            if let downloaded = await remoteImage(url) {
-                let image = downsampled(downloaded, maxWidth: 2000)
-                cache.setObject(image, forKey: key)
+            if let image = await remoteImage(url, maxWidth: Self.pageWidth) {
+                store(image, forKey: key)
                 return image
             }
 
@@ -98,14 +112,14 @@ final class ImageStore {
             }
 
             // Downloaded by the extension itself on the Nobu host, with its headers and cookies.
-            if let data = try? await NobuPageImage.data(
+            if let image = await hostedPageImage(
                 sourceID: sourceID,
                 index: index,
                 url: url,
-                imageUrl: imageUrl
-            ), let downloaded = UIImage(data: data) {
-                let image = downsampled(downloaded, maxWidth: 2000)
-                cache.setObject(image, forKey: key)
+                imageUrl: imageUrl,
+                key: key as String
+            ) {
+                store(image, forKey: key)
                 return image
             }
 
@@ -132,37 +146,35 @@ final class ImageStore {
     // MARK: - Ahead of the reader
 
     /// Loads pages into the cache without showing them, so the reader finds
-    /// them there when it turns to them.
+    /// them there when it turns to them. Pages load a few at a time, nearest first.
     func prefetch(pages: [PageRef], manga: Manga, chapter: Chapter) async {
-        for page in pages {
+        var index = 0
+        while index < pages.count {
             if Task.isCancelled { return }
-            _ = await pageImage(for: page, manga: manga, chapter: chapter)
+            let end = min(index + Self.parallelLoads, pages.count)
+            let chunk = pages[index..<end]
+            index = end
+
+            await withTaskGroup(of: Void.self) { group in
+                for page in chunk {
+                    group.addTask { [self] in
+                        _ = await self.pageImage(for: page, manga: manga, chapter: chapter)
+                    }
+                }
+            }
         }
     }
 
     // MARK: - Downloading
 
-    private let downloads = NSLock()
-    private var loading: [String: Task<UIImage?, Never>] = [:]
-
-    private func remoteImage(_ url: URL) async -> UIImage? {
-        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: url))
-
-        if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
-            return image
-        }
-
-        // One download per address, whether the reader or a page ahead of it
-        // asked first: whichever asks second waits for the same bytes.
-        let key = url.absoluteString
-        downloads.lock()
-        let existing = loading[key]
-        downloads.unlock()
-        if let existing {
-            return await existing.value
-        }
-
-        let task = Task(priority: .utility) { () -> UIImage? in
+    /// A cover or page from the network, or from the cache on disk, shrunk to `maxWidth`.
+    /// One download per address: whoever asks second waits for the same task.
+    private func remoteImage(_ url: URL, maxWidth: CGFloat) async -> UIImage? {
+        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: url.absoluteString))
+        return await image(for: "remote|\(Int(maxWidth))|\(url.absoluteString)") { [self] in
+            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: maxWidth) {
+                return image
+            }
             do {
                 let (data, response) = try await URLSession.shared.data(from: url)
 
@@ -170,13 +182,59 @@ final class ImageStore {
                     return nil
                 }
 
-                guard let image = UIImage(data: data) else { return nil }
+                guard let image = self.prepared(data, maxWidth: maxWidth) else { return nil }
                 try? data.write(to: file, options: .atomic)
                 return image
             } catch {
                 return nil
             }
         }
+    }
+
+    /// A page the extension downloads itself on the host: its client, headers, cookies and
+    /// unscrambling. The bytes stay on disk, so turning back to a page costs no network.
+    private func hostedPageImage(
+        sourceID: String,
+        index: Int,
+        url: String,
+        imageUrl: String?,
+        key: String
+    ) async -> UIImage? {
+        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
+        return await image(for: key) { [self] in
+            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: Self.pageWidth) {
+                return image
+            }
+            guard let data = try? await NobuPageImage.data(
+                sourceID: sourceID,
+                index: index,
+                url: url,
+                imageUrl: imageUrl
+            ), let image = self.prepared(data, maxWidth: Self.pageWidth) else { return nil }
+            try? data.write(to: file, options: .atomic)
+            return image
+        }
+    }
+
+    // MARK: - One load at a time
+
+    private let downloads = NSLock()
+    private var loading: [String: Task<UIImage?, Never>] = [:]
+
+    /// Loads one image once at a time: a caller asking for one already loading waits for the
+    /// same task instead of downloading it again.
+    private func image(
+        for key: String,
+        download: @escaping @Sendable () async -> UIImage?
+    ) async -> UIImage? {
+        downloads.lock()
+        let existing = loading[key]
+        downloads.unlock()
+        if let existing {
+            return await existing.value
+        }
+
+        let task = Task(priority: .userInitiated) { await download() }
         downloads.lock()
         if let raced = loading[key] {
             downloads.unlock()
@@ -192,8 +250,29 @@ final class ImageStore {
         return image
     }
 
-    private static func fileName(for url: URL) -> String {
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+    // MARK: - Images in memory
+
+    /// Decodes image data and shrinks it to `maxWidth`: called away from the main thread.
+    private func prepared(_ data: Data, maxWidth: CGFloat) -> UIImage? {
+        guard let image = UIImage(data: data) else { return nil }
+        return downsampled(image, maxWidth: maxWidth)
+    }
+
+    private func store(_ image: UIImage, forKey key: NSString) {
+        cache.setObject(image, forKey: key, cost: Self.cost(of: image))
+    }
+
+    /// The decoded size of an image in bytes, to keep the cache within its memory limit.
+    private static func cost(of image: UIImage) -> Int {
+        if let cg = image.cgImage {
+            return cg.bytesPerRow * cg.height
+        }
+        let scale = image.scale
+        return Int(image.size.width * scale * image.size.height * scale * 4)
+    }
+
+    private static func fileName(for key: String) -> String {
+        let digest = SHA256.hash(data: Data(key.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 

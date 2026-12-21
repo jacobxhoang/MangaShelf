@@ -444,14 +444,35 @@ struct ReaderView: View {
         await loadAspects()
     }
 
-    /// Loads every page once so the spreads can be cut around the wide ones.
+    /// Works out how wide each page is, so a wide page can stand on its own. Pages load a
+    /// few at a time, so the chapter opens before the whole of it is in.
     private func loadAspects() async {
         guard doublePage, mode.isPaged else { return }
 
-        for page in pages where aspect[page.id] == nil {
-            let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
-            let size = image.size
-            aspect[page.id] = size.height > 0 ? size.width / size.height : 1
+        let pending = pages.filter { aspect[$0.id] == nil }
+        var index = 0
+        while index < pending.count {
+            if Task.isCancelled { return }
+            let end = min(index + 3, pending.count)
+            let chunk = pending[index..<end]
+            index = end
+
+            let ratios = await withTaskGroup(of: (String, CGFloat).self) { group -> [(String, CGFloat)] in
+                for page in chunk {
+                    group.addTask {
+                        let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+                        let size = image.size
+                        return (page.id, size.height > 0 ? size.width / size.height : 1)
+                    }
+                }
+                var ratios: [(String, CGFloat)] = []
+                for await ratio in group { ratios.append(ratio) }
+                return ratios
+            }
+            // One change to `aspect` per group: each lays every spread out again.
+            for (id, ratio) in ratios where aspect[id] == nil {
+                aspect[id] = ratio
+            }
         }
     }
 }
@@ -524,15 +545,22 @@ private struct PagedSpreadView: View {
             baseOffset = .zero
             onZoom(false)
 
-            var loaded: [UIImage] = []
-            for page in pages {
-                loaded.append(
-                    await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
-                )
+            // Both pages of a spread load at once, so the spread shows when the slower one is in.
+            var loaded: [UIImage?] = Array(repeating: nil, count: pages.count)
+            await withTaskGroup(of: (Int, UIImage).self) { group in
+                for (position, page) in pages.enumerated() {
+                    group.addTask {
+                        (position, await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter))
+                    }
+                }
+                for await (position, image) in group {
+                    loaded[position] = image
+                }
             }
-            images = loaded
+            let images = loaded.compactMap { $0 }
+            self.images = images
 
-            for (page, image) in zip(pages, loaded) {
+            for (page, image) in zip(pages, images) {
                 let size = image.size
                 onAspect(page.id, size.height > 0 ? size.width / size.height : 1)
             }

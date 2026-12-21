@@ -232,6 +232,9 @@ final class DownloadStore {
 
     // MARK: - Writing the pages
 
+    /// How many pages download at the same time: the host runs its extensions on three threads.
+    private static let parallelDownloads = 3
+
     @MainActor
     private func download(_ job: Job) async throws -> Entry {
         guard let source = sourceLookup?(job.manga.sourceID) else {
@@ -246,12 +249,30 @@ final class DownloadStore {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         var byteCount: Int64 = 0
+        var index = 0
+        while index < pages.count {
+            let end = min(index + Self.parallelDownloads, pages.count)
+            let start = index
+            index = end
 
-        for (index, page) in pages.enumerated() {
-            let data = try await content(of: page, manga: job.manga, chapter: job.chapter)
-            let file = folder.appendingPathComponent(Self.fileName(for: index))
-            try data.write(to: file, options: .atomic)
-            byteCount += Int64(data.count)
+            // A few pages download at once: the chapter is ready in a third of the waiting.
+            let written = try await withThrowingTaskGroup(of: Int64.self) { group -> Int64 in
+                for position in start..<end {
+                    let page = pages[position]
+                    group.addTask { [self] in
+                        let data = try await self.content(of: page, manga: job.manga, chapter: job.chapter)
+                        let file = folder.appendingPathComponent(Self.fileName(for: position))
+                        try data.write(to: file, options: .atomic)
+                        return Int64(data.count)
+                    }
+                }
+                var total: Int64 = 0
+                for try await count in group {
+                    total += count
+                }
+                return total
+            }
+            byteCount += written
         }
 
         return Entry(
@@ -268,7 +289,6 @@ final class DownloadStore {
         )
     }
 
-    @MainActor
     private func content(of page: PageRef, manga: Manga, chapter: Chapter) async throws -> Data {
         switch page.kind {
         case .remote(let url):

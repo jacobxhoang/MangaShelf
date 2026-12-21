@@ -113,6 +113,48 @@ final class RuntimeSource: MangaSource {
 
     // MARK: - Running the package
 
+    /// A package read once: its DEX and the archive its assets come from. Both are plain
+    /// data, so every call reuses them instead of reading and unpacking the package again.
+    private struct Package {
+        let dex: DexFile
+        let archive: ZipArchive
+    }
+
+    private static let packageLock = NSLock()
+    private static var packages: [String: (size: Int, modified: Date?, package: Package)] = [:]
+
+    /// The package's DEX and archive, read the first time and again only when the file changed
+    /// (an extension was updated).
+    private static func package(at url: URL) throws -> Package {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        let modified = attributes[.modificationDate] as? Date
+
+        packageLock.lock()
+        let cached = packages[url.path]
+        packageLock.unlock()
+        if let cached, cached.size == size, cached.modified == modified {
+            return cached.package
+        }
+
+        let data = try Data(contentsOf: url)
+        let archive = try ZipArchive(data: data)
+
+        guard let dexName = archive.names
+            .filter({ $0.hasPrefix("classes") && $0.hasSuffix(".dex") })
+            .sorted()
+            .first
+        else { throw DexError.notDex }
+
+        let dex = try DexFile(data: archive.data(forName: dexName))
+        let package = Package(dex: dex, archive: archive)
+
+        packageLock.lock()
+        packages[url.path] = (size, modified, package)
+        packageLock.unlock()
+        return package
+    }
+
     private func perform<T>(
         _ body: @escaping (VirtualMachine, UInt32) throws -> T
     ) async throws -> T {
@@ -120,18 +162,9 @@ final class RuntimeSource: MangaSource {
         let className = sourceClass
 
         return try await Task.detached(priority: .userInitiated) {
-            let data = try Data(contentsOf: url)
-            let archive = try ZipArchive(data: data)
-
-            guard let dexName = archive.names
-                .filter({ $0.hasPrefix("classes") && $0.hasSuffix(".dex") })
-                .sorted()
-                .first
-            else { throw DexError.notDex }
-
-            let dex = try DexFile(data: archive.data(forName: dexName))
-            let vm = VirtualMachine(dex: dex)
-            vm.resources = { name in try? archive.data(forName: name) }
+            let package = try Self.package(at: url)
+            let vm = VirtualMachine(dex: package.dex)
+            vm.resources = { name in try? package.archive.data(forName: name) }
             vm.webUserAgent = browserUserAgent
             vm.webChallenge = { url, userAgent in
                 WebChallenge.shared.solve(url: url, userAgent: userAgent)
