@@ -177,7 +177,7 @@ jobs:
         env:
           RUNTIME_XCCONFIG: ${{ runner.temp }}/runtime.xcconfig
           RUNTIME_DIR: ${{ github.workspace }}/runtime
-        run: .github/ios/build-ipa.sh build/ipa 2>&1 | tee ipa-build.log
+        run: bash .github/ios/build-ipa.sh build/ipa 2>&1 | tee ipa-build.log
 
       - name: Report failure
         if: failure()
