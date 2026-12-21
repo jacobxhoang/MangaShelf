@@ -7,6 +7,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var store = store
@@ -27,6 +28,12 @@ struct RootView: View {
         .tint(Color(red: 0.36, green: 0.32, blue: 0.80))
         .onChange(of: store.settings) {
             store.save()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // A change made just before the app is put away is written out too.
+            if phase != .active {
+                store.flush()
+            }
         }
     }
 }

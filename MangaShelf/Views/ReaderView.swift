@@ -145,12 +145,14 @@ struct ReaderView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 saveProgress()
+                store.flush()
             }
         }
         .onDisappear {
             preload?.cancel()
             saveProgress()
             rememberMode()
+            store.flush()
         }
     }
 
@@ -408,6 +410,7 @@ struct ReaderView: View {
     private func close() {
         saveProgress()
         rememberMode()
+        store.flush()
         dismiss()
     }
 

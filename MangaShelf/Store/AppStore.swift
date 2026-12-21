@@ -265,6 +265,14 @@ final class AppStore {
         var didSeed = false
     }
 
+    private let saveQueue = DispatchQueue(label: "MangaShelf.save", qos: .utility)
+    private let saveLock = NSLock()
+    private var pendingState: PersistedState?
+    private var isSaving = false
+
+    /// Writes the state to disk off the main thread. Saves come in bursts — every page turn
+    /// saves progress, and a mode change saves the settings — so only the newest state is
+    /// written: the reader never waits on the disk.
     func save() {
         suwayomiSource.serverAddress = settings.serverURL
 
@@ -276,9 +284,38 @@ final class AppStore {
             didSeed: didSeed
         )
 
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: stateURL, options: .atomic)
+        saveLock.lock()
+        pendingState = state
+        if isSaving {
+            saveLock.unlock()
+            return
+        }
+        isSaving = true
+        saveLock.unlock()
+
+        saveQueue.async { [weak self] in self?.drainSaves() }
+    }
+
+    /// Writes the newest state, then again if another one came in while it was writing.
+    private func drainSaves() {
+        while true {
+            saveLock.lock()
+            let state = pendingState
+            pendingState = nil
+            if state == nil { isSaving = false }
+            saveLock.unlock()
+
+            guard let state else { return }
+            guard let data = try? JSONEncoder().encode(state) else { continue }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: stateURL, options: .atomic)
+        }
+    }
+
+    /// Waits for the queued writes: used when the app is about to be suspended, so the last
+    /// page read and the last setting reach the disk.
+    func flush() {
+        saveQueue.sync {}
     }
 
     private func load() {
