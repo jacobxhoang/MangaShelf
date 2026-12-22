@@ -35,7 +35,7 @@ enum RepositoryError: LocalizedError {
         case .badResponse(let status):
             return "The repository answered with status \(status)."
         case .unreadable:
-            return "The index could not be read. It should be a repository’s index.min.json."
+            return "The index could not be read. It should be a repository’s index.min.json, index.json or index.pb."
         }
     }
 }
@@ -239,8 +239,8 @@ final class ExtensionRepositories {
             throw RepositoryError.badResponse(http.statusCode)
         }
 
-        // Repositories publish either index.min.json or index.pb — a gzipped
-        // protobuf catalogue. Pick the reader by what actually arrived.
+        // Repositories publish index.json or index.min.json, or index.pb — a protobuf
+        // catalogue, sometimes gzipped. Pick the reader by what actually arrived.
         if Gzip.isGzip(data) || isProtobuf(data) {
             return try protobufIndex(data: data, baseURL: url.deletingLastPathComponent())
         }
@@ -250,58 +250,84 @@ final class ExtensionRepositories {
 
     // MARK: - JSON index
 
-    private struct IndexEntry: Decodable {
-        struct Source: Decodable {
-            let name: String?
-            let lang: String?
+    static func jsonIndex(data: Data, baseURL: URL) throws -> [RepositoryExtension] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else {
+            throw RepositoryError.unreadable
         }
 
-        let name: String
-        let pkg: String
-        let apk: String
-        let lang: String?
-        let code: Int?
-        let versionCode: Int?
-        let version: String?
-        let nsfw: Int?
-        let sources: [Source]?
-    }
-
-    private static func jsonIndex(data: Data, baseURL: URL) throws -> [RepositoryExtension] {
-        guard let index = try? JSONDecoder().decode([IndexEntry].self, from: data) else {
+        // Two shapes: older repositories publish a plain array of extensions, and newer
+        // ones — Keiyoushi's index.json among them — wrap the same list in
+        // extensionList.extensions with each package's resources in their own object.
+        let entries: [[String: Any]]
+        if let list = root as? [[String: Any]] {
+            entries = list
+        } else if let object = root as? [String: Any],
+                  let list = object["extensionList"] as? [String: Any],
+                  let extensions = list["extensions"] as? [[String: Any]] {
+            entries = extensions
+        } else {
             throw RepositoryError.unreadable
         }
 
         // An entry's "apk" is relative to the folder the index lives in.
         let base = baseURL.deletingLastPathComponent().appendingPathComponent("")
 
-        return index
-            .map { entry in
-                RepositoryExtension(
-                    packageName: entry.pkg,
-                    name: entry.name,
-                    language: entry.lang ?? "",
-                    version: entry.version ?? "",
-                    versionCode: entry.code ?? entry.versionCode ?? 0,
-                    sourceCount: entry.sources?.count ?? 0,
-                    apkURL: URL(string: entry.apk, relativeTo: base)?.absoluteURL,
-                    // Classic repositories keep each icon beside their indexes, one per package.
-                    iconURL: URL(string: "icon/\(entry.pkg).png", relativeTo: base)?.absoluteURL
+        return entries
+            .compactMap { entry -> RepositoryExtension? in
+                guard let packageName = entry["pkg"] as? String ?? entry["packageName"] as? String,
+                      !packageName.isEmpty else { return nil }
+
+                let name = (entry["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? packageName
+                let version = entry["version"] as? String ?? entry["versionName"] as? String ?? ""
+                let versionCode = integer(entry["code"]) ?? integer(entry["versionCode"]) ?? 0
+
+                let sources = entry["sources"] as? [[String: Any]] ?? []
+                let sourceLanguages = sources.compactMap {
+                    $0["language"] as? String ?? $0["lang"] as? String
+                }
+                let language = entry["lang"] as? String
+                    ?? Self.language(of: packageName, sources: sourceLanguages)
+
+                let resources = entry["resources"] as? [String: Any]
+                let apk = entry["apk"] as? String
+                    ?? resources?["apkUrl"] as? String
+                    ?? resources?["jarUrl"] as? String
+                let icon = entry["icon"] as? String ?? resources?["iconUrl"] as? String
+
+                return RepositoryExtension(
+                    packageName: packageName,
+                    name: name,
+                    language: language,
+                    version: version,
+                    versionCode: versionCode,
+                    sourceCount: sources.count,
+                    apkURL: resolved(apk, base: base),
+                    // A repository that names its icons in the index is followed; the
+                    // classic ones keep one beside the index for each package.
+                    iconURL: resolved(icon, base: base)
+                        ?? URL(string: "icon/\(packageName).png", relativeTo: base)?.absoluteURL
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    private static func integer(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber { return number.intValue }
+        if let text = value as? String { return Int(text) }
+        return nil
+    }
+
     // MARK: - Protobuf index
 
     /// Field layout of index.pb (Mihon's catalogue message):
-    ///   1 name, 2 package, 3 hosts, 4 language, 5 version code, 6 version name,
-    ///   7 content warning, 8 sources; and inside a host: 1 apk, 2 icon, 501 jar.
+    ///   1 name, 2 package, 3 hosts, 4 extension library, 5 version code, 6 version name,
+    ///   7 content warning, 8 sources; inside a host: 1 apk, 2 icon, 501 jar; inside a
+    ///   source: 1 id, 2 name, 3 language, 4 home page.
     private enum CatalogueField {
         static let name = 1
         static let package = 2
         static let hosts = 3
-        static let language = 4
+        static let extensionLib = 4
         static let versionCode = 5
         static let version = 6
         static let sources = 8
@@ -314,13 +340,17 @@ final class ExtensionRepositories {
         static let jar = 501
     }
 
+    private enum SourceField {
+        static let language = 3
+    }
+
     private static func isProtobuf(_ data: Data) -> Bool {
         guard let first = data.first else { return false }
         let wireType = Int(first & 0x07)
         return wireType == 2 && first & 0x80 == 0
     }
 
-    /// Reads an index.pb — a gzipped protobuf catalogue — into its entries. An icon or package
+    /// Reads an index.pb — a protobuf catalogue — into its entries. An icon or package
     /// the catalogue names by a path alone is resolved against `baseURL`, the repository folder.
     static func protobufIndex(data: Data, baseURL: URL? = nil) throws -> [RepositoryExtension] {
         let payload = Gzip.isGzip(data) ? try Gzip.decompress(data) : data
@@ -347,15 +377,6 @@ final class ExtensionRepositories {
                     fields.first { $0.number == number }?.string
                 }
 
-                /// An address the catalogue gives: a full URL as it is, a path beside the
-                /// repository folder when that is known.
-                func resolved(_ value: String?) -> URL? {
-                    guard let value, !value.isEmpty else { return nil }
-                    if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
-                    guard let baseURL else { return nil }
-                    return URL(string: value, relativeTo: baseURL)?.absoluteURL
-                }
-
                 guard let packageName = text(CatalogueField.package) else { return nil }
 
                 let name = text(CatalogueField.name) ?? packageName
@@ -367,23 +388,52 @@ final class ExtensionRepositories {
 
                 // The catalogue's own icon, when it names one; otherwise the one repositories
                 // keep beside their indexes.
-                let namedIcon = resolved(host.first { $0.number == HostField.icon }?.string)
+                let namedIcon = resolved(host.first { $0.number == HostField.icon }?.string, base: baseURL)
                 let conventional = baseURL.flatMap {
                     URL(string: "icon/\(packageName).png", relativeTo: $0)?.absoluteURL
+                }
+
+                let sourceFields = fields.filter { $0.number == CatalogueField.sources }
+                let sourceLanguages = sourceFields.compactMap {
+                    $0.fields.first { $0.number == SourceField.language }?.string
                 }
 
                 return RepositoryExtension(
                     packageName: packageName,
                     name: name,
-                    language: text(CatalogueField.language) ?? "",
+                    language: Self.language(of: packageName, sources: sourceLanguages),
                     version: text(CatalogueField.version) ?? "",
                     versionCode: fields.first { $0.number == CatalogueField.versionCode }?.integer ?? 0,
-                    sourceCount: fields.filter { $0.number == CatalogueField.sources }.count,
-                    apkURL: resolved(apk),
+                    sourceCount: sourceFields.count,
+                    apkURL: resolved(apk, base: baseURL),
                     iconURL: namedIcon ?? conventional
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// An address the index gives: a full URL as it is, or a path beside the repository
+    /// folder when that is known.
+    private static func resolved(_ value: String?, base: URL?) -> URL? {
+        guard let value, !value.isEmpty else { return nil }
+        if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+        guard let base else { return nil }
+        return URL(string: value, relativeTo: base)?.absoluteURL
+    }
+
+    /// The language a repository lists an extension under. Newer indexes leave it out
+    /// of the entry and name each source's language instead: the package's own segment
+    /// (`...extension.en.name`) says it when it follows Mihon's naming, and otherwise
+    /// the languages its sources name do.
+    private static func language(of packageName: String, sources: [String]) -> String {
+        let parts = packageName.split(separator: ".")
+        if let position = parts.firstIndex(of: "extension"), position + 1 < parts.count {
+            return String(parts[position + 1])
+        }
+        let languages = Set(sources.filter { !$0.isEmpty })
+        if languages.count == 1, let only = languages.first { return only }
+        if languages.isEmpty { return "" }
+        return languages.contains("all") ? "all" : languages.sorted().joined(separator: ",")
     }
 
     private static func normalize(_ raw: String) -> String {

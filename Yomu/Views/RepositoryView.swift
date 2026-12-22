@@ -133,7 +133,7 @@ struct RepositoryView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
 
-                Text("\(entry.language.uppercased()) · \(entry.version)")
+                Text(entry.language.isEmpty ? entry.version : "\(entry.language.uppercased()) · \(entry.version)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

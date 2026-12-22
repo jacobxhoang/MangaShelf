@@ -365,3 +365,141 @@ struct PageCacheTests {
         #expect(ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter) != nil)
     }
 }
+
+/// An index is what a repository is added by: either shape must read into the same listing.
+struct ExtensionIndexTests {
+    @Test func readsTheArrayShapeRepositoriesUsedToPublish() throws {
+        let json = """
+        [{"name":"Weeb Central","pkg":"eu.kanade.tachiyomi.extension.en.weebcentral","apk":"apk/weeb.apk","lang":"en","code":106028,"version":"1.6.28","nsfw":0,"sources":[{"name":"Weeb Central","lang":"en"}]}]
+        """
+
+        let entries = try ExtensionRepositories.jsonIndex(
+            data: Data(json.utf8),
+            baseURL: URL(string: "https://example.com/repo/index.min.json")!
+        )
+
+        #expect(entries.count == 1)
+        let entry = try #require(entries.first)
+        #expect(entry.packageName == "eu.kanade.tachiyomi.extension.en.weebcentral")
+        #expect(entry.name == "Weeb Central")
+        #expect(entry.language == "en")
+        #expect(entry.version == "1.6.28")
+        #expect(entry.versionCode == 106028)
+        #expect(entry.sourceCount == 1)
+        #expect(entry.apkURL?.absoluteString == "https://example.com/repo/apk/weeb.apk")
+        #expect(entry.iconURL?.absoluteString == "https://example.com/repo/icon/eu.kanade.tachiyomi.extension.en.weebcentral.png")
+    }
+
+    @Test func readsTheWrappedShapeKeiyoushiPublishesNow() throws {
+        let json = """
+        {"name":"Keiyoushi","badgeLabel":"KEI","extensionList":{"extensions":[
+          {"name":"Weeb Central","packageName":"eu.kanade.tachiyomi.extension.en.weebcentral","resources":{"apkUrl":"https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk","iconUrl":"https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/weebcentral/ic_launcher.png"},"extensionLib":"1.6","versionCode":"106028","versionName":"1.6.28","contentWarning":"CONTENT_WARNING_MIXED","sources":[{"id":"1","name":"Weeb Central","language":"en","homeUrl":"https://weebcentral.com"}]},
+          {"name":"AchyManga","packageName":"eu.kanade.tachiyomi.extension.all.achymanga","resources":{"apkUrl":"https://example.com/achy.apk"},"extensionLib":"1.6","versionCode":"106001","versionName":"1.6.1","sources":[{"language":"es"},{"language":"en"}]}
+        ]}}
+        """
+
+        let entries = try ExtensionRepositories.jsonIndex(
+            data: Data(json.utf8),
+            baseURL: URL(string: "https://example.com/repo/index.json")!
+        )
+
+        #expect(entries.count == 2)
+
+        let achy = try #require(entries.first)
+        #expect(achy.name == "AchyManga")
+        #expect(achy.language == "all")
+        #expect(achy.versionCode == 106001)
+        #expect(achy.apkURL?.absoluteString == "https://example.com/achy.apk")
+        #expect(achy.iconURL?.absoluteString == "https://example.com/repo/icon/eu.kanade.tachiyomi.extension.all.achymanga.png")
+
+        let weeb = try #require(entries.last)
+        #expect(weeb.name == "Weeb Central")
+        #expect(weeb.language == "en")
+        #expect(weeb.version == "1.6.28")
+        #expect(weeb.versionCode == 106028)
+        #expect(weeb.sourceCount == 1)
+        #expect(weeb.apkURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
+        #expect(weeb.iconURL?.absoluteString == "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/weebcentral/ic_launcher.png")
+    }
+
+    @Test func languageFallsBackToItsSources() throws {
+        let json = """
+        [{"name":"Odd","pkg":"com.example.odd","apk":"odd.apk","version":"1.0","sources":[{"name":"Odd","lang":"ja"}]}]
+        """
+
+        let entries = try ExtensionRepositories.jsonIndex(
+            data: Data(json.utf8),
+            baseURL: URL(string: "https://example.com/index.json")!
+        )
+
+        #expect(entries.first?.language == "ja")
+    }
+
+    @Test func anIndexOfAnotherShapeIsUnreadable() {
+        #expect(throws: RepositoryError.self) {
+            _ = try ExtensionRepositories.jsonIndex(
+                data: Data("{\"extensions\":[]}".utf8),
+                baseURL: URL(string: "https://example.com/index.json")!
+            )
+        }
+    }
+
+    @Test func readsTheProtobufCatalogue() throws {
+        let host = text(1, "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
+            + text(2, "https://cdn.example.com/weeb.png")
+        let entry = text(1, "Weeb Central")
+            + text(2, "eu.kanade.tachiyomi.extension.en.weebcentral")
+            + field(3, bytes: host)
+            + text(4, "1.6")
+            + number(5, 106028)
+            + text(6, "1.6.28")
+            + field(8, bytes: text(3, "en"))
+        let catalogue = field(101, bytes: field(1, bytes: entry))
+
+        let entries = try ExtensionRepositories.protobufIndex(
+            data: Data(catalogue),
+            baseURL: URL(string: "https://example.com/repo/")!
+        )
+
+        #expect(entries.count == 1)
+        let weeb = try #require(entries.first)
+        #expect(weeb.name == "Weeb Central")
+        #expect(weeb.language == "en")
+        #expect(weeb.version == "1.6.28")
+        #expect(weeb.versionCode == 106028)
+        #expect(weeb.sourceCount == 1)
+        #expect(weeb.apkURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
+        #expect(weeb.iconURL?.absoluteString == "https://cdn.example.com/weeb.png")
+    }
+
+    // MARK: - Building the protobuf fields
+
+    private func varint(_ value: UInt64) -> [UInt8] {
+        var remaining = value
+        var bytes: [UInt8] = []
+        repeat {
+            var byte = UInt8(remaining & 0x7F)
+            remaining >>= 7
+            if remaining != 0 { byte |= 0x80 }
+            bytes.append(byte)
+        } while remaining != 0
+        return bytes
+    }
+
+    private func field(_ number: Int, bytes: [UInt8]) -> [UInt8] {
+        var out = varint(UInt64((number << 3) | 2))
+        out += varint(UInt64(bytes.count))
+        out += bytes
+        return out
+    }
+
+    private func text(_ number: Int, _ value: String) -> [UInt8] {
+        field(number, bytes: Array(value.utf8))
+    }
+
+    private func number(_ number: Int, _ value: UInt64) -> [UInt8] {
+        var out = varint(UInt64(number) << 3)
+        out += varint(value)
+        return out
+    }
+}

@@ -195,7 +195,7 @@ struct ExtensionsView: View {
                 repositoryAddress = ""
             }
         } message: {
-            Text("Paste the address of a repository’s index.min.json.")
+            Text("Paste the address of a repository’s index (index.min.json, index.json or index.pb).")
         }
         .alert(
             "Something went wrong",
