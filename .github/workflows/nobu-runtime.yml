@@ -64,10 +64,13 @@ jobs:
       - name: Run the tests
         run: |
           set -o pipefail
+          # Only the unit tests: the template UI tests launch the app to measure its launch
+          # time, which says nothing about the rules these tests pin and takes minutes.
           xcodebuild test \
             -project MangaShelf.xcodeproj \
             -scheme MangaShelf \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            -only-testing:MangaShelfTests \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | tail -40
 
