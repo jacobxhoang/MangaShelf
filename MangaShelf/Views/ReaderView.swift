@@ -518,6 +518,8 @@ struct ReaderView: View {
         errorMessage = nil
         showChrome = true
         isLoading = true
+        // A page left zoomed must not leave the next chapter's paging disabled.
+        isZoomed = false
         chapter = next
     }
 

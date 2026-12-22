@@ -95,7 +95,7 @@ struct LibraryView: View {
                     updates
                 }
             }
-        .navigationTitle(isSelecting ? "\(selection.count) selected" : "Library")
+            .navigationTitle(isSelecting ? "\(selection.count) selected" : "Library")
             .searchable(text: $query, prompt: "Search library")
             .toolbar {
                 if isSelecting {
