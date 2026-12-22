@@ -19,6 +19,11 @@ struct LibraryView: View {
     @State private var filingSelection: Set<String>?
 
     private var entries: [LibraryEntry] {
+        // One pass over the downloads, not one per title, when the offline filter is on.
+        let offline = store.settings.libraryFilter == .offline
+            ? Set(store.downloads.entries.map(\.mangaID))
+            : []
+
         let filtered = store.library.filter { entry in
             if let selectedCategory, !entry.categoryIDs.contains(selectedCategory) { return false }
 
@@ -28,7 +33,7 @@ struct LibraryView: View {
             case .unread:
                 return (entry.unreadCount ?? 0) > 0
             case .offline:
-                return !store.downloads.entries(for: entry.manga.id).isEmpty
+                return offline.contains(entry.manga.id)
             }
         }
 

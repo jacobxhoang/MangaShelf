@@ -166,7 +166,12 @@ struct MoreView: View {
             }
             .navigationTitle("More")
             .task {
-                cacheSize = Self.formatted(ImageStore.shared.diskUsage)
+                // Counting the pictures on disk reads the whole folder: keep it off the screen's
+                // thread so the list appears at once.
+                let bytes = await Task.detached(priority: .utility) {
+                    ImageStore.shared.diskUsage
+                }.value
+                cacheSize = Self.formatted(bytes)
             }
             .onChange(of: store.settings) { _, _ in
                 store.save()
