@@ -464,6 +464,42 @@ final class VirtualMachine {
         allocate(.instance(HeapInstance(className: className)))
     }
 
+    /// The single instance of a Kotlin object or a companion object, built by
+    /// its own constructor once so its fields are set: an instance made without
+    /// its constructor has none.
+    private var singletons: [String: UInt32] = [:]
+
+    func singleton(of name: String) -> UInt32 {
+        if let existing = singletons[name] { return existing }
+
+        var handle: UInt32
+        if let classInfo = dex.classNamed(name) {
+            do {
+                try initialize(classInfo)
+                let instance = allocate(.instance(HeapInstance(className: classInfo.name)))
+                // Kept before its constructor runs: one that asks for itself
+                // gets this very instance instead of building another.
+                singletons[name] = instance
+                if let initializer = classInfo.methods.first(where: {
+                    $0.name == "<init>" && (
+                        $0.descriptor == "()V"
+                            || $0.descriptor == "(Lkotlin/jvm/internal/DefaultConstructorMarker;)V"
+                    )
+                }) {
+                    _ = try execute(method: initializer, of: classInfo, arguments: [instance, 0])
+                }
+                handle = instance
+            } catch {
+                if trace { recentOperations.append("singleton \(name) failed: \(error.localizedDescription)") }
+                handle = runtimeInstance(name)
+            }
+        } else {
+            handle = runtimeInstance(name)
+        }
+        singletons[name] = handle
+        return handle
+    }
+
     func register(_ key: String, _ native: @escaping Native) {
         natives[key] = native
     }
@@ -508,7 +544,7 @@ final class VirtualMachine {
         }
         if (field.name == "Companion" || field.name == "INSTANCE"),
            field.type.hasPrefix("L"), field.type.hasSuffix(";") {
-            let handle = runtimeInstance(DexFile.className(from: field.type))
+            let handle = singleton(of: DexFile.className(from: field.type))
             staticFields[index] = UInt64(handle)
             return UInt64(handle)
         }
