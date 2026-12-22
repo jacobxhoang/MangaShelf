@@ -479,6 +479,9 @@ private struct LibraryCell: View {
                     .accessibilityLabel("Selected")
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     private var subtitle: String? {

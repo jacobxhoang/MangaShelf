@@ -315,6 +315,7 @@ struct ReaderView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Close the reader")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(manga.title)
@@ -346,6 +347,7 @@ struct ReaderView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Reading mode and page layout")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, Space.edge)
