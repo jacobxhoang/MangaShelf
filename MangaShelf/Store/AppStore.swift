@@ -379,7 +379,7 @@ final class AppStore {
 
         let found = await withTaskGroup(of: (String, [Chapter], Chapter?, Int).self) { group in
             var next = 0
-            let width = 4
+            let width = ExtensionRuntime.workerCount
 
             while next < min(width, jobs.count) {
                 let job = jobs[next]

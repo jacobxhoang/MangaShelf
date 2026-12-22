@@ -477,7 +477,7 @@ struct ReaderView: View {
         let ordered = spreads
         let start = currentSpreadIndex + 1
         guard start < ordered.count else { return }
-        let upcoming = ordered[start..<min(start + 2, ordered.count)].flatMap(\.pages)
+        let upcoming = ordered[start..<min(start + 3, ordered.count)].flatMap(\.pages)
         guard !upcoming.isEmpty else { return }
 
         let manga = self.manga
@@ -565,8 +565,11 @@ struct ReaderView: View {
             store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         }
 
-        await loadChapters()
+        // The chapter list is only needed at the last page, so it loads alongside the width
+        // scan instead of holding it up.
+        async let chaptersLoaded: Void = loadChapters()
         await loadAspects()
+        await chaptersLoaded
     }
 
     /// The title's chapters, so the last page can offer the way on.

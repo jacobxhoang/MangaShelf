@@ -217,7 +217,7 @@ struct GlobalSearchView: View {
 
         await withTaskGroup(of: (Int, SearchOutcome).self) { group in
             var next = 0
-            let width = 4
+            let width = 5
 
             while next < min(width, all.count) {
                 let index = next

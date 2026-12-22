@@ -94,12 +94,15 @@ final class LocalSource: MangaSource {
 
         return items
             .filter { isDirectory($0) }
-            .compactMap { folder -> Manga? in
+            .compactMap { folder -> (Manga, String)? in
                 let metadata = folder.appendingPathComponent("manga.json")
-                guard let data = try? Data(contentsOf: metadata) else { return nil }
-                return try? JSONDecoder().decode(Manga.self, from: data)
+                guard let data = try? Data(contentsOf: metadata),
+                      let manga = try? JSONDecoder().decode(Manga.self, from: data)
+                else { return nil }
+                return (manga, Self.naturalKey(manga.title))
             }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
     }
 
     var collectionCount: Int {
@@ -210,7 +213,9 @@ final class LocalSource: MangaSource {
                 let ext = (entry.name as NSString).pathExtension.lowercased()
                 return Self.imageExtensions.contains(ext)
             }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { ($0, Self.naturalKey($0.name)) }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
 
         guard !images.isEmpty else {
             throw ImportError.emptyArchive(archiveURL.lastPathComponent)
@@ -280,7 +285,9 @@ final class LocalSource: MangaSource {
 
         return items
             .filter { isDirectory($0) && !imageFiles(in: $0).isEmpty }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { ($0, Self.naturalKey($0.lastPathComponent)) }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
     }
 
     private func imageFiles(in folder: URL) -> [URL] {
@@ -290,8 +297,40 @@ final class LocalSource: MangaSource {
         )) ?? []
 
         return items
-            .filter { !isDirectory($0) && Self.imageExtensions.contains($0.pathExtension.lowercased()) }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .filter { item in
+                let isFolder = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                return !isFolder && Self.imageExtensions.contains(item.pathExtension.lowercased())
+            }
+            .map { ($0, Self.naturalKey($0.lastPathComponent)) }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
+    }
+
+    /// A sort key that orders names the way Finder does — digits compare as numbers, case is
+    /// ignored — without a localized comparison for every pair of a long chapter's pages.
+    nonisolated static func naturalKey(_ name: String) -> String {
+        var key = ""
+        key.reserveCapacity(name.count + 8)
+        var digits = ""
+
+        for character in name {
+            if character.isNumber {
+                digits.append(character)
+            } else {
+                if !digits.isEmpty {
+                    key += padded(digits)
+                    digits = ""
+                }
+                key += character.lowercased()
+            }
+        }
+        if !digits.isEmpty { key += padded(digits) }
+        return key
+    }
+
+    /// Digits with zeros in front, so "2" sorts before "10".
+    private static func padded(_ digits: String) -> String {
+        digits.count >= 12 ? digits : String(repeating: "0", count: 12 - digits.count) + digits
     }
 
     private func isDirectory(_ url: URL) -> Bool {

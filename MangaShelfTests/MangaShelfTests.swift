@@ -191,6 +191,23 @@ struct SourceFilterTests {
     }
 }
 
+struct NaturalOrderTests {
+    @Test func numbersSortAsNumbers() {
+        #expect(LocalSource.naturalKey("2.jpg") < LocalSource.naturalKey("10.jpg"))
+        #expect(LocalSource.naturalKey("ch 9.png") < LocalSource.naturalKey("ch 10.png"))
+    }
+
+    @Test func caseIsIgnored() {
+        #expect(LocalSource.naturalKey("b.jpg") == LocalSource.naturalKey("B.jpg"))
+    }
+
+    @Test func pagesKeepTheirOrderInAFolder() {
+        let names = ["page 10.jpg", "page 2.jpg", "page 1.jpg"]
+        let sorted = names.sorted { LocalSource.naturalKey($0) < LocalSource.naturalKey($1) }
+        #expect(sorted == ["page 1.jpg", "page 2.jpg", "page 10.jpg"])
+    }
+}
+
 struct BackupShapeTests {
     @Test func aBackupKeepsEverythingItSaysItDoes() throws {
         let manga = Manga(
