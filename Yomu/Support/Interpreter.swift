@@ -357,16 +357,29 @@ final class VirtualMachine {
     /// Whether objects of a class have a method with these parameter types: in the
     /// package's own code (or a superclass's) or in a stand-in. `Class.getMethod` asks.
     func hasMethod(ofType descriptor: String, name: String, parameters: String) -> Bool {
-        if Self.objectMethods.contains(where: { $0.name == name && $0.parameters == parameters }) { return true }
+        methodDescriptor(ofType: descriptor, name: name, parameters: parameters) != nil
+    }
+
+    /// The descriptor of a class's method with these parameter types, return type
+    /// included: from the package's own code (or a superclass's) or a stand-in.
+    func methodDescriptor(ofType descriptor: String, name: String, parameters: String) -> String? {
+        if Self.objectMethods.contains(where: { $0.name == name && $0.parameters == parameters }) {
+            return parameters + "V"
+        }
         var currentName: String? = DexFile.className(from: descriptor)
         var seen = Set<String>()
         while let current = currentName, seen.insert(current).inserted {
-            if natives.keys.contains(where: { $0.hasPrefix("\(current).\(name)\(parameters)") }) { return true }
-            guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return false }
-            if classInfo.methods.contains(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) { return true }
+            if let key = natives.keys.first(where: { $0.hasPrefix("\(current).\(name)\(parameters)") }) {
+                let prefix = "\(current).\(name)"
+                return String(key.dropFirst(prefix.count))
+            }
+            guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return nil }
+            if let method = classInfo.methods.first(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) {
+                return method.descriptor
+            }
             currentName = classInfo.superName
         }
-        return false
+        return nil
     }
 
     /// Whether a class has a constructor with these parameter types, in its own

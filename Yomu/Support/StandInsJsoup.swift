@@ -163,6 +163,15 @@ enum HtmlParser {
                 if name.isEmpty { continue }
                 let attributes = parseAttributes(String(text.dropFirst(name.count)))
 
+                // A table's rows sit in an implicit tbody, as jsoup builds them:
+                // the markup leaves it out, the tree keeps it.
+                if name == "tr", stack.last?.tag == "table" {
+                    let tbody = HtmlNode(tag: "tbody")
+                    tbody.parent = stack.last
+                    stack.last?.children.append(tbody)
+                    stack.append(tbody)
+                }
+
                 let node = HtmlNode(tag: name)
                 node.attributes = attributes
                 node.parent = stack.last
@@ -583,7 +592,16 @@ enum CssSelector {
             return matchesNth(argument, position + 1)
         case "has":
             guard let argument else { return false }
-            return !select(node, argument).isEmpty
+            let wanted = argument.trimmingCharacters(in: .whitespaces)
+            // `:has(> child)` asks about the children themselves, not the whole subtree.
+            if wanted.hasPrefix(">") {
+                let rest = String(wanted.dropFirst()).trimmingCharacters(in: .whitespaces)
+                for child in node.elementChildren {
+                    if matches(compound: rest, node: child) || !select(child, rest).isEmpty { return true }
+                }
+                return false
+            }
+            return !select(node, wanted).isEmpty
         case "empty":
             return node.children.isEmpty
         case "checked":

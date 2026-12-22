@@ -235,6 +235,52 @@ final class NativeDigest {
     }
 }
 
+/// A Point: the x and y a screen's corner is asked for.
+final class NativePoint {
+    let x: Int32
+    let y: Int32
+
+    init(x: Int32, y: Int32) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// A method a reflection lookup found: the class and name to call, and the
+/// descriptor its arguments and return type are read from.
+final class NativeReflectMethod {
+    let owner: String
+    let name: String
+    let parameters: String
+    let descriptor: String
+
+    init(owner: String, name: String, parameters: String, descriptor: String) {
+        self.owner = owner
+        self.name = name
+        self.parameters = parameters
+        self.descriptor = descriptor
+    }
+}
+
+/// A NumberFormat: the grouped numbers a site prints for a count.
+final class NativeNumberFormat {
+    let fractionDigits: Int
+
+    init(fractionDigits: Int = 0) {
+        self.fractionDigits = fractionDigits
+    }
+
+    func text(_ number: Double) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.usesGroupingSeparator = true
+        formatter.maximumFractionDigits = fractionDigits
+        formatter.minimumFractionDigits = fractionDigits
+        return formatter.string(from: NSNumber(value: number)) ?? String(number)
+    }
+}
+
 final class NativePreferences {
     var booleans: [String: Bool] = [:]
     var strings: [String: String] = [:]
@@ -1194,6 +1240,8 @@ extension VirtualMachine {
             "kotlin.collections.MutableSet",
             "kotlin.collections.ArrayDeque",
             "java.util.concurrent.ConcurrentHashMap$KeySetView",
+            "java.util.concurrent.CopyOnWriteArrayList",
+            "java.util.concurrent.CopyOnWriteArraySet",
             "org.jsoup.select.Elements",
         ]
 
@@ -1463,15 +1511,15 @@ extension VirtualMachine {
         }
         register("kotlin.collections.SetsKt.setOf([Ljava/lang/Object;)Ljava/util/Set;") { vm, args in
             if case .array(let array)? = vm.object(at: vm.handle(args, 0)) {
-                return .object(vm.listHandle(array.words))
+                return .object(vm.listHandle(array.words, className: "java.util.LinkedHashSet"))
             }
-            return .object(vm.listHandle([]))
+            return .object(vm.listHandle([], className: "java.util.LinkedHashSet"))
         }
         register("kotlin.collections.SetsKt.setOf(Ljava/lang/Object;)Ljava/util/Set;") { vm, args in
-            .object(vm.listHandle([vm.handle(args, 0)]))
+            .object(vm.listHandle([vm.handle(args, 0)], className: "java.util.LinkedHashSet"))
         }
         register("kotlin.collections.SetsKt.emptySet()Ljava/util/Set;") { vm, _ in
-            .object(vm.listHandle([]))
+            .object(vm.listHandle([], className: "java.util.LinkedHashSet"))
         }
         register("kotlin.collections.SetsKt.plus(Ljava/util/Set;Ljava/lang/Object;)Ljava/util/Set;") { vm, args in
             let set = try vm.list(args, 0, "plus")
@@ -1773,11 +1821,167 @@ extension VirtualMachine {
             }
             return .long(value)
         }
+        // java.text.NumberFormat: a count printed with its thousands grouped.
+        for name in ["getIntegerInstance", "getNumberInstance", "getInstance"] {
+            for descriptor in ["()Ljava/text/NumberFormat;", "(Ljava/util/Locale;)Ljava/text/NumberFormat;"] {
+                register("java.text.NumberFormat.\(name)\(descriptor)") { vm, _ in
+                    .object(vm.allocateForeign("java.text.NumberFormat", NativeNumberFormat()))
+                }
+            }
+        }
+        register("java.text.NumberFormat.format(J)Ljava/lang/String;") { vm, args in
+            let formatter = vm.payload(at: vm.handle(args, 0), as: NativeNumberFormat.self) ?? NativeNumberFormat()
+            return .object(vm.stringHandle(formatter.text(Double(vm.long(args, 1)))))
+        }
+        register("java.text.NumberFormat.format(D)Ljava/lang/String;") { vm, args in
+            let formatter = vm.payload(at: vm.handle(args, 0), as: NativeNumberFormat.self) ?? NativeNumberFormat()
+            return .object(vm.stringHandle(formatter.text(vm.double(args, 1))))
+        }
+        register("java.text.NumberFormat.parse(Ljava/lang/String;)Ljava/lang/Number;") { vm, args in
+            let text = vm.text(args, 1).replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+            if let value = Int64(text) {
+                return .object(vm.allocateForeign("java.lang.Long", NativeBox(UInt32(truncatingIfNeeded: value))))
+            }
+            return .object(0)
+        }
         register("android.os.Looper.myLooper()Landroid/os/Looper;") { vm, _ in
             .object(vm.runtimeInstance("android.os.Looper"))
         }
         register("android.os.Looper.getMainLooper()Landroid/os/Looper;") { vm, _ in
             .object(vm.runtimeInstance("android.os.Looper"))
+        }
+        // A handler runs what is posted to it here and now.
+        for descriptor in ["()V", "(Landroid/os/Looper;)V", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V", "(Landroid/os/Handler$Callback;)V"] {
+            register("android.os.Handler.<init>\(descriptor)") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Handler.<init>") }
+                vm.foreign[vm.handle(args, 0)] = NSNull()
+                return .void
+            }
+        }
+        for descriptor in ["(Ljava/lang/Runnable;)Z", "(Ljava/lang/Runnable;J)Z"] {
+            register("android.os.Handler.post\(descriptor)") { vm, args in
+                let runnable = vm.handle(args, 1)
+                if runnable != 0 { _ = try? vm.call(method: "run", descriptor: "()V", on: runnable) }
+                return .int(1)
+            }
+        }
+        register("android.os.Handler.postDelayed(Ljava/lang/Runnable;J)Z") { vm, args in
+            let runnable = vm.handle(args, 1)
+            if runnable != 0 { _ = try? vm.call(method: "run", descriptor: "()V", on: runnable) }
+            return .int(1)
+        }
+        register("android.os.Handler.removeCallbacks(Ljava/lang/Runnable;)V") { _, _ in .void }
+        register("android.os.Handler.removeCallbacksAndMessages(Ljava/lang/Object;)V") { _, _ in .void }
+        register("android.os.Handler.obtainMessage()Landroid/os/Message;") { vm, _ in
+            .object(vm.runtimeInstance("android.os.Message"))
+        }
+        // The phone's resources: a screen of 3x density, as the app's own view sees it.
+        register("android.content.res.Resources.getSystem()Landroid/content/res/Resources;") { vm, _ in
+            .object(vm.runtimeInstance("android.content.res.Resources"))
+        }
+        register("android.content.res.Resources.getDisplayMetrics()Landroid/util/DisplayMetrics;") { vm, _ in
+            .object(vm.runtimeInstance("android.util.DisplayMetrics"))
+        }
+        register("android.graphics.Point.<init>(II)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Point.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativePoint(x: vm.int(args, 1), y: vm.int(args, 2))
+            return .void
+        }
+        // Android views: the layout a page's challenge is shown in.
+        for owner in [
+            "android.view.ViewGroup$LayoutParams",
+            "android.widget.FrameLayout$LayoutParams",
+            "android.widget.LinearLayout$LayoutParams",
+            "android.widget.AbsoluteLayout$LayoutParams",
+        ] {
+            for descriptor in ["(II)V", "(III)V", "(Landroid/view/ViewGroup$LayoutParams;)V"] {
+                register("\(owner).<init>\(descriptor)") { vm, args in
+                    guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("LayoutParams.<init>") }
+                    vm.foreign[vm.handle(args, 0)] = NSNull()
+                    return .void
+                }
+            }
+        }
+        for owner in [
+            "android.view.View", "android.webkit.WebView", "android.widget.FrameLayout",
+            "android.widget.LinearLayout", "android.widget.TextView", "android.widget.ProgressBar",
+        ] {
+            for descriptor in ["(Landroid/content/Context;)V", "(Landroid/content/Context;Landroid/util/AttributeSet;)V"] {
+                register("\(owner).<init>\(descriptor)") { vm, args in
+                    guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("\(owner).<init>") }
+                    vm.foreign[vm.handle(args, 0)] = NSNull()
+                    return .void
+                }
+            }
+            register("\(owner).setLayoutParams(Landroid/view/ViewGroup$LayoutParams;)V") { _, _ in .void }
+            register("\(owner).setVisibility(I)V") { _, _ in .void }
+        }
+        register("android.view.View.getContext()Landroid/content/Context;") { vm, _ in
+            .object(vm.runtimeInstance("android.content.Context"))
+        }
+        // A view's measure spec: the size with the mode packed into its top bits.
+        for (name, value) in [("UNSPECIFIED", Int64(0)), ("EXACTLY", Int64(1 << 30)), ("AT_MOST", Int64(bitPattern: UInt64(0x8000_0000)))] {
+            libraryStaticFields["android.view.View$MeasureSpec.\(name)"] = UInt64(bitPattern: value)
+        }
+        register("android.view.View$MeasureSpec.makeMeasureSpec(II)I") { vm, args in
+            let size = vm.int(args, 0) & 0x3FFF_FFFF
+            let mode = vm.int(args, 1) & ~0x3FFF_FFFF
+            return .int(size | mode)
+        }
+        register("android.view.View$MeasureSpec.getMode(I)I") { vm, args in
+            .int(vm.int(args, 0) & ~0x3FFF_FFFF)
+        }
+        register("android.view.View$MeasureSpec.getSize(I)I") { vm, args in
+            .int(vm.int(args, 0) & 0x3FFF_FFFF)
+        }
+        register("android.view.View.measure(II)V") { _, _ in .void }
+        register("android.view.View.layout(IIII)V") { _, _ in .void }
+        register("android.view.View.getMeasuredWidth()I") { _, _ in .int(0) }
+        register("android.view.View.getMeasuredHeight()I") { _, _ in .int(0) }
+        register("android.view.View.getWidth()I") { _, _ in .int(0) }
+        register("android.view.View.getHeight()I") { _, _ in .int(0) }
+        register("android.view.View.post(Ljava/lang/Runnable;)Z") { vm, args in
+            let runnable = vm.handle(args, 1)
+            if runnable != 0 { _ = try? vm.call(method: "run", descriptor: "()V", on: runnable) }
+            return .int(1)
+        }
+        register("android.view.View.postDelayed(Ljava/lang/Runnable;J)Z") { vm, args in
+            let runnable = vm.handle(args, 1)
+            if runnable != 0 { _ = try? vm.call(method: "run", descriptor: "()V", on: runnable) }
+            return .int(1)
+        }
+        register("android.view.View.setBackgroundColor(I)V") { _, _ in .void }
+        register("android.view.View.getParent()Landroid/view/ViewParent;") { vm, _ in
+            .object(vm.runtimeInstance("android.view.ViewGroup"))
+        }
+        register("android.view.View.setTag(Ljava/lang/Object;)V") { _, _ in .void }
+        register("android.view.View.getTag()Ljava/lang/Object;") { _, _ in .object(0) }
+        register("android.view.View.setId(I)V") { _, _ in .void }
+        register("android.view.View.getId()I") { _, _ in .int(0) }
+        register("android.view.View.findViewById(I)Landroid/view/View;") { _, _ in .object(0) }
+        register("android.view.View.isAttachedToWindow()Z") { _, _ in .int(1) }
+        for owner in ["android.view.ViewGroup", "android.widget.FrameLayout", "android.widget.LinearLayout"] {
+            for descriptor in ["(Landroid/view/View;)V", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", "(Landroid/view/View;I)V", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V"] {
+                register("\(owner).addView\(descriptor)") { _, _ in .void }
+            }
+            register("\(owner).removeAllViews()V") { _, _ in .void }
+            register("\(owner).removeView(Landroid/view/View;)V") { _, _ in .void }
+            register("\(owner).removeViewAt(I)V") { _, _ in .void }
+        }
+        // android.util.Log: the app's log lines, which say nothing here.
+        for level in ["v", "d", "i", "w", "e", "wtf"] {
+            for suffix in ["(Ljava/lang/String;Ljava/lang/String;)I", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I"] {
+                register("android.util.Log.\(level)\(suffix)") { _, _ in .int(0) }
+            }
+        }
+        register("android.util.Log.getStackTraceString(Ljava/lang/Throwable;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.stringValue(of: vm.handle(args, 0))))
+        }
+        // javax.crypto.spec.OAEPParameterSpec: the padding a digest is signed with.
+        register("javax.crypto.spec.OAEPParameterSpec.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/security/spec/AlgorithmParameterSpec;Ljavax/crypto/spec/PSource;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("OAEPParameterSpec.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
         }
         register("java.lang.Character.valueOf(C)Ljava/lang/Character;") { vm, args in
             .object(vm.allocateForeign("java.lang.Character", NativeBox(vm.handle(args, 0))))
@@ -1791,6 +1995,26 @@ extension VirtualMachine {
                 vm.foreign[vm.handle(args, 0)] = NativeList()
                 return .void
             }
+        }
+        register("java.util.concurrent.CopyOnWriteArrayList.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("CopyOnWriteArrayList.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeList()
+            return .void
+        }
+        register("java.util.concurrent.CopyOnWriteArrayList.<init>(Ljava/util/Collection;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("CopyOnWriteArrayList.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeList(vm.elements(of: vm.handle(args, 1)) ?? [])
+            return .void
+        }
+        register("java.util.concurrent.CopyOnWriteArraySet.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("CopyOnWriteArraySet.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeList()
+            return .void
+        }
+        register("java.util.concurrent.CopyOnWriteArraySet.<init>(Ljava/util/Collection;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("CopyOnWriteArraySet.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeList(vm.elements(of: vm.handle(args, 1)) ?? [])
+            return .void
         }
         for name in ["addFirst", "addLast"] {
             register("kotlin.collections.ArrayDeque.\(name)(Ljava/lang/Object;)V") { vm, args in
@@ -1904,6 +2128,18 @@ extension VirtualMachine {
             guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else { return .object(0) }
             let index = Int(vm.int(args, 1))
             return .object(array.words.indices.contains(index) ? array.words[index] : 0)
+        }
+        register("kotlin.collections.MapsKt.toSortedMap(Ljava/util/Map;)Ljava/util/SortedMap;") { vm, args in
+            let map = try vm.map(args, 0, "toSortedMap")
+            let copy = NativeMap()
+            copy.entries = map.entries
+            return .object(vm.allocateForeign("java.util.TreeMap", copy))
+        }
+        register("kotlin.collections.MapsKt.toSortedMap(Ljava/util/Map;Ljava/util/Comparator;)Ljava/util/SortedMap;") { vm, args in
+            let map = try vm.map(args, 0, "toSortedMap")
+            let copy = NativeMap()
+            copy.entries = map.entries
+            return .object(vm.allocateForeign("java.util.TreeMap", copy))
         }
         register("kotlin.collections.MapsKt.toMutableMap(Ljava/util/Map;)Ljava/util/Map;") { vm, args in
             let map = try vm.map(args, 0, "toMutableMap")
@@ -2939,7 +3175,24 @@ extension VirtualMachine {
             }
             return .object(deferred.result)
         }
+        register("kotlinx.coroutines.CompletableDeferred.isCompleted()Z") { _, _ in .int(1) }
+        register("kotlinx.coroutines.CompletableDeferred.getCompleted()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeDeferred.self)?.result ?? 0)
+        }
+        register("kotlinx.coroutines.CompletableDeferred.cancel(Ljava/util/concurrent/CancellationException;)Z") { _, _ in .int(1) }
         // runBlocking { … }: the block runs here and now, and its value is the result.
+        register("kotlinx.coroutines.Job.cancel()V") { _, _ in .void }
+        register("kotlinx.coroutines.Job.cancel(Ljava/util/concurrent/CancellationException;)V") { _, _ in .void }
+        register("kotlinx.coroutines.Job.cancel$default(Lkotlinx/coroutines/Job;Ljava/util/concurrent/CancellationException;ILjava/lang/Object;)V") { _, _ in .void }
+        register("kotlinx.coroutines.Job.join(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, _ in
+            .object(vm.allocateForeign("kotlin.Unit", NSNull()))
+        }
+        register("kotlinx.coroutines.Job.isActive()Z") { _, _ in .int(1) }
+        register("kotlinx.coroutines.Job.isCompleted()Z") { _, _ in .int(1) }
+        register("kotlinx.coroutines.Job.start()Z") { _, _ in .int(0) }
+        register("kotlinx.coroutines.Job.cancelAndJoin(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, _ in
+            .object(vm.allocateForeign("kotlin.Unit", NSNull()))
+        }
         for (name, descriptor) in [
             ("runBlocking$default", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/Object;"),
             ("runBlockingK$default", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/Object;"),
@@ -3010,10 +3263,90 @@ extension VirtualMachine {
             }
             let name = vm.text(args, 1)
             let parameters = try vm.parameterDescriptor(args, 2, "Class.getMethod")
-            guard vm.hasMethod(ofType: descriptor, name: name, parameters: parameters) else {
+            guard let full = vm.methodDescriptor(ofType: descriptor, name: name, parameters: parameters) else {
                 throw InterpreterError.javaException("NoSuchMethodException: \(DexFile.className(from: descriptor)).\(name)\(parameters)")
             }
-            return .object(vm.runtimeInstance("java.lang.reflect.Method"))
+            let method = NativeReflectMethod(
+                owner: DexFile.className(from: descriptor),
+                name: name,
+                parameters: parameters,
+                descriptor: full
+            )
+            return .object(vm.allocateForeign("java.lang.reflect.Method", method))
+        }
+        register("java.lang.Class.getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;") { vm, args in
+            guard args.count >= 3, case .classObject(let descriptor)? = vm.object(at: vm.handle(args, 0)) else {
+                throw InterpreterError.nullReference("Class.getDeclaredMethod")
+            }
+            let name = vm.text(args, 1)
+            let parameters = try vm.parameterDescriptor(args, 2, "Class.getDeclaredMethod")
+            guard let full = vm.methodDescriptor(ofType: descriptor, name: name, parameters: parameters) else {
+                throw InterpreterError.javaException("NoSuchMethodException: \(DexFile.className(from: descriptor)).\(name)\(parameters)")
+            }
+            let method = NativeReflectMethod(
+                owner: DexFile.className(from: descriptor),
+                name: name,
+                parameters: parameters,
+                descriptor: full
+            )
+            return .object(vm.allocateForeign("java.lang.reflect.Method", method))
+        }
+        // Calling the method a reflection lookup found: the arguments come boxed
+        // in an Object[] and go back to the types its descriptor names.
+        register("java.lang.reflect.Method.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+            guard let method = vm.payload(at: vm.handle(args, 0), as: NativeReflectMethod.self) else {
+                throw InterpreterError.malformed("Method.invoke on a value that is not a method")
+            }
+            let receiver = vm.handle(args, 1)
+            var boxed: [UInt32] = []
+            if case .array(let array)? = vm.object(at: vm.handle(args, 2)) {
+                boxed = array.words
+            }
+            var values: [RuntimeValue] = []
+            if receiver != 0 { values.append(.object(receiver)) }
+            let scalars = Array(method.parameters.unicodeScalars)
+            var cursor = 1
+            var argument = 0
+            while cursor < scalars.count - 1, argument < boxed.count {
+                let scalar = scalars[cursor]
+                cursor += 1
+                switch scalar {
+                case "L", "[":
+                    while cursor < scalars.count - 1, scalars[cursor] != ";" { cursor += 1 }
+                    if cursor < scalars.count - 1 { cursor += 1 }
+                    values.append(.object(boxed[argument]))
+                case "I", "B", "S", "C":
+                    values.append(.int(vm.intOf(boxed[argument])))
+                case "Z":
+                    values.append(.int(vm.boolOf(boxed[argument]) ? 1 : 0))
+                case "J":
+                    values.append(.long(vm.longOf(boxed[argument])))
+                case "D":
+                    values.append(.double(vm.doubleOf(boxed[argument])))
+                case "F":
+                    values.append(.float(vm.floatBox(boxed[argument]) ?? 0))
+                default:
+                    values.append(.object(boxed[argument]))
+                }
+                argument += 1
+            }
+            let outcome: VirtualMachine.Outcome
+            if receiver != 0 {
+                outcome = try vm.call(
+                    method: method.name,
+                    descriptor: method.descriptor,
+                    on: receiver,
+                    arguments: Array(values.dropFirst())
+                )
+            } else {
+                outcome = try vm.run(
+                    className: method.owner,
+                    methodName: method.name,
+                    descriptor: method.descriptor,
+                    arguments: values
+                )
+            }
+            return outcome.value
         }
         register("java.lang.Class.getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;") { vm, args in
             guard args.count >= 2, case .classObject(let descriptor)? = vm.object(at: vm.handle(args, 0)) else {
@@ -3025,9 +3358,10 @@ extension VirtualMachine {
             }
             return .object(vm.runtimeInstance("java.lang.reflect.Constructor"))
         }
-        register("java.lang.reflect.Method.getName()Ljava/lang/String;") { _, _ in
-            .object(0)
+        register("java.lang.reflect.Method.getName()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeReflectMethod.self)?.name ?? ""))
         }
+        register("java.lang.reflect.Method.setAccessible(Z)V") { _, _ in .void }
 
         // Arrays.copyOf: a new array of the length asked, the old items at its start.
         for type in ["[Ljava/lang/Object;", "[Ljava/lang/String;", "[Ljava/lang/Class;", "[I", "[J", "[B", "[C", "[S", "[Z", "[F", "[D"] {
@@ -3064,6 +3398,14 @@ extension VirtualMachine {
         register("kotlin.collections.CollectionsKt.drop(Ljava/lang/Iterable;I)Ljava/util/List;") { vm, args in
             let items = try vm.list(args, 0, "CollectionsKt.drop").items
             return .object(vm.listHandle(Array(items.dropFirst(max(Int(vm.int(args, 1)), 0)))))
+        }
+        register("kotlin.collections.CollectionsKt.dropLast(Ljava/util/List;I)Ljava/util/List;") { vm, args in
+            let items = try vm.list(args, 0, "CollectionsKt.dropLast").items
+            return .object(vm.listHandle(Array(items.dropLast(max(Int(vm.int(args, 1)), 0)))))
+        }
+        register("kotlin.collections.CollectionsKt.takeLast(Ljava/util/List;I)Ljava/util/List;") { vm, args in
+            let items = try vm.list(args, 0, "CollectionsKt.takeLast").items
+            return .object(vm.listHandle(Array(items.suffix(max(Int(vm.int(args, 1)), 0)))))
         }
         register("kotlin.collections.ArraysKt.asList([Ljava/lang/Object;)Ljava/util/List;") { vm, args in
             guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else {
@@ -3288,6 +3630,17 @@ extension VirtualMachine {
         }
         register("kotlin.time.TimeSource$Monotonic.markNow-z9LOYto()J") { _, _ in
             .long(Int64(DispatchTime.now().uptimeNanoseconds))
+        }
+        // A time mark is a reading of the monotonic clock, in nanoseconds, and
+        // a duration added to it is another reading further on.
+        register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.plus-LRDsOJo(JJ)J") { vm, args in
+            .long(vm.long(args, 0) &+ vm.long(args, 2))
+        }
+        register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.minus-LRDsOJo(JJ)J") { vm, args in
+            .long(vm.long(args, 0) &- vm.long(args, 2))
+        }
+        register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.elapsedNow-UwyO8pc(J)J") { vm, args in
+            .long(Int64(DispatchTime.now().uptimeNanoseconds) &- vm.long(args, 0))
         }
 
         // android.net.Uri: the encoding an extension asks for its queries.

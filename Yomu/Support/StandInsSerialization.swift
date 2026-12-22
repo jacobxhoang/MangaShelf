@@ -2007,6 +2007,9 @@ extension VirtualMachine {
         register("java.lang.Float.valueOf(F)Ljava/lang/Float;") { vm, args in
             .object(vm.boxedFloat(Float(bitPattern: vm.handle(args, 0))))
         }
+        register("kotlin.coroutines.jvm.internal.Boxing.boxDouble(D)Ljava/lang/Double;") { vm, args in
+            .object(vm.boxedDouble(vm.double(args, 0)))
+        }
         register("java.lang.Float.floatValue()F") { vm, args in
             if let value = vm.floatBox(vm.handle(args, 0)) { return .float(value) }
             return .float(Float(vm.doubleOf(vm.handle(args, 0))))

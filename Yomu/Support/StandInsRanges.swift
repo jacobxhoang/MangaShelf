@@ -191,6 +191,31 @@ extension VirtualMachine {
                 let value = vm.int(args, 1)
                 return .int(value >= range.first && value <= range.last ? 1 : 0)
             }
+            register("\(owner).iterator()Lkotlin/collections/CharIterator;") { vm, args in
+                let range = try vm.range(args, 0, "\(owner).iterator")
+                let iterator = NativeRangeIterator(first: range.first, last: range.last, step: range.step)
+                return .object(vm.allocateForeign("kotlin.ranges.CharProgressionIterator", iterator))
+            }
+        }
+        for owner in ["kotlin.ranges.CharProgressionIterator", "kotlin.collections.CharIterator"] {
+            register("\(owner).hasNext()Z") { vm, args in
+                guard let iterator = vm.payload(at: vm.handle(args, 0), as: NativeRangeIterator.self) else {
+                    return .int(0)
+                }
+                return .int(iterator.hasNext ? 1 : 0)
+            }
+            register("\(owner).nextChar()C") { vm, args in
+                guard let iterator = vm.payload(at: vm.handle(args, 0), as: NativeRangeIterator.self) else {
+                    return .int(0)
+                }
+                return .int(iterator.next())
+            }
+            register("\(owner).next()Ljava/lang/Object;") { vm, args in
+                guard let iterator = vm.payload(at: vm.handle(args, 0), as: NativeRangeIterator.self) else {
+                    return .object(0)
+                }
+                return .object(vm.boxedInt(iterator.next()))
+            }
         }
         register("kotlin.ranges.IntProgression.<init>(III)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("IntProgression.<init>") }

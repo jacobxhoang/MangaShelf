@@ -2929,6 +2929,34 @@ extension VirtualMachine {
                 offsetSeconds: parsed.offsetSeconds ?? 0
             ))
         }
+        // parse(text) { query }: the parsed time is handed to the query, as the
+        // lambda (e.g. LocalDate::from) asks.
+        register("\(owner).parse(Ljava/lang/CharSequence;Ljava/time/temporal/TemporalQuery;)Ljava/lang/Object;") { vm, args in
+            let formatter = try vm.timeFormatter(args, 0, "DateTimeFormatter.parse")
+            let text = vm.text(args, 1)
+            guard let parsed = TimePattern.parsed(text, pattern: formatter.pattern, locale: formatter.locale, zone: formatter.zone) else {
+                throw InterpreterError.javaException("DateTimeParseException: could not read \"\(text)\"")
+            }
+            let kind: NativeTemporal.Kind = parsed.hasDate ? (parsed.hasTime ? .dateTime : .date) : .time
+            let temporal = vm.temporalHandle(
+                kind,
+                parsed.fields,
+                zone: parsed.zone ?? formatter.zone,
+                offsetSeconds: parsed.offsetSeconds ?? 0
+            )
+            let query = vm.handle(args, 2)
+            if query != 0,
+               vm.responds(to: "queryFrom", descriptor: "(Ljava/time/temporal/TemporalAccessor;)Ljava/lang/Object;", on: query) {
+                let outcome = try vm.call(
+                    method: "queryFrom",
+                    descriptor: "(Ljava/time/temporal/TemporalAccessor;)Ljava/lang/Object;",
+                    on: query,
+                    arguments: [.object(temporal)]
+                )
+                return outcome.value
+            }
+            return .object(temporal)
+        }
         register("\(owner).withLocale(Ljava/util/Locale;)\(type)") { vm, args in
             let formatter = try vm.timeFormatter(args, 0, "DateTimeFormatter.withLocale")
             let copy = NativeDateTimeFormatter(

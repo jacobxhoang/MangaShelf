@@ -1460,6 +1460,20 @@ extension VirtualMachine {
             let wanted = vm.long(args, 1)
             return .int(Int64(source.data.count - source.offset) >= wanted ? 1 : 0)
         }
+        register("okio.ByteString$Companion.encodeUtf8(Ljava/lang/String;)Lokio/ByteString;") { vm, args in
+            .object(vm.allocateForeign("okio.ByteString", NativeSource(Data(vm.text(args, 0).utf8))))
+        }
+        register("okio.ByteString.encodeUtf8()Lokio/ByteString;") { vm, args in
+            .object(vm.allocateForeign("okio.ByteString", NativeSource(Data(vm.text(args, 0).utf8))))
+        }
+        for (name, algorithm) in [("sha256", "SHA-256"), ("sha512", "SHA-512"), ("sha1", "SHA-1"), ("md5", "MD5")] {
+            register("okio.ByteString.\(name)()Lokio/ByteString;") { vm, args in
+                let data = vm.payload(at: vm.handle(args, 0), as: NativeSource.self)?.data ?? Data()
+                let digest = NativeDigest(algorithm)
+                digest.data = data
+                return .object(vm.allocateForeign("okio.ByteString", NativeSource(Data(digest.value))))
+            }
+        }
         register("okio.ByteString.utf8()Ljava/lang/String;") { vm, args in
             let data = vm.payload(at: vm.handle(args, 0), as: NativeSource.self)?.data ?? Data()
             return .object(vm.stringHandle(String(decoding: data, as: UTF8.self)))
