@@ -377,7 +377,7 @@ struct SourceBrowserView: View {
             MangaGrid {
                 ForEach(mangas) { manga in
                     NavigationLink(value: manga) {
-                        MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
+                        MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
                     }
                     .buttonStyle(PressedButtonStyle())
                 }
@@ -541,7 +541,7 @@ struct SubSourceBrowserView: View {
                     MangaGrid {
                         ForEach(mangas) { manga in
                             NavigationLink(value: manga) {
-                                MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
+                                MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
                             }
                             .buttonStyle(PressedButtonStyle())
                         }

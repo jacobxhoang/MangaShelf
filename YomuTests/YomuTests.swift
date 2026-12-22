@@ -44,6 +44,27 @@ struct MangaModelTests {
         #expect(manga().byline == "Unknown author")
     }
 
+    @Test func authorLinksBecomeNames() {
+        let html = "<a href=\"https://weebcentral.com/search?author=KANESHIRO+Muneyuki\" class=\"link\">KANESHIRO Muneyuki</a>, <a href=\"https://weebcentral.com/search?author=NOMURA+Yuusuke\" class=\"link\">NOMURA Yuusuke</a>"
+        let cleaned = Manga.plainNames(html)
+        #expect(cleaned == "KANESHIRO Muneyuki, NOMURA Yuusuke")
+        #expect(manga(author: cleaned).byline == "KANESHIRO Muneyuki, NOMURA Yuusuke")
+    }
+
+    @Test func plainNamesLeavePlainNamesAlone() {
+        #expect(Manga.plainNames("Eiichiro Oda") == "Eiichiro Oda")
+        #expect(Manga.plainNames("<b>One</b> ,  <i>Two</i>") == "One, Two")
+    }
+
+    @Test func plainNamesPutEntitiesBack() {
+        #expect(Manga.plainNames("A &amp; B") == "A & B")
+    }
+
+    @Test func unknownStatusHasNoSubtitle() {
+        #expect(manga().statusSubtitle == nil)
+        #expect(manga(status: .ongoing).statusSubtitle == "Ongoing")
+    }
+
     @Test func mergingKeepsWhatTheDetailsCallLeftOut() {
         let known = manga(author: "Aiko", genres: ["Romance"], summary: "Known", status: .ongoing)
         // A source that answers a details call with only a title and a thumbnail.

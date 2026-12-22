@@ -55,6 +55,37 @@ struct Manga: Codable, Hashable, Identifiable {
         return "\(first) · \(names[1])"
     }
 
+    /// The status under a grid cell, when the source said one: a listing from many
+    /// extensions leaves it out, and "Unknown" under every cover is just noise.
+    var statusSubtitle: String? {
+        status == .unknown ? nil : status.title
+    }
+
+    /// A source's author or artist as names. Some extensions send the site's own HTML
+    /// (a link for each author), so the tags come out and the entities go back to
+    /// their characters: "A, B" rather than the markup around them.
+    static func plainNames(_ text: String) -> String {
+        guard text.contains("<") || text.contains("&") else { return text }
+        var plain = ""
+        var insideTag = false
+        for character in text {
+            if character == "<" { insideTag = true; continue }
+            if character == ">" { insideTag = false; continue }
+            if !insideTag { plain.append(character) }
+        }
+        for (entity, character) in [
+            ("&amp;", "&"), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"),
+            ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "),
+        ] {
+            plain = plain.replacingOccurrences(of: entity, with: character)
+        }
+        return plain
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
     /// What a source said later, laid over what is already known: a details call may leave
     /// fields empty (Mihon keeps its stored copy), so nothing learnt is lost.
     func merging(_ fresh: Manga) -> Manga {

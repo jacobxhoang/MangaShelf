@@ -510,6 +510,6 @@ private struct LibraryCell: View {
         if newChapters > 0 {
             return newChapters == 1 ? "1 new chapter" : "\(newChapters) new chapters"
         }
-        return entry.manga.status.title
+        return entry.manga.statusSubtitle
     }
 }

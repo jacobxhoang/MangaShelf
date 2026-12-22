@@ -37,7 +37,7 @@ final class AppStore {
 
     private let directory: URL
     private let stateURL: URL
-    private var didSeed = false
+    private var removedSampleBooks = false
 
     // MARK: - Lifecycle
 
@@ -66,7 +66,6 @@ final class AppStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         load()
-        seedIfNeeded()
         suwayomiSource.serverAddress = settings.serverURL
         reloadScriptedSources()
 
@@ -760,7 +759,6 @@ final class AppStore {
         history = backup.history
         categories = backup.categories
         updates = [:]
-        didSeed = true
         lastBackup = Date()
         suwayomiSource.serverAddress = settings.serverURL
         save()
@@ -773,7 +771,8 @@ final class AppStore {
         var progress: [String: ReadingProgress] = [:]
         var readChapters: Set<String> = []
         var settings = Settings()
-        var didSeed = false
+        /// The sample titles the app seeded into the library on first launch are gone.
+        var removedSampleBooks: Bool? = nil
         /// Optional so a state file written before updates existed still loads.
         var updates: [String: [Chapter]]? = nil
         var lastUpdateCheck: Date? = nil
@@ -798,7 +797,7 @@ final class AppStore {
             progress: progress,
             readChapters: readChapters,
             settings: settings,
-            didSeed: didSeed,
+            removedSampleBooks: removedSampleBooks ? true : nil,
             updates: updates.isEmpty ? nil : updates,
             lastUpdateCheck: lastUpdateCheck,
             history: history.isEmpty ? nil : history,
@@ -850,23 +849,35 @@ final class AppStore {
         progress = state.progress
         readChapters = state.readChapters
         settings = state.settings
-        didSeed = state.didSeed
+        removedSampleBooks = state.removedSampleBooks ?? false
         updates = state.updates ?? [:]
         lastUpdateCheck = state.lastUpdateCheck
         history = state.history ?? []
         lastBackup = state.lastBackup
         categories = state.categories ?? []
+
+        // Installs from before the sample titles were taken out drop them once.
+        if !removedSampleBooks {
+            removedSampleBooks = true
+            removeSampleBooks()
+            save()
+        }
     }
 
-    /// A first launch should not land on an empty shelf.
-    private func seedIfNeeded() {
-        guard !didSeed else { return }
-        didSeed = true
-
-        for manga in DemoSource.allMangas.prefix(4) {
-            library.append(LibraryEntry(manga: manga, dateAdded: Date()))
+    /// The app seeded four sample titles into the library on first launch: they are
+    /// taken out of installs that still have them, with what was read of them.
+    private func removeSampleBooks() {
+        let sample = demoSource.id
+        let ids = Set(library.filter { $0.manga.sourceID == sample }.map(\.manga.id))
+        guard !ids.isEmpty else { return }
+        library.removeAll { $0.manga.sourceID == sample }
+        for id in ids {
+            progress[id] = nil
+            updates[id] = nil
         }
-
-        save()
+        readChapters = readChapters.filter { chapterID in
+            !ids.contains { chapterID.hasPrefix($0 + "|") }
+        }
+        history.removeAll { ids.contains($0.manga.id) }
     }
 }
