@@ -180,37 +180,119 @@ final class RuntimeSource: MangaSource {
         return package
     }
 
+    /// A machine and its source, kept between calls: the extension is built once
+    /// and its setup runs once, and every call after that reuses it.
+    private final class Session {
+        let vm: VirtualMachine
+        let source: UInt32
+        /// A machine is not thread-safe: one call on a source waits for the one
+        /// before it.
+        let lock = NSRecursiveLock()
+
+        init(vm: VirtualMachine, source: UInt32) {
+            self.vm = vm
+            self.source = source
+        }
+    }
+
+    private struct SessionEntry {
+        let size: Int
+        let modified: Date?
+        let sessions: [Session]
+    }
+
+    /// How many machines one source keeps: enough for the calls it makes at the
+    /// same time (a title's details and its chapters open together), no more.
+    private static let sessionLimit = 4
+
+    private static let sessionLock = NSLock()
+    private static var sessions: [String: SessionEntry] = [:]
+
     private func perform<T>(
         _ body: @escaping (VirtualMachine, UInt32) throws -> T
     ) async throws -> T {
         let url = packageURL
         let className = sourceClass
+        let key = url.path + "#" + className
 
         return try await Task.detached(priority: .userInitiated) {
             let package = try Self.package(at: url)
-            let vm = VirtualMachine(dex: package.dex)
-            vm.resources = { name in try? package.archive.data(forName: name) }
-            vm.webUserAgent = browserUserAgent
-            vm.webChallenge = { url, userAgent in
-                WebChallenge.shared.solve(url: url, userAgent: userAgent)
-            }
-            var source = try vm.instantiate(className: className)
-            // Newer packages hand their sources out from a factory: the class the
-            // package names makes them, and the first one is the source asked for.
-            if !vm.responds(to: "getName", descriptor: "()Ljava/lang/String;", on: source),
-               vm.responds(to: "createSources", descriptor: "()Ljava/util/List;", on: source) {
-                let outcome = try vm.call(
-                    method: "createSources",
-                    descriptor: "()Ljava/util/List;",
-                    on: source
-                )
-                if case .object(let list) = outcome.value,
-                   let first = vm.elements(of: list)?.first, first != 0 {
-                    source = first
-                }
-            }
-            return try body(vm, source)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+            let modified = attributes[.modificationDate] as? Date
+            let session = try Self.acquire(
+                key: key,
+                url: url,
+                className: className,
+                package: package,
+                size: size,
+                modified: modified
+            )
+            defer { session.lock.unlock() }
+            session.vm.startCall()
+            return try body(session.vm, session.source)
         }.value
+    }
+
+    /// A machine and source for a package, ready for one call. The first call
+    /// builds it and its setup runs once; the calls that follow take a machine
+    /// kept from before. A machine is not thread-safe, so a call at the same
+    /// time as another on the same source gets a machine of its own.
+    private static func acquire(
+        key: String,
+        url: URL,
+        className: String,
+        package: Package,
+        size: Int,
+        modified: Date?
+    ) throws -> Session {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        if let entry = sessions[key], entry.size == size, entry.modified == modified {
+            for session in entry.sessions where session.lock.try() {
+                return session
+            }
+            guard entry.sessions.count < sessionLimit else {
+                // Every machine is busy: this call waits for the one after the
+                // next instead of building one more.
+                let session = entry.sessions.first!
+                session.lock.lock()
+                return session
+            }
+        }
+
+        let session = try make(url: url, className: className, package: package)
+        session.lock.lock()
+        let existing = sessions[key]
+        let kept = existing?.size == size && existing?.modified == modified ? existing!.sessions : []
+        sessions[key] = SessionEntry(size: size, modified: modified, sessions: kept + [session])
+        return session
+    }
+
+    /// Builds a machine and its source: the extension's setup runs here, once.
+    private static func make(url: URL, className: String, package: Package) throws -> Session {
+        let vm = VirtualMachine(dex: package.dex)
+        vm.resources = { name in try? package.archive.data(forName: name) }
+        vm.webUserAgent = browserUserAgent
+        vm.webChallenge = { url, userAgent in
+            WebChallenge.shared.solve(url: url, userAgent: userAgent)
+        }
+        var source = try vm.instantiate(className: className)
+        // Newer packages hand their sources out from a factory: the class the
+        // package names makes them, and the first one is the source asked for.
+        if !vm.responds(to: "getName", descriptor: "()Ljava/lang/String;", on: source),
+           vm.responds(to: "createSources", descriptor: "()Ljava/util/List;", on: source) {
+            let outcome = try vm.call(
+                method: "createSources",
+                descriptor: "()Ljava/util/List;",
+                on: source
+            )
+            if case .object(let list) = outcome.value,
+               let first = vm.elements(of: list)?.first, first != 0 {
+                source = first
+            }
+        }
+        return Session(vm: vm, source: source)
     }
 
     // MARK: - Turning the extension's objects into the app's

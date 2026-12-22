@@ -181,6 +181,14 @@ final class VirtualMachine {
 
     typealias Native = (VirtualMachine, [UInt32]) throws -> RuntimeValue
 
+    /// What a method call lands on: the package's own method, a stand-in, or
+    /// nothing at all.
+    private enum Callable {
+        case method(DexClassInfo, DexMethodInfo)
+        case native(Native)
+        case missing
+    }
+
     private let dex: DexFile
     private let budget: Int
     private let maxDepth = 256
@@ -190,6 +198,11 @@ final class VirtualMachine {
     private var classHandles: [String: UInt32] = [:]
     private var staticFields: [Int: UInt64] = [:]
     private var natives: [String: Native] = [:]
+    /// The instructions already decoded, by their place in the package's code:
+    /// a loop only decodes them once.
+    private var operations: [Int: Dalvik.Operation] = [:]
+    /// The calls already looked up, by the class and the method's member name.
+    private var callables: [String: Callable] = [:]
 
     /// Swift objects behind handles the interpreter holds but does not model —
     /// a URL, a list, an HTML element — for the library stand-ins.
@@ -234,6 +247,13 @@ final class VirtualMachine {
         self.dex = dex
         self.budget = budget
         installNatives()
+    }
+
+    /// Counts a call from nothing, so a machine kept for the next call spends
+    /// its budget on that call alone.
+    func startCall() {
+        instructionCount = 0
+        callCount = 0
     }
 
     // MARK: - Running
@@ -290,7 +310,7 @@ final class VirtualMachine {
     /// Creates an instance of a class from the package, running the class's
     /// static initialiser and its no-argument constructor.
     func instantiate(className: String) throws -> UInt32 {
-        guard let classInfo = dex.classes.first(where: { $0.name == className }) else {
+        guard let classInfo = dex.classNamed(className) else {
             throw InterpreterError.missingClass(className)
         }
         try initialize(classInfo)
@@ -373,7 +393,7 @@ final class VirtualMachine {
                 let prefix = "\(current).\(name)"
                 return String(key.dropFirst(prefix.count))
             }
-            guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return nil }
+            guard let classInfo = dex.classNamed(current) else { return nil }
             if let method = classInfo.methods.first(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) {
                 return method.descriptor
             }
@@ -387,7 +407,7 @@ final class VirtualMachine {
     func hasConstructor(ofType descriptor: String, parameters: String) -> Bool {
         let current = DexFile.className(from: descriptor)
         if natives.keys.contains(where: { $0.hasPrefix("\(current).<init>\(parameters)") }) { return true }
-        guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return false }
+        guard let classInfo = dex.classNamed(current) else { return false }
         return classInfo.methods.contains(where: { $0.name == "<init>" && $0.descriptor == parameters + "V" })
     }
 
@@ -430,7 +450,7 @@ final class VirtualMachine {
         initializedClasses.insert(classInfo.name)
 
         if let superName = classInfo.superName,
-           let superClass = dex.classes.first(where: { $0.name == superName }) {
+           let superClass = dex.classNamed(superName) {
             try initialize(superClass)
         }
         if let initializer = classInfo.methods.first(where: {
@@ -476,7 +496,7 @@ final class VirtualMachine {
         guard index >= 0, index < dex.fieldReferences.count else { return 0 }
 
         let field = dex.fieldReferences[index]
-        if let owner = dex.classes.first(where: { $0.name == field.owner }) {
+        if let owner = dex.classNamed(field.owner) {
             if !initializedClasses.contains(owner.name) {
                 do {
                     try initialize(owner)
@@ -690,7 +710,7 @@ final class VirtualMachine {
         var seen = Set<String>()
 
         while let current = currentName, seen.insert(current).inserted {
-            guard let classInfo = dex.classes.first(where: { $0.name == current }) else {
+            guard let classInfo = dex.classNamed(current) else {
                 return nil
             }
             if let method = classInfo.methods.first(where: {
@@ -804,7 +824,7 @@ final class VirtualMachine {
                     pending.append(contentsOf: supertypes)
                     continue
                 }
-                guard let classInfo = dex.classes.first(where: { $0.name == current }) else {
+                guard let classInfo = dex.classNamed(current) else {
                     // The chain leaves this file, so the cast cannot be judged.
                     return true
                 }
@@ -829,7 +849,7 @@ final class VirtualMachine {
         argumentWords: [UInt32],
         caller: DexClassInfo
     ) throws -> RuntimeValue {
-        let key = "\(reference.owner).\(reference.name)\(reference.descriptor)"
+        let key = reference.key
         if trace { recentOperations.append("invoke \(key)") }
 
         switch opcode {
@@ -850,17 +870,8 @@ final class VirtualMachine {
 
         case 0x71, 0x77, 0x70, 0x76:
             // invoke-static and invoke-direct
-            if let native = natives[key] {
-                return try native(self, argumentWords)
-            }
-            if let (classInfo, method) = resolve(
-                owner: reference.owner,
-                name: reference.name,
-                descriptor: reference.descriptor
-            ) {
-                return try execute(method: method, of: classInfo, arguments: argumentWords)
-            }
-            throw InterpreterError.missingMethod(key)
+            let target = callable(reference, owner: reference.owner, nativesFirst: true)
+            return try perform(target, argumentWords: argumentWords, key: key)
 
         default:
             // invoke-virtual, invoke-super and invoke-interface
@@ -885,19 +896,54 @@ final class VirtualMachine {
                 throw InterpreterError.nullReference(key)
             }
 
-            if let (classInfo, method) = resolve(
-                owner: actualClass,
-                name: reference.name,
-                descriptor: reference.descriptor
-            ) {
-                return try execute(method: method, of: classInfo, arguments: argumentWords)
-            }
-            if let native = natives["\(actualClass).\(reference.name)\(reference.descriptor)"] {
+            let target = callable(reference, owner: actualClass, nativesFirst: false)
+            if case .missing = target, actualClass != reference.owner, let native = natives[key] {
                 return try native(self, argumentWords)
             }
-            if let native = natives[key] {
-                return try native(self, argumentWords)
-            }
+            return try perform(target, argumentWords: argumentWords, key: key)
+        }
+    }
+
+    /// The call a method reference lands on in the given class: the package's own
+    /// method or a stand-in, looked up once and kept for the calls that follow.
+    private func callable(
+        _ reference: DexMethodReference,
+        owner: String,
+        nativesFirst: Bool
+    ) -> Callable {
+        let member = owner + "." + reference.member
+        let key = (nativesFirst ? "static|" : "virtual|") + member
+        if let known = callables[key] { return known }
+
+        let found: Callable
+        if nativesFirst, let native = natives[member] {
+            found = .native(native)
+        } else if let (classInfo, method) = resolve(
+            owner: owner,
+            name: reference.name,
+            descriptor: reference.descriptor
+        ) {
+            found = .method(classInfo, method)
+        } else if let native = natives[member] {
+            found = .native(native)
+        } else {
+            found = .missing
+        }
+        callables[key] = found
+        return found
+    }
+
+    private func perform(
+        _ callable: Callable,
+        argumentWords: [UInt32],
+        key: String
+    ) throws -> RuntimeValue {
+        switch callable {
+        case .method(let classInfo, let method):
+            return try execute(method: method, of: classInfo, arguments: argumentWords)
+        case .native(let native):
+            return try native(self, argumentWords)
+        case .missing:
             throw InterpreterError.missingMethod(key)
         }
     }
@@ -949,8 +995,15 @@ final class VirtualMachine {
                 continue
             }
 
-            guard let op = Dalvik.operation(units: units, at: pc) else {
-                throw InterpreterError.malformed("an instruction at code unit \(pc)")
+            let op: Dalvik.Operation
+            if let decoded = operations[method.codeOffset + pc] {
+                op = decoded
+            } else {
+                guard let decoded = Dalvik.operation(units: units, at: pc) else {
+                    throw InterpreterError.malformed("an instruction at code unit \(pc)")
+                }
+                operations[method.codeOffset + pc] = decoded
+                op = decoded
             }
 
             if trace {

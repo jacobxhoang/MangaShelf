@@ -74,7 +74,15 @@ struct DexFile {
     let types: [String]
     let methodReferences: [DexMethodReference]
     let fieldReferences: [DexFieldReference]
+    /// Where each class sits in `classes`, by its name.
+    let classIndex: [String: Int]
     private let bytes: [UInt8]
+
+    /// The class of that name, if the package carries one.
+    func classNamed(_ name: String) -> DexClassInfo? {
+        guard let index = classIndex[name], classes.indices.contains(index) else { return nil }
+        return classes[index]
+    }
 
     /// The 16-bit code units of one method, read from its code item.
     func codeUnits(at codeOffset: Int, count: Int) -> [UInt16] {
@@ -279,6 +287,13 @@ struct DexFile {
         self.types = descriptors
         self.methodReferences = methodReferences
         self.fieldReferences = fieldReferences
+
+        var index: [String: Int] = [:]
+        index.reserveCapacity(parsedClasses.count)
+        for (position, dexClass) in parsedClasses.enumerated() {
+            index[dexClass.name] = position
+        }
+        self.classIndex = index
     }
 
     // MARK: - Class data
@@ -438,6 +453,19 @@ struct DexMethodReference {
     let owner: String
     let name: String
     let descriptor: String
+    /// The name and parameters the method is looked up by, without its owner.
+    let member: String
+    /// The whole name the method is looked up by: owner, name and parameters.
+    let key: String
+
+    init(owner: String, name: String, descriptor: String) {
+        self.owner = owner
+        self.name = name
+        self.descriptor = descriptor
+        let member = "\(name)\(descriptor)"
+        self.member = member
+        self.key = "\(owner).\(member)"
+    }
 }
 
 struct DexFieldReference {
