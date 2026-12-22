@@ -412,11 +412,17 @@ extension VirtualMachine {
         register("java.lang.String.concat(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(vm.text(args, 0) + vm.text(args, 1)))
         }
+        register("java.lang.String.format(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.text(args, 1)))
+        }
         register("java.lang.String.format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(vm.text(args, 0)))
         }
         register("java.lang.String.valueOf(I)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(String(vm.int(args, 0))))
+        }
+        register("java.lang.String.valueOf(D)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(String(vm.double(args, 0))))
         }
         register("java.lang.String.valueOf(J)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(String(vm.long(args, 0))))
@@ -444,6 +450,16 @@ extension VirtualMachine {
         // kotlin.text
         register("kotlin.text.StringsKt.trim(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;") { vm, args in
             .object(vm.stringHandle(vm.text(args, 0).trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        register("kotlin.text.StringsKt.trimEnd(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;") { vm, args in
+            var scalars = Array(vm.text(args, 0).unicodeScalars)
+            while let last = scalars.last, CharacterSet.whitespacesAndNewlines.contains(last) { scalars.removeLast() }
+            return .object(vm.stringHandle(String(String.UnicodeScalarView(scalars))))
+        }
+        register("kotlin.text.StringsKt.trimStart(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;") { vm, args in
+            var scalars = Array(vm.text(args, 0).unicodeScalars)
+            while let first = scalars.first, CharacterSet.whitespacesAndNewlines.contains(first) { scalars.removeFirst() }
+            return .object(vm.stringHandle(String(String.UnicodeScalarView(scalars))))
         }
         register("kotlin.text.StringsKt.isBlank(Ljava/lang/CharSequence;)Z") { vm, args in
             .int(vm.text(args, 0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0)
@@ -2264,6 +2280,258 @@ extension VirtualMachine {
     }
 
     private func installMiscKotlinStandIns() {
+        // Reflection lookups. Newer extensions ask what methods and constructors the
+        // app's classes have (SMangaUpdate's lazy constructors, a chapter's thumbnail),
+        // using what is there and skipping what is not: a missing method is the
+        // NoSuchMethodException Java throws, which their own try/catch takes.
+        register("java.lang.Class.getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;") { vm, args in
+            guard args.count >= 3, case .classObject(let descriptor)? = vm.object(at: vm.handle(args, 0)) else {
+                throw InterpreterError.nullReference("Class.getMethod")
+            }
+            let name = vm.text(args, 1)
+            let parameters = try vm.parameterDescriptor(args, 2, "Class.getMethod")
+            guard vm.hasMethod(ofType: descriptor, name: name, parameters: parameters) else {
+                throw InterpreterError.javaException("NoSuchMethodException: \(DexFile.className(from: descriptor)).\(name)\(parameters)")
+            }
+            return .object(vm.runtimeInstance("java.lang.reflect.Method"))
+        }
+        register("java.lang.Class.getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;") { vm, args in
+            guard args.count >= 2, case .classObject(let descriptor)? = vm.object(at: vm.handle(args, 0)) else {
+                throw InterpreterError.nullReference("Class.getConstructor")
+            }
+            let parameters = try vm.parameterDescriptor(args, 1, "Class.getConstructor")
+            guard vm.hasConstructor(ofType: descriptor, parameters: parameters) else {
+                throw InterpreterError.javaException("NoSuchMethodException: \(DexFile.className(from: descriptor)).<init>\(parameters)V")
+            }
+            return .object(vm.runtimeInstance("java.lang.reflect.Constructor"))
+        }
+        register("java.lang.reflect.Method.getName()Ljava/lang/String;") { _, _ in
+            .object(0)
+        }
+
+        // Arrays.copyOf: a new array of the length asked, the old items at its start.
+        for type in ["[Ljava/lang/Object;", "[Ljava/lang/String;", "[Ljava/lang/Class;", "[I", "[J", "[B", "[C", "[S", "[Z", "[F", "[D"] {
+            register("java.util.Arrays.copyOf(\(type)I)\(type)") { vm, args in
+                guard case .array(let old)? = vm.object(at: vm.handle(args, 0)) else {
+                    throw InterpreterError.nullReference("Arrays.copyOf")
+                }
+                let length = max(Int(vm.int(args, 1)), 0)
+                let per = old.wordsPerElement
+                var words = Array(old.words.prefix(length * per))
+                words += [UInt32](repeating: 0, count: length * per - words.count)
+                return .object(vm.allocate(.array(HeapArray(typeDescriptor: old.typeDescriptor, words: words))))
+            }
+        }
+
+        // kotlin.ranges: the bounds newer sources clamp values with.
+        register("kotlin.ranges.RangesKt.coerceAtLeast(II)I") { vm, args in .int(max(vm.int(args, 0), vm.int(args, 1))) }
+        register("kotlin.ranges.RangesKt.coerceAtMost(II)I") { vm, args in .int(min(vm.int(args, 0), vm.int(args, 1))) }
+        register("kotlin.ranges.RangesKt.coerceAtLeast(JJ)J") { vm, args in .long(max(vm.long(args, 0), vm.long(args, 1))) }
+        register("kotlin.ranges.RangesKt.coerceAtMost(JJ)J") { vm, args in .long(min(vm.long(args, 0), vm.long(args, 1))) }
+        register("kotlin.ranges.RangesKt.coerceIn(III)I") { vm, args in
+            let value = vm.int(args, 0), low = vm.int(args, 1), high = vm.int(args, 2)
+            return .int(min(max(value, low), high))
+        }
+
+        // kotlin.collections: the list, array and map helpers the generated sources use.
+        register("kotlin.collections.CollectionsKt.getLastIndex(Ljava/util/List;)I") { vm, args in
+            .int(Int32(try vm.list(args, 0, "CollectionsKt.getLastIndex").items.count - 1))
+        }
+        register("kotlin.collections.CollectionsKt.take(Ljava/lang/Iterable;I)Ljava/util/List;") { vm, args in
+            let items = try vm.list(args, 0, "CollectionsKt.take").items
+            return .object(vm.listHandle(Array(items.prefix(max(Int(vm.int(args, 1)), 0)))))
+        }
+        register("kotlin.collections.CollectionsKt.drop(Ljava/lang/Iterable;I)Ljava/util/List;") { vm, args in
+            let items = try vm.list(args, 0, "CollectionsKt.drop").items
+            return .object(vm.listHandle(Array(items.dropFirst(max(Int(vm.int(args, 1)), 0)))))
+        }
+        register("kotlin.collections.ArraysKt.asList([Ljava/lang/Object;)Ljava/util/List;") { vm, args in
+            guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else {
+                throw InterpreterError.nullReference("ArraysKt.asList")
+            }
+            return .object(vm.listHandle(array.words))
+        }
+        register("kotlin.collections.ArraysKt.contains([Ljava/lang/Object;Ljava/lang/Object;)Z") { vm, args in
+            guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else { return .int(0) }
+            return .int(array.words.contains(vm.handle(args, 1)) ? 1 : 0)
+        }
+        register("kotlin.collections.ArraysKt.joinToString$default([Ljava/lang/Object;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ILjava/lang/CharSequence;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/String;") { vm, args in
+            guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else {
+                return .object(vm.stringHandle(""))
+            }
+            let separator = vm.handle(args, 1) != 0 ? vm.text(args, 1) : ", "
+            let prefix = vm.handle(args, 2) != 0 ? vm.text(args, 2) : ""
+            let postfix = vm.handle(args, 3) != 0 ? vm.text(args, 3) : ""
+            let truncated = vm.handle(args, 5) != 0 ? vm.text(args, 5) : "..."
+            let limit = vm.int(args, 4) > 0 ? Int(vm.int(args, 4)) : array.words.count
+            let transform = vm.handle(args, 6)
+            var texts: [String] = []
+            for (index, word) in array.words.enumerated() where index < limit {
+                if transform != 0 {
+                    let outcome = try vm.call(method: "invoke", descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;", on: transform, arguments: [.object(word)])
+                    if case .object(let handle) = outcome.value { texts.append(vm.stringValue(of: handle)) }
+                } else {
+                    texts.append(vm.stringValue(of: word))
+                }
+            }
+            var text = prefix + texts.joined(separator: separator)
+            if limit < array.words.count { text += separator + truncated }
+            text += postfix
+            return .object(vm.stringHandle(text))
+        }
+        register("kotlin.collections.MapsKt.toMap(Ljava/lang/Iterable;)Ljava/util/Map;") { vm, args in
+            let items = try vm.list(args, 0, "MapsKt.toMap").items
+            let map = NativeMap()
+            for item in items {
+                if let pair = vm.payload(at: item, as: NativePair.self) {
+                    map.entries[vm.stringValue(of: pair.first)] = pair.second
+                }
+            }
+            return .object(vm.allocateForeign("java.util.HashMap", map))
+        }
+        register("kotlin.collections.MapsKt.toMap(Ljava/util/Map;)Ljava/util/Map;") { vm, args in
+            let source = try vm.map(args, 0, "MapsKt.toMap")
+            let map = NativeMap()
+            map.entries = source.entries
+            return .object(vm.allocateForeign("java.util.LinkedHashMap", map))
+        }
+
+        // java.util.Map: the reads and writes extensions make on a map they built.
+        for owner in ["java.util.Map", "java.util.HashMap", "java.util.LinkedHashMap", "java.util.TreeMap", "java.util.EnumMap", "java.util.concurrent.ConcurrentHashMap"] {
+            register("\(owner).get(Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).get")
+                return .object(map.entries[vm.text(args, 1)] ?? 0)
+            }
+            register("\(owner).getOrDefault(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).getOrDefault")
+                return .object(map.entries[vm.text(args, 1)] ?? vm.handle(args, 2))
+            }
+            register("\(owner).containsKey(Ljava/lang/Object;)Z") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).containsKey")
+                return .int(map.entries[vm.text(args, 1)] != nil ? 1 : 0)
+            }
+            register("\(owner).put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).put")
+                let key = vm.text(args, 1)
+                let previous = map.entries[key] ?? 0
+                map.entries[key] = vm.handle(args, 2)
+                return .object(previous)
+            }
+            register("\(owner).remove(Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).remove")
+                return .object(map.entries.removeValue(forKey: vm.text(args, 1)) ?? 0)
+            }
+            register("\(owner).size()I") { vm, args in
+                .int(Int32(try vm.map(args, 0, "\(owner).size").entries.count))
+            }
+            register("\(owner).isEmpty()Z") { vm, args in
+                .int(try vm.map(args, 0, "\(owner).isEmpty").entries.isEmpty ? 1 : 0)
+            }
+            register("\(owner).keySet()Ljava/util/Set;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).keySet")
+                return .object(vm.listHandle(map.entries.keys.map { vm.stringHandle($0) }))
+            }
+            register("\(owner).values()Ljava/util/Collection;") { vm, args in
+                let map = try vm.map(args, 0, "\(owner).values")
+                return .object(vm.listHandle(Array(map.entries.values)))
+            }
+        }
+        for owner in ["java.util.ArrayList", "java.util.List", "java.util.LinkedList"] {
+            register("\(owner).set(ILjava/lang/Object;)Ljava/lang/Object;") { vm, args in
+                let list = try vm.list(args, 0, "set")
+                let index = Int(vm.int(args, 1))
+                guard list.items.indices.contains(index) else {
+                    throw InterpreterError.javaException("IndexOutOfBoundsException: Index \(index) out of bounds for length \(list.items.count)")
+                }
+                let previous = list.items[index]
+                list.items[index] = vm.handle(args, 2)
+                return .object(previous)
+            }
+        }
+
+        // kotlin.text: the helpers the generated sources use.
+        register("kotlin.text.StringsKt.append(Ljava/lang/StringBuilder;[Ljava/lang/String;)Ljava/lang/StringBuilder;") { vm, args in
+            let builder = try vm.builder(args, 0, "StringsKt.append")
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                for word in array.words { builder.text += vm.string(at: word) ?? "" }
+            }
+            return .object(vm.handle(args, 0))
+        }
+        register("kotlin.text.StringsKt.toIntOrNull(Ljava/lang/String;I)Ljava/lang/Integer;") { vm, args in
+            guard let value = Int32(vm.text(args, 0), radix: Int(vm.int(args, 1))) else { return .object(0) }
+            return .object(vm.boxedInt(value))
+        }
+        register("kotlin.text.StringsKt.lines(Ljava/lang/CharSequence;)Ljava/util/List;") { vm, args in
+            var lines: [String] = []
+            vm.text(args, 0).enumerateLines { line, _ in lines.append(line) }
+            if lines.isEmpty { lines = [""] }
+            return .object(vm.listHandle(lines.map { vm.stringHandle($0) }))
+        }
+        register("kotlin.text.Regex$Companion.escape(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 1)
+            return .object(vm.stringHandle("\\Q" + text.replacingOccurrences(of: "\\E", with: "\\E\\\\E\\Q") + "\\E"))
+        }
+        register("kotlin.text.Regex.replaceFirst(Ljava/lang/CharSequence;Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            guard let regex = vm.payload(at: vm.handle(args, 0), as: NativeRegex.self),
+                  let expression = regex.regex
+            else { throw InterpreterError.malformed("Regex.replaceFirst without a pattern") }
+            let input = vm.text(args, 1)
+            let template = vm.text(args, 2)
+            let range = NSRange(input.startIndex..., in: input)
+            guard let match = expression.firstMatch(in: input, range: range),
+                  let found = Range(match.range, in: input)
+            else { return .object(vm.stringHandle(input)) }
+            let replacement = expression.replacementString(for: match, in: input, offset: 0, template: template)
+            return .object(vm.stringHandle(String(input[..<found.lowerBound]) + replacement + String(input[found.upperBound...])))
+        }
+        register("kotlin.text.Regex.findAll$default(Lkotlin/text/Regex;Ljava/lang/CharSequence;IILjava/lang/Object;)Lkotlin/sequences/Sequence;") { vm, args in
+            guard let regex = vm.payload(at: vm.handle(args, 0), as: NativeRegex.self),
+                  let expression = regex.regex
+            else { throw InterpreterError.malformed("Regex.findAll without a pattern") }
+            let input = vm.text(args, 1)
+            let start = min(max(Int(vm.int(args, 2)), 0), input.count)
+            let index = input.index(input.startIndex, offsetBy: start)
+            let range = NSRange(index..., in: input)
+            let matches = expression.matches(in: input, range: range).map { match -> UInt32 in
+                let groups = (0..<match.numberOfRanges).map { group -> String in
+                    guard let found = Range(match.range(at: group), in: input) else { return "" }
+                    return String(input[found])
+                }
+                return vm.allocateForeign("kotlin.text.MatchResult", NativeMatchResult(groups))
+            }
+            return .object(vm.allocateForeign("kotlin.sequences.Sequence", NativeSequence(matches)))
+        }
+        register("java.lang.String.toUpperCase(Ljava/util/Locale;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.text(args, 0).uppercased()))
+        }
+
+        // java.lang.Math and the time helpers around it.
+        register("java.lang.Math.abs(D)D") { vm, args in .double(abs(vm.double(args, 0))) }
+        register("java.lang.Math.abs(F)F") { vm, args in .float(abs(Float(bitPattern: vm.handle(args, 0)))) }
+        register("java.lang.Math.abs(I)I") { vm, args in .int(abs(vm.int(args, 0))) }
+        register("java.lang.Math.abs(J)J") { vm, args in .long(abs(vm.long(args, 0))) }
+        register("java.lang.Math.min(II)I") { vm, args in .int(min(vm.int(args, 0), vm.int(args, 1))) }
+        register("java.lang.Math.max(II)I") { vm, args in .int(max(vm.int(args, 0), vm.int(args, 1))) }
+        register("java.lang.Math.min(DD)D") { vm, args in .double(min(vm.double(args, 0), vm.double(args, 1))) }
+        register("java.lang.Math.max(DD)D") { vm, args in .double(max(vm.double(args, 0), vm.double(args, 1))) }
+        register("java.time.format.DateTimeFormatterBuilder.parseDefaulting(Ljava/time/temporal/TemporalField;J)Ljava/time/format/DateTimeFormatterBuilder;") { vm, args in
+            .object(vm.handle(args, 0))
+        }
+        register("kotlin.time.TimeSource$Monotonic.markNow-z9LOYto()J") { _, _ in
+            .long(Int64(DispatchTime.now().uptimeNanoseconds))
+        }
+
+        // android.net.Uri: the encoding an extension asks for its queries.
+        register("android.net.Uri.encode(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(NativeHttpUrl.encode(vm.text(args, 0))))
+        }
+
+        // The app's own version, as extensions that say who they are ask for it.
+        register("eu.kanade.tachiyomi.AppInfo.getVersionName()Ljava/lang/String;") { vm, _ in
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.20.0"
+            return .object(vm.stringHandle(version))
+        }
+
         // Pairs
         register("kotlin.Pair.<init>(Ljava/lang/Object;Ljava/lang/Object;)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Pair.<init>") }

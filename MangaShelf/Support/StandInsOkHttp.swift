@@ -385,6 +385,22 @@ extension VirtualMachine {
             builder.segments.append(vm.text(args, 1))
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.HttpUrl$Builder.addPathSegments(Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.addPathSegments")
+            let path = vm.text(args, 1)
+            builder.segments += path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.HttpUrl$Builder.setPathSegment(ILjava/lang/String;)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.setPathSegment")
+            let index = Int(vm.int(args, 1))
+            let segment = vm.text(args, 2)
+            if index >= 0 {
+                while builder.segments.count <= index { builder.segments.append("") }
+                builder.segments[index] = segment
+            }
+            return .object(vm.handle(args, 0))
+        }
         register("okhttp3.HttpUrl$Builder.build()Lokhttp3/HttpUrl;") { vm, args in
             let builder = try vm.url(args, 0, "HttpUrl.Builder.build")
             let url = NativeHttpUrl(
@@ -411,6 +427,12 @@ extension VirtualMachine {
         }
 
         // Headers
+        register("okhttp3.Headers.newBuilder()Lokhttp3/Headers$Builder;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.newBuilder")
+            let builder = NativeHeaders()
+            builder.entries = headers.entries
+            return .object(vm.allocateForeign("okhttp3.Headers$Builder", builder))
+        }
         register("okhttp3.Headers$Builder.<init>()V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Headers.Builder") }
             vm.foreign[vm.handle(args, 0)] = NativeHeaders()
@@ -940,6 +962,16 @@ extension VirtualMachine {
             return .object(vm.allocateForeign("okhttp3.Call", NativeCall(request: chain.request)))
         }
 
+        for (method, part) in [("type", 0), ("subtype", 1)] {
+            register("okhttp3.MediaType.\(method)()Ljava/lang/String;") { vm, args in
+                let text = vm.payload(at: vm.handle(args, 0), as: String.self) ?? ""
+                let pieces = text.split(separator: ";").first.map { String($0) }?.split(separator: "/", maxSplits: 1).map(String.init) ?? []
+                return .object(vm.stringHandle(part < pieces.count ? pieces[part] : ""))
+            }
+        }
+        register("okhttp3.MediaType.toString()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: String.self) ?? ""))
+        }
         register("okhttp3.MediaType$Companion.get(Ljava/lang/String;)Lokhttp3/MediaType;") { vm, args in
             .object(vm.allocateForeign("okhttp3.MediaType", vm.text(args, 1)))
         }

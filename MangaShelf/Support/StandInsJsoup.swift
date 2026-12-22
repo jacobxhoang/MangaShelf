@@ -585,6 +585,26 @@ extension VirtualMachine {
             let base = vm.string(at: vm.handle(args, 1)) ?? ""
             return .object(vm.documentHandle(HtmlParser.parse(vm.text(args, 0)), baseUri: base))
         }
+        register("org.jsoup.Jsoup.parseBodyFragment(Ljava/lang/String;)Lorg/jsoup/nodes/Document;") { vm, args in
+            let html = "<html><body>" + vm.text(args, 0) + "</body></html>"
+            return .object(vm.documentHandle(HtmlParser.parse(html), baseUri: ""))
+        }
+        register("org.jsoup.Jsoup.parseBodyFragment(Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/nodes/Document;") { vm, args in
+            let html = "<html><body>" + vm.text(args, 0) + "</body></html>"
+            let base = vm.string(at: vm.handle(args, 1)) ?? ""
+            return .object(vm.documentHandle(HtmlParser.parse(html), baseUri: base))
+        }
+        register("org.jsoup.nodes.TextNode.<init>(Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("TextNode.<init>") }
+            vm.foreign[vm.handle(args, 0)] = HtmlNode(tag: "#text", text: vm.text(args, 1))
+            return .void
+        }
+        register("org.jsoup.helper.Validate.notEmpty(Ljava/lang/String;)V") { vm, args in
+            guard let text = vm.string(at: vm.handle(args, 0)), !text.isEmpty else {
+                throw InterpreterError.javaException("IllegalArgumentException: must not be empty")
+            }
+            return .void
+        }
 
         for owner in ["org.jsoup.nodes.Element", "org.jsoup.nodes.Document"] {
             register("\(owner).attr(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
@@ -930,6 +950,45 @@ extension VirtualMachine {
                 return .object(vm.stringHandle(""))
             }
             return .object(vm.stringHandle(document.baseUri))
+        }
+        register("org.jsoup.nodes.Document.body()Lorg/jsoup/nodes/Element;") { vm, args in
+            let node = try vm.node(args, 0, "Document.body")
+            return .object(vm.allocateForeign("org.jsoup.nodes.Element", CssSelector.first(node, "body") ?? node))
+        }
+        register("org.jsoup.parser.Parser.unescapeEntities(Ljava/lang/String;Z)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(HtmlParser.decodeEntities(vm.text(args, 0))))
+        }
+        for owner in ["org.jsoup.nodes.Element", "org.jsoup.nodes.Document"] {
+            register("\(owner).wholeText()Ljava/lang/String;") { vm, args in
+                .object(vm.stringHandle(try vm.node(args, 0, "Element.wholeText").text))
+            }
+        }
+        register("org.jsoup.nodes.Element.nextElementSiblings()Lorg/jsoup/select/Elements;") { vm, args in
+            let node = try vm.node(args, 0, "Element.nextElementSiblings")
+            var siblings: [HtmlNode] = []
+            if let parent = node.parent {
+                let children = parent.elementChildren
+                if let index = children.firstIndex(where: { $0 === node }) {
+                    siblings = Array(children[(index + 1)...])
+                }
+            }
+            return .object(vm.listHandle(
+                siblings.map { vm.allocateForeign("org.jsoup.nodes.Element", $0) },
+                className: "org.jsoup.select.Elements"
+            ))
+        }
+        register("org.jsoup.select.Elements.select(Ljava/lang/String;)Lorg/jsoup/select/Elements;") { vm, args in
+            let list = try vm.list(args, 0, "Elements.select")
+            let selector = vm.text(args, 1)
+            var matches: [HtmlNode] = []
+            for item in list.items {
+                guard let node = vm.payload(at: item, as: HtmlNode.self) else { continue }
+                matches += CssSelector.select(node, selector)
+            }
+            return .object(vm.listHandle(
+                matches.map { vm.allocateForeign("org.jsoup.nodes.Element", $0) },
+                className: "org.jsoup.select.Elements"
+            ))
         }
         register("org.jsoup.nodes.Document.title()Ljava/lang/String;") { vm, args in
             let node = try vm.node(args, 0, "Document.title")

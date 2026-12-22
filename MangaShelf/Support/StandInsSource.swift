@@ -149,6 +149,10 @@ extension VirtualMachine {
         }
         register("\(owner).getGenres()Ljava/util/List;") { vm, args in
             let manga = try vm.manga(args, 0, "SManga.getGenres")
+            if manga.genres == 0 {
+                // Mihon's titles carry a list of genres from the start, never null.
+                manga.genres = vm.listHandle([])
+            }
             return .object(manga.genres)
         }
         register("\(owner).setGenre(Ljava/lang/String;)V") { vm, args in
@@ -228,6 +232,11 @@ extension VirtualMachine {
         }
         register("\(owner).getTrackers()Ljava/util/Map;") { vm, args in
             let manga = try vm.manga(args, 0, "SManga.getTrackers")
+            if manga.trackers == 0 {
+                // Mihon starts every title with an empty map, and extension code
+                // reads straight from it.
+                manga.trackers = vm.allocateForeign("java.util.HashMap", NativeMap())
+            }
             return .object(manga.trackers)
         }
         register("\(owner).setReadingMode(Leu/kanade/tachiyomi/source/model/SManga$ReadingMode;)V") { vm, args in
@@ -359,7 +368,12 @@ extension VirtualMachine {
             return .void
         }
         register("\(owner).getScanlators()Ljava/util/List;") { vm, args in
-            .object(try vm.chapter(args, 0, "SChapter.getScanlators").scanlators)
+            let chapter = try vm.chapter(args, 0, "SChapter.getScanlators")
+            if chapter.scanlators == 0 {
+                // An empty list, as Mihon's chapters start with.
+                chapter.scanlators = vm.listHandle([])
+            }
+            return .object(chapter.scanlators)
         }
         register("\(owner).setThumbnail(Leu/kanade/tachiyomi/source/model/SChapter$Thumbnail;)V") { vm, args in
             let chapter = try vm.chapter(args, 0, "SChapter.setThumbnail")
@@ -588,6 +602,24 @@ extension VirtualMachine {
             let selection = (flags & 4) != 0 ? 0 : vm.int(args, 3)
             filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: selection)))
             vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$Select.<init>(Ljava/lang/String;[Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1))
+            filter.children = vm.handle(args, 2)
+            let flags = vm.int(args, 5)
+            let selection = (flags & 4) != 0 ? 0 : vm.int(args, 3)
+            filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: selection)))
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$Select.setState(Ljava/lang/Object;)V") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner)$Header.<init>(Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Header.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1))
             return .void
         }
         register("\(owner)$Select.getState()Ljava/lang/Object;") { vm, args in

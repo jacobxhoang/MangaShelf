@@ -354,6 +354,54 @@ final class VirtualMachine {
         return natives["\(className).\(name)\(descriptor)"] != nil
     }
 
+    /// Whether objects of a class have a method with these parameter types: in the
+    /// package's own code (or a superclass's) or in a stand-in. `Class.getMethod` asks.
+    func hasMethod(ofType descriptor: String, name: String, parameters: String) -> Bool {
+        if Self.objectMethods.contains(where: { $0.name == name && $0.parameters == parameters }) { return true }
+        var currentName: String? = DexFile.className(from: descriptor)
+        var seen = Set<String>()
+        while let current = currentName, seen.insert(current).inserted {
+            if natives.keys.contains(where: { $0.hasPrefix("\(current).\(name)\(parameters)") }) { return true }
+            guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return false }
+            if classInfo.methods.contains(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) { return true }
+            currentName = classInfo.superName
+        }
+        return false
+    }
+
+    /// Whether a class has a constructor with these parameter types, in its own
+    /// code or a stand-in. `Class.getConstructor` asks.
+    func hasConstructor(ofType descriptor: String, parameters: String) -> Bool {
+        let current = DexFile.className(from: descriptor)
+        if natives.keys.contains(where: { $0.hasPrefix("\(current).<init>\(parameters)") }) { return true }
+        guard let classInfo = dex.classes.first(where: { $0.name == current }) else { return false }
+        return classInfo.methods.contains(where: { $0.name == "<init>" && $0.descriptor == parameters + "V" })
+    }
+
+    /// The methods every object answers itself, which no class lists.
+    private static let objectMethods: [(name: String, parameters: String)] = [
+        ("toString", "()"), ("hashCode", "()"), ("getClass", "()"), ("equals", "(Ljava/lang/Object;)"),
+        ("notify", "()"), ("notifyAll", "()"),
+    ]
+
+    /// The parameter descriptors of a `Class[]` a reflection call is given, as the
+    /// start of a method descriptor: "()" for none, "(Ljava/lang/String;I)" for two.
+    func parameterDescriptor(_ arguments: [UInt32], _ index: Int, _ name: String) throws -> String {
+        let arrayHandle = handle(arguments, index)
+        if arrayHandle == 0 { return "()" }
+        guard case .array(let array)? = object(at: arrayHandle) else {
+            throw InterpreterError.javaException("IllegalArgumentException: \(name) needs a Class array")
+        }
+        var parameters = "("
+        for word in array.words {
+            guard case .classObject(let descriptor)? = object(at: word) else {
+                throw InterpreterError.javaException("IllegalArgumentException: \(name) needs class values")
+            }
+            parameters += descriptor
+        }
+        return parameters + ")"
+    }
+
     func runtimeClassName(of object: HeapObject) -> String {
         switch object {
         case .instance(let instance): return instance.className
