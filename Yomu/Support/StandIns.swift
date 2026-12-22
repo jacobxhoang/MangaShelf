@@ -1588,6 +1588,14 @@ extension VirtualMachine {
             let list = try vm.list(args, 0, "first")
             return .object(list.items.first ?? 0)
         }
+        register("kotlin.collections.CollectionsKt.indexOf(Ljava/util/List;Ljava/lang/Object;)I") { vm, args in
+            let list = try vm.list(args, 0, "indexOf")
+            return .int(Int32(list.items.firstIndex(of: vm.handle(args, 1)) ?? -1))
+        }
+        register("kotlin.collections.CollectionsKt.indexOf(Ljava/lang/Iterable;Ljava/lang/Object;)I") { vm, args in
+            let list = try vm.list(args, 0, "indexOf")
+            return .int(Int32(list.items.firstIndex(of: vm.handle(args, 1)) ?? -1))
+        }
         register("kotlin.collections.CollectionsKt.first(Ljava/util/List;)Ljava/lang/Object;") { vm, args in
             let list = try vm.list(args, 0, "first")
             guard let item = list.items.first else {
