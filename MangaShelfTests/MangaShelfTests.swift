@@ -2,14 +2,247 @@
 //  MangaShelfTests.swift
 //  MangaShelfTests
 //
+//  The rules that decide what a title page shows and what counts as an update: the parts worth
+//  pinning down, since they are what was wrong when authors and tags did not load.
+//
 
+import Foundation
 import Testing
 @testable import MangaShelf
 
-struct MangaShelfTests {
-
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
+struct MangaModelTests {
+    private func manga(
+        author: String = "",
+        artist: String = "",
+        genres: [String] = [],
+        summary: String = "",
+        status: Manga.Status = .unknown
+    ) -> Manga {
+        Manga(
+            sourceID: "nobu:1",
+            url: "/manga/one",
+            title: "One",
+            author: author,
+            artist: artist,
+            summary: summary,
+            genres: genres,
+            status: status,
+            coverSeed: 1
+        )
     }
 
+    @Test func bylineNamesBothWhenTheyDiffer() {
+        #expect(manga(author: "Aiko", artist: "Ben").byline == "Aiko · Ben")
+    }
+
+    @Test func bylineNamesOneOnce() {
+        #expect(manga(author: "Aiko", artist: "Aiko").byline == "Aiko")
+        #expect(manga(author: "Aiko").byline == "Aiko")
+    }
+
+    @Test func bylineSaysUnknownWhenNobodyIsNamed() {
+        #expect(manga().byline == "Unknown author")
+    }
+
+    @Test func mergingKeepsWhatTheDetailsCallLeftOut() {
+        let known = manga(author: "Aiko", genres: ["Romance"], summary: "Known", status: .ongoing)
+        // A source that answers a details call with only a title and a thumbnail.
+        var fresh = manga()
+        fresh.title = "One, remastered"
+        fresh.thumbnailURL = URL(string: "https://example.com/one.jpg")
+
+        let merged = known.merging(fresh)
+
+        #expect(merged.title == "One, remastered")
+        #expect(merged.author == "Aiko")
+        #expect(merged.genres == ["Romance"])
+        #expect(merged.summary == "Known")
+        #expect(merged.status == .ongoing)
+        #expect(merged.thumbnailURL?.absoluteString == "https://example.com/one.jpg")
+    }
+
+    @Test func mergingTakesWhatTheDetailsCallDidSend() {
+        let known = manga(author: "Aiko")
+        let merged = known.merging(manga(author: "Ben", artist: "Cleo", genres: ["Comedy"], status: .completed))
+
+        #expect(merged.author == "Ben")
+        #expect(merged.artist == "Cleo")
+        #expect(merged.genres == ["Comedy"])
+        #expect(merged.status == .completed)
+    }
+}
+
+struct UpdateRuleTests {
+    private func chapter(_ number: Double, daysAgo: Double = 0) -> Chapter {
+        Chapter(
+            mangaID: "nobu:1|/manga/one",
+            url: "/chapter/\(number)",
+            name: "Chapter \(Int(number))",
+            number: number,
+            dateUpload: Date(timeIntervalSince1970: 1_700_000_000 - daysAgo * 86_400)
+        )
+    }
+
+    @Test func onlyChaptersPastTheNewestSeenAreNew() {
+        let list = [chapter(1), chapter(2), chapter(3)]
+        let fresh = AppStore.fresh(list, lastNumber: 2, lastDate: chapter(2).dateUpload)
+
+        #expect(fresh.map(\.number) == [3])
+    }
+
+    @Test func nothingIsNewWhenTheListHasNotGrown() {
+        let list = [chapter(1), chapter(2)]
+        #expect(AppStore.fresh(list, lastNumber: 2, lastDate: chapter(2).dateUpload).isEmpty)
+    }
+
+    @Test func aFirstCheckReportsNothing() {
+        // No number seen yet: the whole list is not "new", it is what the library starts with.
+        #expect(AppStore.fresh([chapter(1), chapter(2)], lastNumber: nil, lastDate: nil).isEmpty)
+    }
+
+    @Test func sourcesWithoutNumbersFallBackToDates() {
+        // Some sources hand every chapter the same number (-1): dates decide.
+        let old = chapter(-1, daysAgo: 10)
+        let new = chapter(-1, daysAgo: 1)
+        let fresh = AppStore.fresh([old, new], lastNumber: -1, lastDate: old.dateUpload)
+
+        #expect(fresh.count == 1)
+        #expect(fresh.first?.url == new.url)
+    }
+}
+
+struct SettingsDecodingTests {
+    @Test func anOlderSettingsFileStillLoads() throws {
+        // What a build before the chapter and library settings wrote.
+        let json = """
+        {"readingMode":"webtoon","showPageNumber":false,"doublePage":true,"serverURL":"http://box:4567"}
+        """.data(using: .utf8)!
+
+        let settings = try JSONDecoder().decode(Settings.self, from: json)
+
+        #expect(settings.readingMode == .webtoon)
+        #expect(settings.showPageNumber == false)
+        #expect(settings.doublePage == true)
+        #expect(settings.serverURL == "http://box:4567")
+        #expect(settings.chapterOrder == .newest)
+        #expect(settings.chapterFilter == .all)
+        #expect(settings.keepScreenOn == true)
+        #expect(settings.librarySort == .title)
+        #expect(settings.libraryFilter == .all)
+        #expect(settings.readerBackground == .black)
+    }
+
+    @Test func settingsSurviveARoundTrip() throws {
+        var settings = Settings()
+        settings.chapterOrder = .oldest
+        settings.chapterFilter = .downloaded
+        settings.librarySort = .recentlyRead
+        settings.libraryFilter = .unread
+        settings.readerBackground = .dim
+
+        let data = try JSONEncoder().encode(settings)
+        let restored = try JSONDecoder().decode(Settings.self, from: data)
+
+        #expect(restored == settings)
+    }
+
+    @Test func aLibraryEntryFromAnOlderFileLoads() throws {
+        let json = """
+        {"manga":{"sourceID":"nobu:1","url":"/manga/one","title":"One","author":"Aiko",
+        "artist":"","summary":"","genres":["Romance"],"status":"ongoing","coverSeed":7},
+        "dateAdded":0}
+        """.data(using: .utf8)!
+
+        let entry = try JSONDecoder().decode(LibraryEntry.self, from: json)
+
+        #expect(entry.manga.author == "Aiko")
+        #expect(entry.categoryIDs.isEmpty)
+        #expect(entry.unreadCount == nil)
+        #expect(entry.autoDownload == nil)
+    }
+}
+
+struct SourceFilterTests {
+    @Test func aFilterListReadsWhatTheSourceLeftOut() throws {
+        // A source sends only what it changed: Mihon's Filter list leaves defaults out.
+        let json = """
+        [{"type":"header","name":"Popular"},
+         {"type":"select","name":"Order","values":["A","B"],"index":1},
+         {"type":"checkbox","name":"Completed"},
+         {"type":"group","name":"More","children":[{"type":"text","name":"Author"}]}]
+        """.data(using: .utf8)!
+
+        let filters = try JSONDecoder().decode([SourceFilter].self, from: json)
+
+        #expect(filters.count == 4)
+        #expect(filters[1].index == 1)
+        #expect(filters[2].checked == nil)
+        #expect(filters[3].children.first?.name == "Author")
+        #expect(filters[3].children.first?.text == nil)
+        #expect(filters.hasEditableFilters)
+    }
+
+    @Test func aListOfOnlyHeadingsHasNothingToEdit() throws {
+        let json = #"[{"type":"header","name":"Popular"},{"type":"separator","name":""}]"#
+            .data(using: .utf8)!
+
+        let filters = try JSONDecoder().decode([SourceFilter].self, from: json)
+        #expect(!filters.hasEditableFilters)
+    }
+}
+
+struct BackupShapeTests {
+    @Test func aBackupKeepsEverythingItSaysItDoes() throws {
+        let manga = Manga(
+            sourceID: "nobu:1",
+            url: "/manga/one",
+            title: "One",
+            author: "Aiko",
+            artist: "",
+            summary: "A story.",
+            genres: ["Romance"],
+            status: .ongoing,
+            coverSeed: 3
+        )
+        let chapter = Chapter(
+            mangaID: manga.id,
+            url: "/chapter/1",
+            name: "Chapter 1",
+            number: 1,
+            dateUpload: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        var entry = LibraryEntry(manga: manga, dateAdded: Date(timeIntervalSince1970: 1_600_000_000))
+        entry.categoryIDs = ["c1"]
+
+        let backup = AppStore.Backup(
+            exported: Date(timeIntervalSince1970: 1_700_000_000),
+            library: [entry],
+            progress: [manga.id: ReadingProgress(
+                chapterURL: chapter.url,
+                pageIndex: 4,
+                totalPages: 20,
+                updated: Date(timeIntervalSince1970: 1_700_000_000)
+            )],
+            readChapters: [chapter.id],
+            settings: Settings(),
+            history: [HistoryEntry(manga: manga, chapter: chapter, page: 4, total: 20, date: Date(timeIntervalSince1970: 1_700_000_000))],
+            categories: [LibraryCategory(id: "c1", name: "Romance")]
+        )
+
+        // The view writes with ISO dates and reads them back the same way.
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let restored = try decoder.decode(AppStore.Backup.self, from: encoder.encode(backup))
+
+        #expect(restored.library.first?.manga.title == "One")
+        #expect(restored.library.first?.categoryIDs == ["c1"])
+        #expect(restored.progress[manga.id]?.pageIndex == 4)
+        #expect(restored.readChapters.contains(chapter.id))
+        #expect(restored.history.first?.total == 20)
+        #expect(restored.categories.first?.name == "Romance")
+    }
 }

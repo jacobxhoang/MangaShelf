@@ -5,8 +5,11 @@ name: Nobu runtime
 #   host  the extension host's JARs, from Nobuyomi's ExtensionHost (with its Suwayomi-Server submodule)
 #   ipa   an unsigned IPA with the two linked and bundled: extensions run out of the box
 # The jvm and host jobs also run on their own, for a simulator build that keeps the runtime out.
+# tests runs on every push: the app's unit tests, on a simulator GitHub's runners already have.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -22,8 +25,51 @@ env:
   LIBFFI_SHA256: f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc
 
 jobs:
+  tests:
+    name: Unit tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices):
+              for device in devices[runtime]:
+                  if "iPhone" in device["name"]:
+                      print(device["name"])
+                      raise SystemExit
+          ')
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          echo "Running on $device"
+
+      - name: Run the tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project MangaShelf.xcodeproj \
+            -scheme MangaShelf \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee test.log | tail -40
+
+      - name: Report failure
+        if: failure()
+        run: |
+          [ -f test.log ] || exit 0
+          grep -E "error:|failed|XCTAssert|Expectation failed" test.log | sort -u | head -20 |
+            while IFS= read -r line; do echo "::error title=tests::${line:0:1000}"; done
+
   jvm:
     name: Java runtime (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +138,7 @@ jobs:
 
   host:
     name: Extension host
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -130,7 +177,7 @@ jobs:
   ipa:
     name: Unsigned IPA with the runtime
     needs: [jvm, host]
-    if: ${{ !cancelled() && needs.host.result == 'success' && needs.jvm.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.host.result == 'success' && needs.jvm.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:

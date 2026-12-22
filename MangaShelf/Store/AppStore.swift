@@ -449,7 +449,7 @@ final class AppStore {
 
     /// A chapter newer than the newest already seen: by number, or by date for the sources that
     /// number their chapters in a way numbers can't compare (-1, all the same).
-    private nonisolated static func fresh(
+    nonisolated static func fresh(
         _ chapters: [Chapter],
         lastNumber: Double?,
         lastDate: Date?
