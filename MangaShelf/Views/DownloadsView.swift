@@ -11,6 +11,8 @@ import SwiftUI
 struct DownloadsView: View {
     @Environment(AppStore.self) private var store
 
+    @State private var showsRemoveAllDialog = false
+
     private var downloaded: [DownloadStore.Entry] {
         store.downloads.entries.sorted { $0.completedAt > $1.completedAt }
     }
@@ -68,6 +70,47 @@ struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !downloaded.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Remove read chapters", systemImage: "checkmark.circle") {
+                            removeReadChapters()
+                        }
+
+                        Button("Remove all downloads", systemImage: "trash", role: .destructive) {
+                            showsRemoveAllDialog = true
+                        }
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Remove every downloaded chapter?",
+            isPresented: $showsRemoveAllDialog,
+            titleVisibility: .visible
+        ) {
+            Button("Remove all", role: .destructive) {
+                for entry in downloaded {
+                    store.downloads.remove(entry)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The files are deleted from this device. The titles stay in your library.")
+        }
+    }
+
+    /// Chapters already marked read go first: they are the ones least likely to be reread.
+    private func removeReadChapters() {
+        let read = downloaded.filter { entry in
+            store.readChapters.contains("\(entry.mangaID)|\(entry.chapterURL)")
+        }
+        for entry in read {
+            store.downloads.remove(entry)
+        }
     }
 
     private func row(_ entry: DownloadStore.Entry) -> some View {

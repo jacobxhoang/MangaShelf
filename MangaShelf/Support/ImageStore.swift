@@ -156,6 +156,58 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - Keeping the disk in hand
+
+    /// Past this much on disk, the oldest pictures are dropped: the cache is a convenience,
+    /// not an archive, and iOS deletes it anyway when storage runs low.
+    private static let diskLimit: Int64 = 512 * 1024 * 1024
+    private static let pruneEvery = 40
+
+    private let pruneLock = NSLock()
+    private var writesSincePrune = 0
+
+    /// Counts a written file and, every so often, trims the cache back to its limit.
+    private func noteWrite() {
+        pruneLock.lock()
+        writesSincePrune += 1
+        let due = writesSincePrune >= Self.pruneEvery
+        if due { writesSincePrune = 0 }
+        pruneLock.unlock()
+
+        guard due else { return }
+
+        let directory = remoteDirectory
+        Task.detached(priority: .utility) {
+            Self.prune(directory)
+        }
+    }
+
+    /// Deletes the least recently written files until the cache is under its limit.
+    private static func prune(_ directory: URL) {
+        let manager = FileManager.default
+        guard let files = try? manager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+        ) else { return }
+
+        var total: Int64 = 0
+        var entries: [(url: URL, date: Date, size: Int64)] = []
+        for file in files {
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            total += size
+            entries.append((file, values?.contentModificationDate ?? .distantPast, size))
+        }
+
+        guard total > diskLimit else { return }
+
+        for entry in entries.sorted(by: { $0.date < $1.date }) {
+            guard total > diskLimit else { break }
+            try? manager.removeItem(at: entry.url)
+            total -= entry.size
+        }
+    }
+
 
     // MARK: - Ahead of the reader
 
@@ -198,6 +250,7 @@ final class ImageStore: @unchecked Sendable {
 
                 guard let image = self.prepared(data, maxWidth: maxWidth) else { return nil }
                 try? data.write(to: file, options: .atomic)
+                self.noteWrite()
                 return image
             } catch {
                 return nil
@@ -226,6 +279,7 @@ final class ImageStore: @unchecked Sendable {
                 imageUrl: imageUrl
             ), let image = self.prepared(data, maxWidth: Self.pageWidth) else { return nil }
             try? data.write(to: file, options: .atomic)
+            self.noteWrite()
             return image
         }
     }
