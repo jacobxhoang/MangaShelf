@@ -516,6 +516,19 @@ final class VirtualMachine {
         foreign[handle] as? T
     }
 
+    /// Writes a field a stand-in models on an instance the package made, by the
+    /// field reference the package's own code reads it with.
+    func setField(_ reference: Int, on handle: UInt32, to value: UInt32) throws {
+        let instance = try instanceObject(at: handle)
+        instance.fields[reference] = UInt64(value)
+    }
+
+    /// The field reference in this package for a library field, when the
+    /// package reads it — a function reference's bound receiver, say.
+    func fieldReferenceIndex(owner: String, name: String) -> Int? {
+        dex.fieldReferences.firstIndex { $0.owner == owner && $0.name == name }
+    }
+
     /// The elements of a list the runtime produced (a `listOf`, a `List`).
     func elements(of handle: UInt32) -> [UInt32]? {
         if let list = foreign[handle] as? NativeList { return list.items }

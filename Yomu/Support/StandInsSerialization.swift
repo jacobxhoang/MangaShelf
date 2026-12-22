@@ -582,20 +582,41 @@ extension VirtualMachine {
             return .object(vm.stringHandle(simple))
         }
         // A function reference (`::something`) keeps its receiver, owner and
-        // signature; the code that calls it calls the method straight.
+        // signature; the code that calls it calls the method straight, or reads
+        // the bound receiver back from the field Kotlin stores it in.
+        func bindReceiver(_ value: UInt32, on handle: UInt32, in vm: VirtualMachine) throws {
+            guard value != 0 else { return }
+            for owner in [
+                "kotlin.jvm.internal.FunctionReferenceImpl",
+                "kotlin.jvm.internal.AdaptedFunctionReference",
+                "kotlin.jvm.internal.PropertyReference0Impl",
+                "kotlin.jvm.internal.PropertyReference1Impl",
+                "kotlin.jvm.internal.PropertyReference2Impl",
+            ] {
+                if let index = vm.fieldReferenceIndex(owner: owner, name: "receiver") {
+                    try vm.setField(index, on: handle, to: value)
+                }
+            }
+        }
         register("kotlin.jvm.internal.FunctionReferenceImpl.<init>(ILjava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
-            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("FunctionReferenceImpl.<init>") }
-            vm.foreign[vm.handle(args, 0)] = NSNull()
+            let handle = vm.handle(args, 0)
+            guard handle != 0 else { throw InterpreterError.nullReference("FunctionReferenceImpl.<init>") }
+            vm.foreign[handle] = NSNull()
+            try bindReceiver(vm.handle(args, 2), on: handle, in: vm)
             return .void
         }
         register("kotlin.jvm.internal.AdaptedFunctionReference.<init>(ILjava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
-            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("AdaptedFunctionReference.<init>") }
-            vm.foreign[vm.handle(args, 0)] = NSNull()
+            let handle = vm.handle(args, 0)
+            guard handle != 0 else { throw InterpreterError.nullReference("AdaptedFunctionReference.<init>") }
+            vm.foreign[handle] = NSNull()
+            try bindReceiver(vm.handle(args, 2), on: handle, in: vm)
             return .void
         }
         register("kotlin.jvm.internal.PropertyReference0Impl.<init>(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
-            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("PropertyReference0Impl.<init>") }
-            vm.foreign[vm.handle(args, 0)] = NSNull()
+            let handle = vm.handle(args, 0)
+            guard handle != 0 else { throw InterpreterError.nullReference("PropertyReference0Impl.<init>") }
+            vm.foreign[handle] = NSNull()
+            try bindReceiver(vm.handle(args, 1), on: handle, in: vm)
             return .void
         }
 

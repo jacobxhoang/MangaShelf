@@ -443,6 +443,62 @@ enum CssSelector {
         return nil
     }
 
+    /// Where a name in a compound selector ends: a separator that is not escaped
+    /// by a backslash ends it, so a class name with a dot (`top-1\.5`) stays whole.
+    private static func nameEnd(
+        in text: String,
+        from start: String.Index,
+        stoppingAt separators: [Character]
+    ) -> String.Index {
+        var index = start
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\\" {
+                index = text.index(after: index)
+                if index < text.endIndex { index = text.index(after: index) }
+                continue
+            }
+            if separators.contains(character) { break }
+            index = text.index(after: index)
+        }
+        return index
+    }
+
+    /// A class, id or tag name as CSS writes it: a backslash escapes the next
+    /// character (`top-1\.5`), or its hex code point, as jsoup reads it.
+    private static func unescaped(_ text: String) -> String {
+        guard text.contains("\\") else { return text }
+        var result = ""
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character != "\\" {
+                result.append(character)
+                index = text.index(after: index)
+                continue
+            }
+            let escaped = text.index(after: index)
+            guard escaped < text.endIndex else { break }
+            if text[escaped].isHexDigit {
+                var end = escaped
+                var hex = ""
+                while end < text.endIndex, hex.count < 6, text[end].isHexDigit {
+                    hex.append(text[end])
+                    end = text.index(after: end)
+                }
+                if end < text.endIndex, text[end] == " " { end = text.index(after: end) }
+                if let value = UInt32(hex, radix: 16), let scalar = UnicodeScalar(value) {
+                    result.append(Character(scalar))
+                }
+                index = end
+            } else {
+                result.append(text[escaped])
+                index = text.index(after: escaped)
+            }
+        }
+        return result
+    }
+
     private static func matches(compound: String, node: HtmlNode) -> Bool {
         var text = compound
         var index = text.startIndex
@@ -457,11 +513,8 @@ enum CssSelector {
 
             if character == "." {
                 let start = text.index(after: index)
-                var end = start
-                while end < text.endIndex, text[end] != ".", text[end] != "#", text[end] != "[", text[end] != ":" {
-                    end = text.index(after: end)
-                }
-                let name = String(text[start..<end])
+                let end = nameEnd(in: text, from: start, stoppingAt: [".", "#", "[", ":"])
+                let name = unescaped(String(text[start..<end]))
                 let classes = (node.attribute("class") ?? "").split(separator: " ").map(String.init)
                 if !classes.contains(name) { return false }
                 index = end
@@ -470,11 +523,8 @@ enum CssSelector {
 
             if character == "#" {
                 let start = text.index(after: index)
-                var end = start
-                while end < text.endIndex, text[end] != ".", text[end] != "#", text[end] != "[", text[end] != ":" {
-                    end = text.index(after: end)
-                }
-                if node.attribute("id") != String(text[start..<end]) { return false }
+                let end = nameEnd(in: text, from: start, stoppingAt: [".", "#", "[", ":"])
+                if node.attribute("id") != unescaped(String(text[start..<end])) { return false }
                 index = end
                 continue
             }
@@ -518,10 +568,8 @@ enum CssSelector {
 
             // A tag name.
             let start = index
-            while index < text.endIndex, text[index] != ".", text[index] != "#", text[index] != "[", text[index] != ":" {
-                index = text.index(after: index)
-            }
-            let name = String(text[start..<index]).lowercased()
+            index = nameEnd(in: text, from: index, stoppingAt: [".", "#", "[", ":"])
+            let name = unescaped(String(text[start..<index])).lowercased()
             if !name.isEmpty, node.tag != name { return false }
         }
 
@@ -1032,11 +1080,15 @@ extension VirtualMachine {
         register("\(elements).attr(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
             let list = try vm.list(args, 0, "Elements.attr")
             let name = vm.text(args, 1)
+            // "abs:href" asks for the address made absolute against the page it
+            // was found on, as Element.attr does for a single element.
+            let absolute = name.hasPrefix("abs:")
+            let attribute = absolute ? String(name.dropFirst(4)) : name
             let value = list.items.compactMap { item -> String? in
-                guard let node = vm.payload(at: item, as: HtmlNode.self), let found = node.attribute(name), !found.isEmpty else {
+                guard let node = vm.payload(at: item, as: HtmlNode.self), let found = node.attribute(attribute), !found.isEmpty else {
                     return nil
                 }
-                return found
+                return absolute ? vm.resolved(found, base: node.documentBase) : found
             }.first ?? ""
             return .object(vm.stringHandle(value))
         }

@@ -503,3 +503,28 @@ struct ExtensionIndexTests {
         return out
     }
 }
+
+/// The selectors extensions write against manga sites: a class name with a dot in
+/// it is written with a backslash, or the selector would split it into two classes.
+struct JsoupSelectorTests {
+    @Test func classNamesWithEscapedDotsMatch() throws {
+        let document = HtmlParser.parse(
+            "<article><span class=\"top-1.5 right-1.5\">12</span></article>"
+        )
+        let article = try #require(CssSelector.first(document, "article"))
+
+        #expect(CssSelector.first(article, "span.top-1\\.5.right-1\\.5") != nil)
+        #expect(CssSelector.first(article, "span.top-1\\.5") != nil)
+        #expect(CssSelector.first(article, "span.top-2\\.5") == nil)
+        #expect(CssSelector.first(article, "span.right-1\\.5") != nil)
+    }
+
+    @Test func escapedClassNamesStillCombineWithOtherSelectors() throws {
+        let document = HtmlParser.parse(
+            "<div class=\"row\"><span class=\"top-1.5 right-1.5\">12</span></div>"
+        )
+
+        #expect(CssSelector.first(document, "div.row span.top-1\\.5") != nil)
+        #expect(CssSelector.first(document, "div.row span.top-2\\.5") == nil)
+    }
+}
