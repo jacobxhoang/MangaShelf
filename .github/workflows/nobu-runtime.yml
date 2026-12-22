@@ -23,6 +23,12 @@ env:
   JVM_MODULES: java.base java.logging java.management jdk.unsupported java.xml jdk.zipfs jdk.charsets jdk.localedata
   SUPPORT_SHA256: 5793dd8700612fe0c5a1cbbfb280464167aea5944b3c01f32b340542976e9440
   LIBFFI_SHA256: f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc
+  # Suwayomi republishes its Android stub jar in place under the same version. Pin the revision
+  # that matches the Suwayomi-Server the checked out Nobuyomi vendors: the jar rebuilt on 2026-12-22
+  # no longer carries android.view.MotionEvent, because newer AndroidCompat implements it itself,
+  # while Suwayomi-Server 4081b05 still compiles its WebView against the stub.
+  ANDROID_JAR_COMMIT: 8d4db0594605e6567a39e4537564d9b5e7e90b7e
+  ANDROID_JAR_SHA256: cf99b4b76489871d4faf734b6f86fb54e03a64b1d52041366983958857872769
 
 jobs:
   tests:
@@ -170,18 +176,46 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Pin the Android stub jar
+        working-directory: nobu/ExtensionHost
+        run: |
+          set -euo pipefail
+          # AndroidCompat builds against com.github.Suwayomi:android-jar:1.0.0, which Suwayomi
+          # serves from a branch it rewrites in place. Fetch the pinned revision and put it in a
+          # local Maven repository that Gradle checks before the others.
+          dir=vendor/android-jar/com/github/Suwayomi/android-jar/1.0.0
+          mkdir -p "$dir"
+          curl -sSfL -o "$dir/android-jar-1.0.0.jar" \
+            "https://raw.githubusercontent.com/Suwayomi/Suwayomi-Server/$ANDROID_JAR_COMMIT/com/github/Suwayomi/android-jar/1.0.0/android-jar-1.0.0.jar"
+          echo "$ANDROID_JAR_SHA256  $dir/android-jar-1.0.0.jar" | sha256sum -c -
+          cat > "$dir/android-jar-1.0.0.pom" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.github.Suwayomi</groupId>
+            <artifactId>android-jar</artifactId>
+            <version>1.0.0</version>
+          </project>
+          EOF
+          perl -0pi -e 's/(repositories \{\n)(\s*mavenCentral\(\)\n)/$1        maven(rootDir.resolve("vendor\/android-jar"))\n$2/' settings.gradle.kts
+          grep -q 'vendor/android-jar' settings.gradle.kts
+          sed -n '/dependencyResolutionManagement/,/^}/p' settings.gradle.kts
+
       - name: Build host JARs
+        id: build
         working-directory: nobu/ExtensionHost
         run: ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log
 
       - name: Report failure
         if: failure()
+        working-directory: nobu/ExtensionHost
         run: |
           [ -f host-build.log ] || exit 0
           { grep -nE "error|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -8; tail -4 host-build.log; } |
             while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
 
       - uses: actions/upload-artifact@v7
+        if: steps.build.outcome == 'success'
         with:
           name: host-jars
           path: nobu/ExtensionHost/host/build/ios-runtime/*.jar
