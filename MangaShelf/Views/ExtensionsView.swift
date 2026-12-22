@@ -153,7 +153,9 @@ struct ExtensionsView: View {
             }
         }
         .task {
-            // A repository's index is what says whether an installed extension has an update.
+            // The built-in catalogue is read in the background at launch: wait for it first,
+            // then refresh the repositories, which is what says whether an extension has an update.
+            await store.extensionRepositories.loadBuiltIn()
             for repository in store.extensionRepositories.repositories {
                 await store.extensionRepositories.refresh(repository)
             }
@@ -348,6 +350,9 @@ private struct HostExtensionRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                // The button stays small; the whole 44-point height takes the tap.
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel("Update \(item.name) to \(update.entry.version)")
             } else {
                 Text("Runs on device")

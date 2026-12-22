@@ -84,8 +84,12 @@ final class ExtensionRepositories {
 
     // MARK: - The embedded repository
 
-    /// Puts the shipped catalogue in place: its repository first in the list,
-    /// with the index it came with, until a refresh fetches a newer one.
+    /// The built-in catalogue, read on a thread of its own when the app starts: parsing the
+    /// whole catalogue on the main thread held up the first screen.
+    private var builtInTask: Task<[RepositoryExtension]?, Never>?
+
+    /// Puts the shipped catalogue in place: its repository first in the list, with the index it
+    /// came with, until a refresh fetches a newer one.
     private func installDefaultRepository() {
         let repository = Repository(
             urlString: Self.defaultAddress,
@@ -94,8 +98,20 @@ final class ExtensionRepositories {
         if !repositories.contains(where: { $0.id == repository.id }) {
             repositories.insert(repository, at: 0)
         }
-        if entries[repository.id] == nil, let bundled = Self.bundledIndex() {
-            entries[repository.id] = bundled
+        if entries[repository.id] == nil, builtInTask == nil {
+            builtInTask = Task.detached(priority: .userInitiated) {
+                Self.bundledIndex()
+            }
+        }
+    }
+
+    /// Puts the built-in catalogue in place once its background read is done, so a screen that
+    /// lists it waits for that instead of fetching the index over the network again.
+    @MainActor
+    func loadBuiltIn() async {
+        guard entries[Self.defaultAddress] == nil, let builtInTask else { return }
+        if let bundled = await builtInTask.value {
+            entries[Self.defaultAddress] = bundled
         }
     }
 

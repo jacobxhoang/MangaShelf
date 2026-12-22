@@ -315,6 +315,11 @@ struct TagSearchView: View {
             MangaDetailView(manga: manga)
         }
         .task(id: query) {
+            // Typing shouldn't ask the source on every keystroke: wait for a pause first.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? await Task.sleep(for: .milliseconds(320))
+            }
+            guard !Task.isCancelled else { return }
             await run()
         }
     }
@@ -324,18 +329,21 @@ struct TagSearchView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { mangas = []; return }
 
-        if mangas.isEmpty { isLoading = true }
+        isLoading = true
         defer { isLoading = false }
 
         do {
+            let result: [Manga]
             if let subSourceID {
-                mangas = try await source.search(trimmed, in: subSourceID)
+                result = try await source.search(trimmed, in: subSourceID)
             } else {
-                mangas = try await source.search(trimmed)
+                result = try await source.search(trimmed)
             }
+            guard !Task.isCancelled else { return }
+            mangas = result
             errorMessage = nil
         } catch {
-            mangas = []
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }

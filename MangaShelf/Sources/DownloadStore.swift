@@ -232,8 +232,8 @@ final class DownloadStore {
 
     // MARK: - Writing the pages
 
-    /// How many pages download at the same time: the host runs its extensions on three threads.
-    private static let parallelDownloads = 3
+    /// How many pages download at the same time: as many as the host has workers.
+    private static let parallelDownloads = ExtensionRuntime.workerCount
 
     @MainActor
     private func download(_ job: Job) async throws -> Entry {

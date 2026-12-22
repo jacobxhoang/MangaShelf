@@ -35,9 +35,11 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     /// Whether this build carries the Java runtime.
     var isBundled: Bool { nobu_jvm_is_bundled() }
 
-    private static let workerCount = 3
     /// Extension calls run on these threads. Some parse pages with deep recursion, which in the
     /// interpreter-only JVM needs up to 32 MB; the memory is only used as the stack grows.
+    /// Five, so a chapter's pages download several at a time: most of each call is the site's
+    /// answer, with the JVM and the extension's client waiting on it.
+    nonisolated static let workerCount = 5
     private static let workerStackSize = 64 << 20
     private static let maxHeapMB: Int32 = 768
 

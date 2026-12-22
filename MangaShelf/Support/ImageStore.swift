@@ -7,6 +7,7 @@
 //
 
 import CryptoKit
+import ImageIO
 import UIKit
 
 final class ImageStore: @unchecked Sendable {
@@ -15,10 +16,11 @@ final class ImageStore: @unchecked Sendable {
     private let cache = NSCache<NSString, UIImage>()
     private let remoteDirectory: URL
 
-    /// How many images download at the same time: the host runs its extensions on three threads.
-    private static let parallelLoads = 3
+    /// How many images download at the same time: as many as the host has workers, so a
+    /// chapter's pages come in together instead of one after another.
+    private static let parallelLoads = ExtensionRuntime.workerCount
     /// The width pages and covers are kept at: enough to zoom a page, and small enough to hold many.
-    private static let pageWidth: CGFloat = 2000
+    static let pageWidth: CGFloat = 2000
     private static let coverWidth: CGFloat = 640
 
     private init() {
@@ -320,8 +322,34 @@ final class ImageStore: @unchecked Sendable {
 
     // MARK: - Images in memory
 
-    /// Decodes image data and shrinks it to `maxWidth`: called away from the main thread.
+    /// Decodes image data straight to a picture no wider than `maxWidth`: the full-size picture
+    /// is never decoded, so a large scan takes a fraction of the memory and time.
+    /// Called away from the main thread.
     private func prepared(_ data: Data, maxWidth: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+
+        // Small enough already: the picture is read as it is.
+        guard width > Double(maxWidth), height > 0 else {
+            return UIImage(data: data)
+        }
+
+        // The thumbnail's size is its longer side: scaled so the width lands on `maxWidth`.
+        let longer = max(width, height) * Double(maxWidth) / width
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(longer.rounded()),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+
+        if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return UIImage(cgImage: thumbnail)
+        }
+
         guard let image = UIImage(data: data) else { return nil }
         return downsampled(image, maxWidth: maxWidth)
     }

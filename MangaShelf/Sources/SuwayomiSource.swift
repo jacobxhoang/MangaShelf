@@ -35,8 +35,25 @@ final class SuwayomiSource: MangaSource {
         return URL(string: text)
     }
 
+    private let clientLock = NSLock()
+    private var cachedClient: (address: String, client: SuwayomiClient)?
+
+    /// One client per server address, kept so its connections and cookies carry from one call
+    /// to the next instead of a fresh session per request.
     private var client: SuwayomiClient? {
-        baseURL.map(SuwayomiClient.init(baseURL:))
+        guard let base = baseURL else { return nil }
+        let address = base.absoluteString
+
+        clientLock.lock()
+        defer { clientLock.unlock() }
+
+        if let cachedClient, cachedClient.address == address {
+            return cachedClient.client
+        }
+
+        let fresh = SuwayomiClient(baseURL: base)
+        cachedClient = (address, fresh)
+        return fresh
     }
 
     private func configuredClient() throws -> SuwayomiClient {

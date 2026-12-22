@@ -197,6 +197,7 @@ struct SourceBrowserView: View {
     @State private var query = ""
     @State private var isLoading = true
     @State private var isImporting = false
+    @State private var isImportingFiles = false
     @State private var errorMessage: String?
 
     /// The source's own search filters, the copy the sheet edits until Apply, and the
@@ -244,6 +245,14 @@ struct SourceBrowserView: View {
 
                     mangaGrid
                 }
+                // A reload keeps the titles on screen and says it is working, instead of
+                // blanking the grid.
+                .overlay(alignment: .top) {
+                    if isLoading && !mangas.isEmpty {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
+                }
             } else {
                 subSourceList
             }
@@ -257,10 +266,14 @@ struct SourceBrowserView: View {
         .toolbar {
             if sourceID == store.localSource.id {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isImporting = true
-                    } label: {
-                        Label("Import", systemImage: "plus")
+                    if isImportingFiles {
+                        ProgressView()
+                    } else {
+                        Button {
+                            isImporting = true
+                        } label: {
+                            Label("Import", systemImage: "plus")
+                        }
                     }
                 }
             }
@@ -290,6 +303,12 @@ struct SourceBrowserView: View {
             }
         }
         .task(id: "\(query)|\(mode.rawValue)") {
+            // Typing shouldn't ask the source on every keystroke: wait for a pause first, while
+            // clearing the field (back to the popular list) goes at once.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? await Task.sleep(for: .milliseconds(320))
+            }
+            guard !Task.isCancelled else { return }
             await load()
         }
         .fileImporter(
@@ -392,6 +411,7 @@ struct SourceBrowserView: View {
 
             do {
                 subSources = try await source.subSources()
+                if Task.isCancelled { return }
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -408,25 +428,30 @@ struct SourceBrowserView: View {
         if !didLoadFilters {
             didLoadFilters = true
             let loaded = (try? await source.filters()) ?? []
+            if Task.isCancelled { return }
             sourceFilters = loaded
             if filters.isEmpty { filters = loaded }
         }
 
-        if mangas.isEmpty {
-            isLoading = true
-        }
+        isLoading = true
         defer { isLoading = false }
 
         do {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             // Filters narrow a search, so with any applied the source is searched even for an
             // empty query instead of showing its popular list.
+            let result: [Manga]
             if trimmed.isEmpty && !didApplyFilters {
-                mangas = mode == .latest ? try await source.latest() : try await source.popular()
+                result = mode == .latest ? try await source.latest() : try await source.popular()
             } else {
-                mangas = try await source.search(trimmed, filters: filters)
+                result = try await source.search(trimmed, filters: filters)
             }
+
+            // A newer search has taken over while this one waited: its answer is the one shown.
+            guard !Task.isCancelled else { return }
+            mangas = result
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -434,12 +459,21 @@ struct SourceBrowserView: View {
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            do {
-                _ = try store.importLocal(urls: urls)
-                Task { await load() }
-            } catch {
-                errorMessage = error.localizedDescription
+            guard !urls.isEmpty else { return }
+            isImportingFiles = true
+
+            // A folder or archive takes a moment to unpack and copy: it runs off the main
+            // thread so the grid stays live, with a spinner where the button was.
+            Task {
+                do {
+                    _ = try await store.importLocal(urls: urls)
+                    await load()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+                isImportingFiles = false
             }
+
         case .failure(let error):
             errorMessage = error.localizedDescription
         }
@@ -499,6 +533,13 @@ struct SubSourceBrowserView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                    // A reload keeps the titles on screen and says it is working.
+                    .overlay(alignment: .top) {
+                        if isLoading {
+                            ProgressView()
+                                .progressViewStyle(.linear)
+                        }
+                    }
                 }
             }
         }
@@ -506,6 +547,11 @@ struct SubSourceBrowserView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search \(title)")
         .task(id: "\(query)|\(mode.rawValue)") {
+            // Typing shouldn't ask the server on every keystroke: wait for a pause first.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? await Task.sleep(for: .milliseconds(320))
+            }
+            guard !Task.isCancelled else { return }
             await reload()
         }
         .alert(
@@ -524,21 +570,23 @@ struct SubSourceBrowserView: View {
     private func reload() async {
         guard let source else { return }
 
-        if mangas.isEmpty {
-            isLoading = true
-        }
+        isLoading = true
         defer { isLoading = false }
 
         do {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let result: [Manga]
             if !trimmed.isEmpty {
-                mangas = try await source.search(trimmed, in: subSourceID)
+                result = try await source.search(trimmed, in: subSourceID)
             } else if mode == .latest, supportsLatest {
-                mangas = try await source.latest(in: subSourceID)
+                result = try await source.latest(in: subSourceID)
             } else {
-                mangas = try await source.popular(in: subSourceID)
+                result = try await source.popular(in: subSourceID)
             }
+            guard !Task.isCancelled else { return }
+            mangas = result
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
     }

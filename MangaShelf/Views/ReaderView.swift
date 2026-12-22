@@ -21,6 +21,7 @@ struct ReaderView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var pages: [PageRef] = []
     @State private var currentPageID: String?
@@ -234,6 +235,7 @@ struct ReaderView: View {
                                 pages: spread.pages,
                                 reversed: mode == .pagedRTL,
                                 background: readerBackground,
+                                ink: ink,
                                 onTap: { fraction in handleTap(fraction) },
                                 onZoom: { zoomed in isZoomed = zoomed },
                                 onAspect: { id, ratio in aspect[id] = ratio }
@@ -282,6 +284,7 @@ struct ReaderView: View {
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             } else {
                 Text(chapters.isEmpty
                      ? "End of chapter"
@@ -421,7 +424,7 @@ struct ReaderView: View {
     // MARK: - Actions
 
     private func toggleChrome() {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             showChrome.toggle()
         }
     }
@@ -443,7 +446,7 @@ struct ReaderView: View {
               let first = spreads[target].pages.first
         else { return }
 
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             currentPageID = first.id
         }
     }
@@ -599,7 +602,7 @@ struct ReaderView: View {
         var index = 0
         while index < pending.count {
             if Task.isCancelled { return }
-            let end = min(index + 3, pending.count)
+            let end = min(index + ExtensionRuntime.workerCount, pending.count)
             let chunk = pending[index..<end]
             index = end
 
@@ -633,9 +636,13 @@ private struct PagedSpreadView: View {
     let pages: [PageRef]
     let reversed: Bool
     let background: Color
+    /// What sits on the page: the spinner has to contrast with the background.
+    let ink: Color
     let onTap: (CGFloat) -> Void
     let onZoom: (Bool) -> Void
     let onAspect: (String, CGFloat) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var images: [UIImage] = []
     @State private var zoom: CGFloat = 1
@@ -652,7 +659,7 @@ private struct PagedSpreadView: View {
 
                 if images.isEmpty {
                     ProgressView()
-                        .tint(.white)
+                        .tint(ink)
                 } else {
                     pannable(size: geometry.size)
                 }
@@ -798,7 +805,7 @@ private struct PagedSpreadView: View {
     }
 
     private func toggleZoom() {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             zoom = zoom > 1 ? 1 : 2
             offset = .zero
             baseOffset = .zero
@@ -825,7 +832,7 @@ private struct WebtoonPageView: View {
                     .frame(maxWidth: .infinity)
             } else {
                 Rectangle()
-                    .fill(Color.black.opacity(0.35))
+                    .fill(Color.primary.opacity(0.08))
                     .frame(height: 420)
             }
         }

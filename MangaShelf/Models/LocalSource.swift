@@ -112,7 +112,9 @@ final class LocalSource: MangaSource {
 
     // MARK: - Importing
 
-    func importURLs(_ urls: [URL]) throws -> [Manga] {
+    /// Copies the picked files in as collections. With `scoped` they are already inside a
+    /// security scope the caller holds, so it is not taken again here.
+    func importURLs(_ urls: [URL], scoped: Bool = false) throws -> [Manga] {
         var imported: [Manga] = []
 
         // Files picked on their own become one collection with a single chapter.
@@ -121,8 +123,8 @@ final class LocalSource: MangaSource {
         var imageCount = 0
 
         for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let access = scoped ? false : url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
 
             var isDir: ObjCBool = false
             guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }

@@ -16,6 +16,9 @@ struct CategoryBar: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
+        // Counted once for the whole bar: one pass over the library, not one per category.
+        let counts = categoryCounts
+
         ScrollView(.horizontal) {
             HStack(spacing: Space.tight) {
                 chip(title: "All", count: store.library.count, isSelected: selection == nil) {
@@ -25,7 +28,7 @@ struct CategoryBar: View {
                 ForEach(store.categories) { category in
                     chip(
                         title: category.name,
-                        count: count(of: category),
+                        count: counts[category.id] ?? 0,
                         isSelected: selection == category.id
                     ) {
                         selection = category.id
@@ -37,10 +40,13 @@ struct CategoryBar: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                         .background(Color.secondary.opacity(0.12), in: Capsule())
                         .foregroundStyle(.secondary)
+                        // The capsule stays small; the whole 44-point height takes the tap.
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Manage categories")
@@ -60,8 +66,8 @@ struct CategoryBar: View {
                     .foregroundStyle(isSelected ? Color.white.opacity(0.7) : Color.secondary)
             }
             .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .background {
                 if isSelected {
                     Capsule().fill(Color.accentColor)
@@ -70,6 +76,9 @@ struct CategoryBar: View {
                 }
             }
             .foregroundStyle(isSelected ? Color.white : Color.primary)
+            // The capsule stays small; the whole 44-point height takes the tap.
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -77,8 +86,15 @@ struct CategoryBar: View {
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    private func count(of category: LibraryCategory) -> Int {
-        store.library.reduce(0) { $0 + ($1.categoryIDs.contains(category.id) ? 1 : 0) }
+    /// How many titles are on each shelf, counted once for the whole bar.
+    private var categoryCounts: [String: Int] {
+        var counts: [String: Int] = [:]
+        for entry in store.library {
+            for id in entry.categoryIDs {
+                counts[id, default: 0] += 1
+            }
+        }
+        return counts
     }
 }
 

@@ -195,10 +195,18 @@ final class AppStore {
 
     // MARK: - On-device sources
 
+    /// Reads the installed script sources off the main thread: compiling the bundled example's
+    /// JavaScript on the main thread held up the first screen.
     func reloadScriptedSources() {
-        let result = scriptLibrary.loadAll()
-        scriptedSources = result.sources
-        scriptErrors = result.errors
+        let library = scriptLibrary
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                library.loadAll()
+            }.value
+            guard let self else { return }
+            scriptedSources = result.sources
+            scriptErrors = result.errors
+        }
     }
 
     func importScript(url: URL) throws -> ScriptedSource {
@@ -631,8 +639,20 @@ final class AppStore {
 
     // MARK: - Import
 
-    func importLocal(urls: [URL]) throws -> [Manga] {
-        let mangas = try localSource.importURLs(urls)
+    /// Copies the picked files in off the main thread: a folder or archive of pages takes a
+    /// moment to unpack and copy, and the screen stays live while it does.
+    @MainActor
+    func importLocal(urls: [URL]) async throws -> [Manga] {
+        // Security-scoped access is taken on the thread the files were picked on and kept
+        // while the background copy runs.
+        let scopes = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
+        defer { for (url, scoped) in scopes where scoped { url.stopAccessingSecurityScopedResource() } }
+
+        let local = localSource
+        let mangas = try await Task.detached(priority: .userInitiated) {
+            try local.importURLs(urls, scoped: true)
+        }.value
+
         for manga in mangas {
             addToLibrary(manga)
         }

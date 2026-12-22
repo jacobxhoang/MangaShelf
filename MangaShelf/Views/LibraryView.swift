@@ -18,13 +18,36 @@ struct LibraryView: View {
     @State private var isSelecting = false
     @State private var filingSelection: Set<String>?
 
+    /// Title names are compared the way Finder does, which is slow on a long shelf: the list is
+    /// sorted when the library or the order changes, not on every redraw.
+    @State private var sorted: [LibraryEntry] = []
+
+    private func resort() {
+        let order = store.settings.librarySort
+        sorted = store.library.sorted { left, right in
+            switch order {
+            case .title:
+                return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
+            case .recentlyRead:
+                let leftDate = store.readingProgress(for: left.manga)?.updated ?? left.dateAdded
+                let rightDate = store.readingProgress(for: right.manga)?.updated ?? right.dateAdded
+                return leftDate > rightDate
+            case .dateAdded:
+                return left.dateAdded > right.dateAdded
+            }
+        }
+    }
+
     private var entries: [LibraryEntry] {
+        // Before the first sort has run (the first frame), the library is shown as it stands.
+        let base = sorted.isEmpty ? store.library : sorted
+
         // One pass over the downloads, not one per title, when the offline filter is on.
         let offline = store.settings.libraryFilter == .offline
             ? Set(store.downloads.entries.map(\.mangaID))
             : []
 
-        let filtered = store.library.filter { entry in
+        let filtered = base.filter { entry in
             if let selectedCategory, !entry.categoryIDs.contains(selectedCategory) { return false }
 
             switch store.settings.libraryFilter {
@@ -37,23 +60,10 @@ struct LibraryView: View {
             }
         }
 
-        let sorted = filtered.sorted { left, right in
-            switch store.settings.librarySort {
-            case .title:
-                return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
-            case .recentlyRead:
-                let leftDate = store.readingProgress(for: left.manga)?.updated ?? left.dateAdded
-                let rightDate = store.readingProgress(for: right.manga)?.updated ?? right.dateAdded
-                return leftDate > rightDate
-            case .dateAdded:
-                return left.dateAdded > right.dateAdded
-            }
-        }
-
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return sorted }
+        guard !trimmed.isEmpty else { return filtered }
 
-        return sorted.filter { entry in
+        return filtered.filter { entry in
             let manga = entry.manga
             return manga.title.localizedCaseInsensitiveContains(trimmed)
                 || manga.author.localizedCaseInsensitiveContains(trimmed)
@@ -185,6 +195,13 @@ struct LibraryView: View {
             }
             .navigationDestination(for: Manga.self) { manga in
                 MangaDetailView(manga: manga)
+            }
+            .task { resort() }
+            .onChange(of: store.library) { resort() }
+            .onChange(of: store.settings.librarySort) { resort() }
+            .onChange(of: store.selectedTab) { _, tab in
+                // Back on the shelf: the order may follow what was read last.
+                if tab == .library { resort() }
             }
             .navigationDestination(isPresented: $showsCategories) {
                 CategoriesView()

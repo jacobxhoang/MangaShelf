@@ -50,6 +50,9 @@ struct RepositoryView: View {
         .navigationTitle(repository.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            if repository.isBuiltIn {
+                await store.extensionRepositories.loadBuiltIn()
+            }
             if entries.isEmpty {
                 await store.extensionRepositories.refresh(repository)
             }
@@ -157,6 +160,9 @@ struct RepositoryView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                // The button stays small; the whole 44-point height takes the tap.
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
         }
         .padding(.vertical, 2)
