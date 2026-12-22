@@ -188,21 +188,30 @@ struct MangaDetailView: View {
         }
     }
 
-    /// A details call that failed leaves the page as the listing had it, and says so once.
+    /// A details call that failed leaves the page as the listing had it, says so once, and
+    /// shows what the source answered so a failure can be told apart from a slow site.
     @ViewBuilder
     private var detailsNotice: some View {
-        if detailsError != nil, shown.author.isEmpty, shown.genres.isEmpty {
-            HStack(spacing: Space.snug) {
-                Label("Author and tags did not load", systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button("Try again") {
-                    Task { await loadDetails() }
+        if let message = detailsError, shown.author.isEmpty, shown.genres.isEmpty {
+            VStack(alignment: .leading, spacing: Space.inline) {
+                HStack(spacing: Space.snug) {
+                    Label("Author and tags did not load", systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Try again") {
+                        Task { await loadDetails() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(PressedButtonStyle())
+                    .foregroundStyle(.tint)
                 }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(PressedButtonStyle())
-                .foregroundStyle(.tint)
+
+                Text(AppLogMessage.withoutAddresses(message))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                    .textSelection(.enabled)
             }
         }
     }
@@ -675,14 +684,18 @@ struct MangaDetailView: View {
         isLoading = false
     }
 
-    /// Only the title's own record, for the notice's Try again.
+    /// Only the title's own record, for the notice's Try again. A second failure says why too.
     private func loadDetails() async {
         guard let source = store.source(id: manga.sourceID) else { return }
-        guard let fresh = try? await source.details(for: manga) else { return }
 
-        let merged = shown.merging(fresh)
-        details = merged
-        detailsError = nil
-        store.updateStoredManga(merged)
+        do {
+            let fresh = try await source.details(for: manga)
+            let merged = shown.merging(fresh)
+            details = merged
+            detailsError = nil
+            store.updateStoredManga(merged)
+        } catch {
+            detailsError = error.localizedDescription
+        }
     }
 }
