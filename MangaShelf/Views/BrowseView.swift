@@ -208,6 +208,7 @@ struct SourceBrowserView: View {
     @State private var isShowingFilters = false
     @State private var didApplyFilters = false
     @State private var didLoadFilters = false
+    @State private var filtersTask: Task<[SourceFilter], Never>?
     /// Which of the source's two lists is open: its popular one or its newest.
     @State private var mode: BrowseMode = .popular
 
@@ -421,15 +422,6 @@ struct SourceBrowserView: View {
 
         guard subSources.isEmpty else { return }
 
-        // A source's filters are asked for once, when its catalogue opens.
-        if !didLoadFilters {
-            didLoadFilters = true
-            let loaded = (try? await source.filters()) ?? []
-            if Task.isCancelled { return }
-            sourceFilters = loaded
-            if filters.isEmpty { filters = loaded }
-        }
-
         isLoading = true
         defer { isLoading = false }
 
@@ -441,6 +433,9 @@ struct SourceBrowserView: View {
             if trimmed.isEmpty && !didApplyFilters {
                 result = mode == .latest ? try await source.latest() : try await source.popular()
             } else {
+                if !didLoadFilters {
+                    _ = await loadFilters()
+                }
                 result = try await source.search(trimmed, filters: filters)
             }
 
@@ -451,6 +446,29 @@ struct SourceBrowserView: View {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
+
+        // A source's filters are asked for after its titles are on screen: one with no filters
+        // doesn't hold its list up, and a slow one only adds the filter button when it arrives.
+        if !didLoadFilters, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !didApplyFilters {
+            Task { _ = await loadFilters() }
+        }
+    }
+
+    /// Asks the source for its filters once: the catalogue's first load and a search that comes
+    /// before them both wait for the same ask.
+    @discardableResult
+    private func loadFilters() async -> [SourceFilter] {
+        if let filtersTask { return await filtersTask.value }
+
+        didLoadFilters = true
+        let source = self.source
+        let task = Task { (try? await source?.filters()) ?? [] }
+        filtersTask = task
+
+        let loaded = await task.value
+        sourceFilters = loaded
+        if filters.isEmpty { filters = loaded }
+        return loaded
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
