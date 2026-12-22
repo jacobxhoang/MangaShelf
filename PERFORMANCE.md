@@ -1,0 +1,70 @@
+# Loading, and keeping it fast
+
+Where time goes when the app loads something, what is already done about it, and the rules a
+change should keep. Measured work lives in the code named below; this page is the map, not the
+source of truth.
+
+## App launch
+
+On the main thread at launch: reading `state.json`, the extension and repository lists, and the
+theme. Everything heavy is off the main thread:
+
+- **Built-in extension catalogue** (`ExtensionRepositories`): `index.pb` (1,734 entries) is parsed
+  in a detached task when the store is made; `loadBuiltIn()` puts it in place when the Extensions
+  or a repository screen opens. A screen that lists it waits for that parse rather than
+  fetching the index again.
+- **Script sources** (`AppStore.reloadScriptedSources`): the bundled JavaScript example is
+  compiled on a background task.
+- **The Nobu host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
+  creating the VM and reading its sources all run on the runtime's own threads. `refreshHost()`
+  starts that at launch so Browse finds its sources ready.
+- **State saves** (`AppStore.save`): written on a background queue, one write at a time, with
+  the newest state winning; page turns and settings keystrokes never wait on the disk.
+
+## The reader
+
+Each page is one image, and for extension sources one call through the host:
+
+- **One load per page** (`ImageStore.image(for:download:)`): the visible spread, the prefetch
+  and the double-page width scan all ask for the same page; the first starts the download and
+  the others wait on it.
+- **Five at a time** (`ExtensionRuntime.workerCount`): the host runs five calls at once, and
+  the app matches it — prefetch (`ImageStore.prefetch`), the width scan, chapter downloads
+  (`DownloadStore.parallelDownloads`) and global search/update checks all run five in parallel.
+  A spread loads its two pages together.
+- **Decoded to size** (`ImageStore.prepared`): ImageIO makes the thumbnail directly at the
+  display width (2000 px for pages, 640 px for covers) instead of decoding the full scan and
+  shrinking it; this runs away from the main thread.
+- **Kept on disk** (`RemoteImages`): extension pages are stored beside Suwayomi's, so turning
+  back to a page costs no network; the folder is trimmed to 512 MB, oldest first.
+- **Ahead of the reader** (`ReaderView.preloadUpcoming`): three spreads ahead are loadable at
+  any time; the chapter list (needed only at the last page) loads alongside the width scan
+  instead of before it.
+
+## Lists and search
+
+- **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw.
+- **Library** (`LibraryView`): the sort runs when the library or its order changes, not on
+  every redraw; the category counts are one pass; the offline filter reads downloads once.
+- **File names** (`LocalSource.naturalKey`): numbers compare as numbers and case is folded,
+  built once per name instead of a localized comparison for every pair.
+- **Searches** (`SourceBrowserView`, `SubSourceBrowserView`, `TagSearchView`): 320 ms after
+  typing stops (an emptied field searches at once), an answer a newer search replaced is
+  dropped, and a reload shows a thin bar over the list that is already there.
+- **A source's filters** are asked for after its titles are on screen, not before.
+
+## Network
+
+- **One client per Suwayomi address** (`SuwayomiSource`): its URLSession, connections and
+  cookies carry from call to call instead of a fresh session per request.
+- **Imports** (`AppStore.importLocal`): folder and archive copies run on a background task with
+  a spinner where the import button was; security-scoped access is taken on the main thread.
+
+## UI rules that go with the above
+
+- Taps answer within the moment: plain buttons use `PressedButtonStyle` (dim and ease, no
+  layout shift), and reduce-motion keeps it to the dimming.
+- Loading shows the shape of what is coming: `CoverPlaceholders` and `ChapterPlaceholders` hold
+  the space (no jump when content arrives), static under reduce-motion.
+- Reduce motion is honoured by the reader's chrome, page turns and zoom.
+- Touch targets are at least 44 pt, including the visible-smaller chips and Update/Get buttons.
