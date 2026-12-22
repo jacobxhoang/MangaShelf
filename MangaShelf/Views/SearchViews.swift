@@ -119,10 +119,6 @@ struct GlobalSearchView: View {
     @State private var isSearching = false
     @State private var didSearch = false
 
-    private var hasResults: Bool {
-        groups.contains { !$0.mangas.isEmpty }
-    }
-
     var body: some View {
         Group {
             if !didSearch {
