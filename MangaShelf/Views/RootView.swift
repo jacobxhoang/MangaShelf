@@ -16,6 +16,9 @@ struct RootView: View {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
                 .tag(AppTab.library)
+                // New chapters found by the update check show as a count on the tab, and leave
+                // as each one is opened.
+                .badge(store.newChapterCount)
 
             BrowseView()
                 .tabItem { Label("Browse", systemImage: "square.grid.2x2") }

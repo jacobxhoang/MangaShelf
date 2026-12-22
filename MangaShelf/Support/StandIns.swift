@@ -330,7 +330,8 @@ extension VirtualMachine {
         }
         register("java.lang.StringBuilder.append(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;") { vm, args in
             let builder = try vm.builder(args, 0, "StringBuilder.append")
-            builder.text += vm.text(args, 1)
+            // A StringBuilder is a CharSequence too: its own text is what is appended.
+            builder.text += vm.stringValue(of: vm.handle(args, 1))
             return .object(vm.handle(args, 0))
         }
         register("java.lang.StringBuilder.append(C)Ljava/lang/StringBuilder;") { vm, args in
@@ -2531,6 +2532,27 @@ extension VirtualMachine {
         }
         register("java.lang.Object.hashCode()I") { vm, args in
             .int(Int32(bitPattern: vm.handle(args, 0)))
+        }
+        register("java.util.Objects.toString(Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.stringValue(of: vm.handle(args, 0))))
+        }
+        register("java.util.Objects.toString(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            let value = vm.handle(args, 0)
+            guard value != 0 else {
+                if let fallback = vm.string(at: vm.handle(args, 1)) { return .object(vm.stringHandle(fallback)) }
+                return .object(vm.stringHandle("null"))
+            }
+            return .object(vm.stringHandle(vm.stringValue(of: value)))
+        }
+        register("java.util.Objects.requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;") { vm, args in
+            let value = vm.handle(args, 0)
+            guard value != 0 else { throw InterpreterError.nullReference("Objects.requireNonNull") }
+            return .object(value)
+        }
+        register("java.util.Objects.requireNonNull(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;") { vm, args in
+            let value = vm.handle(args, 0)
+            guard value != 0 else { throw InterpreterError.javaException(vm.stringValue(of: vm.handle(args, 1))) }
+            return .object(value)
         }
         register("java.lang.Object.clone()Ljava/lang/Object;") { vm, args in
             let handle = vm.handle(args, 0)

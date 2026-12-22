@@ -114,6 +114,13 @@ final class RuntimeSource: MangaSource {
             if let payload = vm.payload(at: chapterHandle, as: NativeChapter.self) {
                 payload.url = vm.stringHandle(chapter.url)
                 payload.name = vm.stringHandle(chapter.name)
+                // The whole chapter goes along, as Mihon hands it over: Guya-based sources
+                // pick a scanlation group's pages by its scanlator.
+                payload.chapterNumber = Float(chapter.number)
+                payload.dateUpload = Int64(chapter.dateUpload.timeIntervalSince1970 * 1000)
+                if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                    payload.scanlator = vm.stringHandle(scanlator)
+                }
                 if let memo = chapter.memo, !memo.isEmpty {
                     payload.memo = (try? vm.jsonHandle(fromText: memo)) ?? 0
                 }
@@ -297,6 +304,10 @@ final class RuntimeSource: MangaSource {
                 name: name,
                 number: number,
                 dateUpload: uploaded,
+                scanlator: {
+                    guard let text = vm.string(at: value.scanlator), !text.isEmpty else { return nil }
+                    return text
+                }(),
                 memo: {
                     guard let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array else {
                         return nil
