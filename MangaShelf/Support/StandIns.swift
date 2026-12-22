@@ -300,14 +300,7 @@ extension VirtualMachine {
         }
         register("java.lang.StringBuilder.append(Ljava/lang/Object;)Ljava/lang/StringBuilder;") { vm, args in
             let builder = try vm.builder(args, 0, "StringBuilder.append")
-            let value = vm.handle(args, 1)
-            if let text = vm.string(at: value) {
-                builder.text += text
-            } else if value == 0 {
-                builder.text += "null"
-            } else {
-                builder.text += vm.describe(.object(value))
-            }
+            builder.text += vm.stringValue(of: vm.handle(args, 1))
             return .object(vm.handle(args, 0))
         }
         register("java.lang.StringBuilder.append(I)Ljava/lang/StringBuilder;") { vm, args in
@@ -440,9 +433,7 @@ extension VirtualMachine {
             .object(vm.stringHandle(String(vm.long(args, 0))))
         }
         register("java.lang.String.valueOf(Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
-            let value = vm.handle(args, 0)
-            if let text = vm.string(at: value) { return .object(vm.stringHandle(text)) }
-            return .object(vm.stringHandle(value == 0 ? "null" : vm.describe(.object(value))))
+            .object(vm.stringHandle(vm.stringValue(of: vm.handle(args, 0))))
         }
         register("java.lang.CharSequence.length()I") { vm, args in
             .int(Int32(vm.text(args, 0).utf16.count))
@@ -1378,7 +1369,7 @@ extension VirtualMachine {
             let separator = vm.string(at: vm.handle(args, 1)) ?? ", "
             let prefix = vm.string(at: vm.handle(args, 2)) ?? ""
             let postfix = vm.string(at: vm.handle(args, 3)) ?? ""
-            let pieces = words.map { vm.string(at: $0) ?? vm.describe(.object($0)) }
+            let pieces = words.map { vm.stringValue(of: $0) }
             return .object(vm.stringHandle(prefix + pieces.joined(separator: separator) + postfix))
         }
         register("kotlin.collections.CollectionsKt.joinToString$default(Ljava/lang/Iterable;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ILjava/lang/CharSequence;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/String;") { vm, args in
@@ -1386,7 +1377,7 @@ extension VirtualMachine {
             let separator = vm.string(at: vm.handle(args, 1)) ?? ", "
             let prefix = vm.string(at: vm.handle(args, 2)) ?? ""
             let postfix = vm.string(at: vm.handle(args, 3)) ?? ""
-            let pieces = list.items.map { vm.string(at: $0) ?? vm.describe(.object($0)) }
+            let pieces = list.items.map { vm.stringValue(of: $0) }
             return .object(vm.stringHandle(prefix + pieces.joined(separator: separator) + postfix))
         }
         register("kotlin.collections.MapsKt.emptyMap()Ljava/util/Map;") { vm, _ in

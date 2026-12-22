@@ -191,6 +191,58 @@ struct SourceFilterTests {
     }
 }
 
+struct ChapterNumberTests {
+    @Test func aNameWithTheWordGivesTheNumberAfterIt() {
+        #expect(ChapterNumberParser.parse(title: "Black Clover", name: "Page 392.5", number: -1) == 392.5)
+        #expect(ChapterNumberParser.parse(title: "Black Clover", name: "Chapter 12", number: -1) == 12)
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "Ch. 1090", number: -1) == 1090)
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "#1090", number: -1) == 1090)
+    }
+
+    @Test func theNumberTheSourceGaveWins() {
+        #expect(ChapterNumberParser.parse(title: "Black Clover", name: "Chapter 12", number: 7) == 7)
+    }
+
+    @Test func aTitlesOwnNumbersAreNotTheChapters() {
+        #expect(ChapterNumberParser.parse(
+            title: "Mob Psycho 100",
+            name: "Mob Psycho 100 - Chapter 12",
+            number: -1
+        ) == 12)
+    }
+
+    @Test func datesAreNotChapterNumbers() {
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "2024-12-21", number: -1) == -1)
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "Chapter 12 (2024-12-21)", number: -1) == 12)
+    }
+
+    @Test func volumesDoNotStandInForChapters() {
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "Vol. 3", number: -1) == -1)
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "Vol. 3 Chapter 12", number: -1) == 12)
+    }
+
+    @Test func aNameWithoutANumberStaysUnnumbered() {
+        #expect(ChapterNumberParser.parse(title: "One Piece", name: "Oneshot", number: -1) == -1)
+    }
+
+    @Test func theNumberTextShowsFractionsAndDashes() {
+        var chapter = Chapter(
+            mangaID: "nobu:1|/manga/one",
+            url: "/chapter/1",
+            name: "Page 392.5",
+            number: 392.5,
+            dateUpload: Date()
+        )
+        #expect(chapter.numberText == "392.5")
+
+        chapter.number = 392
+        #expect(chapter.numberText == "392")
+
+        chapter.number = -1
+        #expect(chapter.numberText == "–")
+    }
+}
+
 struct NaturalOrderTests {
     @Test func numbersSortAsNumbers() {
         #expect(LocalSource.naturalKey("2.jpg") < LocalSource.naturalKey("10.jpg"))

@@ -507,6 +507,31 @@ final class VirtualMachine {
         }
     }
 
+    /// Handles whose `toString()` is being asked for right now, so a `toString()` that
+    /// stringifies itself falls back to the class name instead of recursing.
+    private var stringifying: Set<UInt32> = []
+
+    /// The text of an object the way Java's `String.valueOf` does: a string is itself, null is
+    /// "null", and anything else answers its own `toString()` — a jsoup element its HTML,
+    /// where `describe` gives "org.jsoup.nodes.Element@146".
+    func stringValue(of handle: UInt32) -> String {
+        guard handle != 0 else { return "null" }
+        if let text = string(at: handle) { return text }
+        guard case .instance? = object(at: handle), !stringifying.contains(handle) else {
+            return describe(.object(handle))
+        }
+
+        stringifying.insert(handle)
+        defer { stringifying.remove(handle) }
+
+        if let outcome = try? call(method: "toString", descriptor: "()Ljava/lang/String;", on: handle),
+           case .object(let textHandle) = outcome.value,
+           let text = string(at: textHandle) {
+            return text
+        }
+        return describe(.object(handle))
+    }
+
     // MARK: - Heap
 
     func allocate(_ object: HeapObject) -> UInt32 {

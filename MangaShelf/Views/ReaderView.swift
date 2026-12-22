@@ -271,14 +271,14 @@ struct ReaderView: View {
     private var chapterEnd: some View {
         VStack(spacing: Space.snug) {
             if let next = nextChapter {
-                Text("Chapter \(Int(chapter.number)) is done")
+                Text("Chapter \(chapter.numberText) is done")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 Button {
                     open(next)
                 } label: {
-                    Label("Read chapter \(Int(next.number))", systemImage: "arrow.right")
+                    Label("Read chapter \(next.numberText)", systemImage: "arrow.right")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, Space.edge)
                         .padding(.vertical, 10)

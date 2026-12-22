@@ -87,6 +87,17 @@ struct Chapter: Codable, Hashable, Identifiable {
     var id: String { "\(mangaID)|\(url)" }
 }
 
+extension Chapter {
+    /// The chapter's number as it is shown: "12" or "12.5", and a dash when the source gave
+    /// none — some sources leave every chapter at -1.
+    var numberText: String {
+        guard number.isFinite, number >= 0 else { return "–" }
+        if abs(number.rounded() - number) < 0.001 { return String(Int(number.rounded())) }
+        let text = String(format: "%.2f", number)
+        return text.hasSuffix("0") ? String(text.dropLast()) : text
+    }
+}
+
 // MARK: - Pages
 
 struct PageRef: Identifiable, Hashable {

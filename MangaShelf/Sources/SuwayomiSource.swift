@@ -156,11 +156,17 @@ final class SuwayomiSource: MangaSource {
         )
 
         return data.fetchMangaAndChapters.chapters.map { dto in
-            Chapter(
+            // A server that left every chapter at -1 gets its numbers read from their names.
+            let number = ChapterNumberParser.parse(
+                title: manga.title,
+                name: dto.name,
+                number: dto.chapterNumber
+            )
+            return Chapter(
                 mangaID: manga.id,
                 url: String(dto.id),
                 name: dto.name,
-                number: dto.chapterNumber,
+                number: number,
                 dateUpload: Self.date(fromMillis: dto.uploadDate)
             )
         }

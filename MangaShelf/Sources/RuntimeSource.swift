@@ -101,7 +101,7 @@ final class RuntimeSource: MangaSource {
                     .object(0),
                 ]
             )
-            return Self.chapters(from: outcome, vm: vm, mangaID: manga.id)
+            return Self.chapters(from: outcome, vm: vm, mangaID: manga.id, title: manga.title)
         }
     }
 
@@ -267,7 +267,8 @@ final class RuntimeSource: MangaSource {
     private static func chapters(
         from outcome: VirtualMachine.Outcome,
         vm: VirtualMachine,
-        mangaID: String
+        mangaID: String,
+        title: String
     ) -> [Chapter] {
         guard case .object(let handle) = outcome.value,
               let update = vm.payload(at: handle, as: NativeMangaUpdate.self),
@@ -279,7 +280,13 @@ final class RuntimeSource: MangaSource {
             let url = vm.string(at: value.url) ?? ""
             guard !url.isEmpty else { return nil }
 
-            let number = Double(value.chapterNumber)
+            // The source may leave every chapter at -1; the number is then in its name.
+            let name = vm.string(at: value.name) ?? "Chapter"
+            let number = ChapterNumberParser.parse(
+                title: title,
+                name: name,
+                number: Double(value.chapterNumber)
+            )
             let uploaded = value.dateUpload > 0
                 ? Date(timeIntervalSince1970: Double(value.dateUpload) / 1000)
                 : Date()
@@ -287,8 +294,8 @@ final class RuntimeSource: MangaSource {
             return Chapter(
                 mangaID: mangaID,
                 url: url,
-                name: vm.string(at: value.name) ?? "Chapter",
-                number: number.isFinite ? number : -1,
+                name: name,
+                number: number,
                 dateUpload: uploaded,
                 memo: {
                     guard let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array else {

@@ -543,9 +543,11 @@ struct MangaDetailView: View {
             ZStack {
                 Circle()
                     .fill(isRead ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.10))
-                Text("\(Int(chapter.number))")
+                Text(chapter.numberText)
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(isRead ? Color.accentColor : Color.secondary)
             }
             .frame(width: 30, height: 30)

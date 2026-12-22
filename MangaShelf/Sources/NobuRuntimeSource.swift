@@ -251,11 +251,15 @@ final class NobuRuntimeSource: MangaSource {
         let items: NobuList<NobuItem> = try await sourceCall("chapters", params)
         return items.items.compactMap { item in
             guard !item.url.isEmpty else { return nil }
+            let name = item.name.isEmpty ? "Chapter" : item.name
+            // The host works the number out from the name the way Mihon does; a chapter it
+            // still couldn't number is tried again here.
+            let number = ChapterNumberParser.parse(title: manga.title, name: name, number: item.number)
             return Chapter(
                 mangaID: manga.id,
                 url: item.url,
-                name: item.name.isEmpty ? "Chapter" : item.name,
-                number: item.number.isFinite ? item.number : -1,
+                name: name,
+                number: number,
                 dateUpload: item.dateUpload > 0
                     ? Date(timeIntervalSince1970: TimeInterval(item.dateUpload) / 1000)
                     : Date(),
