@@ -21,9 +21,50 @@ struct RuntimeHomeView: View {
 
     @State private var selfTest: [InterpreterSelfTest.Check] = []
     @State private var packages: [PackageRuntime] = []
+    /// The host's own self-test: JavaScript, HTML, TLS, DNS and HTTPS, run on the JVM.
+    @State private var hostTest: [HostCheck] = []
+    @State private var hostError: String?
+    @State private var isTestingHost = false
 
     var body: some View {
         List {
+            Section {
+                if !ExtensionRuntime.shared.isBundled {
+                    Text("The extension runtime is not in this build.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if isTestingHost && hostTest.isEmpty && hostError == nil {
+                    HStack(spacing: Space.snug) {
+                        ProgressView()
+                        Text("Running the host self-test")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let hostError {
+                    Text(hostError)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(hostTest) { check in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(check.passed ? .green : .red)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(check.name)
+                                    .font(.caption.monospaced())
+                                Text(check.value)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Runtime self-test")
+            } footer: {
+                Text("The extension runtime (the extensions' own code on the JVM) checks the parts extensions stand on: JavaScript, HTML parsing, JSON, TLS, DNS and an HTTPS request.")
+            }
+
             Section {
                 LabeledContent("Checks passed", value: "\(passedCount) of \(selfTest.count)")
                 ForEach(selfTest) { check in
@@ -42,9 +83,9 @@ struct RuntimeHomeView: View {
                     }
                 }
             } header: {
-                Text("Self-test")
+                Text("Interpreter self-test")
             } footer: {
-                Text("The interpreter runs a small program written in Dalvik bytecode inside the app: arithmetic, a loop, a call between methods, strings, fields, an object and an array. These are its answers.")
+                Text("The fallback interpreter runs a small program written in Dalvik bytecode inside the app: arithmetic, a loop, a call between methods, strings, fields, an object and an array. These are its answers.")
             }
 
             Section {
@@ -133,6 +174,73 @@ struct RuntimeHomeView: View {
             } catch {
                 return PackageRuntime(item: item, report: nil, error: error.localizedDescription)
             }
+        }
+
+        runHostTest()
+    }
+
+    // MARK: - The extension runtime's own self-test
+
+    /// One line of the host's answer: a check's name and what it reported.
+    struct HostCheck: Identifiable {
+        var id: String { name }
+
+        let name: String
+        let value: String
+        let passed: Bool
+    }
+
+    /// Values the host answers with: a check's result can be a string, a flag or a number.
+    private enum HostValue: Decodable {
+        case text(String)
+        case flag(Bool)
+        case number(Double)
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let value = try? container.decode(Bool.self) {
+                self = .flag(value)
+            } else if let value = try? container.decode(Double.self) {
+                self = .number(value)
+            } else {
+                self = .text((try? container.decode(String.self)) ?? "")
+            }
+        }
+
+        var text: String {
+            switch self {
+            case .text(let value): return value
+            case .flag(let value): return value ? "yes" : "no"
+            case .number(let value): return value == value.rounded() ? String(Int(value)) : String(value)
+            }
+        }
+
+        var passed: Bool {
+            switch self {
+            case .flag(let value): return value
+            case .text(let value): return value != "false" && !value.hasPrefix("got")
+            case .number: return true
+            }
+        }
+    }
+
+    private func runHostTest() {
+        guard ExtensionRuntime.shared.isBundled else { return }
+
+        isTestingHost = true
+        hostError = nil
+
+        Task {
+            do {
+                let result: [String: HostValue] = try await ExtensionRuntime.shared.call("selfTest")
+                hostTest = result
+                    .map { HostCheck(name: $0.key, value: $0.value.text, passed: $0.value.passed) }
+                    .sorted { $0.name < $1.name }
+            } catch {
+                hostTest = []
+                hostError = error.localizedDescription
+            }
+            isTestingHost = false
         }
     }
 }

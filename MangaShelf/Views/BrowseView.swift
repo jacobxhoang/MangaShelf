@@ -10,10 +10,17 @@ struct SourceRoute: Hashable {
     let id: String
 }
 
+/// Which list a source's catalogue shows first.
+enum BrowseMode: String, Hashable {
+    case popular
+    case latest
+}
+
 struct SubSourceRoute: Hashable {
     let sourceID: String
     let subSourceID: String
     let name: String
+    var supportsLatest: Bool = false
 }
 
 struct BrowseView: View {
@@ -33,6 +40,32 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        GlobalSearchView()
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.title3)
+                                .foregroundStyle(.tint)
+                                .frame(width: 36, height: 36)
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Search all sources")
+                                    .font(.body.weight(.medium))
+                                Text("One query for every extension, server and local file.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                } header: {
+                    Text("Search")
+                }
+
                 Section {
                     ForEach(store.scriptedSources) { script in
                         NavigationLink(value: SourceRoute(id: script.id)) {
@@ -61,7 +94,7 @@ struct BrowseView: View {
                 } header: {
                     Text("Sources")
                 } footer: {
-                    Text("Mihon extensions run on your Suwayomi server; add its address under More. Sample pages are drawn on device, and Local files reads folders and .cbz archives you import.")
+                    Text("Extensions you install run on the app's own runtime. A Suwayomi server under More is a second way to reach them: it installs the extensions and serves their pages.")
                 }
             }
             .navigationTitle("Browse")
@@ -109,7 +142,8 @@ struct BrowseView: View {
                 SubSourceBrowserView(
                     sourceID: route.sourceID,
                     subSourceID: route.subSourceID,
-                    title: route.name
+                    title: route.name,
+                    supportsLatest: route.supportsLatest
                 )
             }
             .navigationDestination(for: Manga.self) { manga in
@@ -165,6 +199,17 @@ struct SourceBrowserView: View {
     @State private var isImporting = false
     @State private var errorMessage: String?
 
+    /// The source's own search filters, the copy the sheet edits until Apply, and the
+    /// untouched list the source sent, for Reset.
+    @State private var filters: [SourceFilter] = []
+    @State private var sourceFilters: [SourceFilter] = []
+    @State private var draftFilters: [SourceFilter] = []
+    @State private var isShowingFilters = false
+    @State private var didApplyFilters = false
+    @State private var didLoadFilters = false
+    /// Which of the source's two lists is open: its popular one or its newest.
+    @State private var mode: BrowseMode = .popular
+
     private var source: (any MangaSource)? { store.source(id: sourceID) }
 
     /// What the importer takes for local files: a folder, images, or a .cbz archive.
@@ -185,7 +230,20 @@ struct SourceBrowserView: View {
     var body: some View {
         Group {
             if subSources.isEmpty {
-                mangaGrid
+                VStack(spacing: 0) {
+                    if source?.supportsLatest == true {
+                        Picker("List", selection: $mode) {
+                            Text("Popular").tag(BrowseMode.popular)
+                            Text("Latest").tag(BrowseMode.latest)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal, Space.edge)
+                        .padding(.top, Space.snug)
+                    }
+
+                    mangaGrid
+                }
             } else {
                 subSourceList
             }
@@ -206,8 +264,32 @@ struct SourceBrowserView: View {
                     }
                 }
             }
+
+            if subSources.isEmpty, filters.hasEditableFilters {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        draftFilters = filters
+                        isShowingFilters = true
+                    } label: {
+                        Label("Filters", systemImage: didApplyFilters
+                              ? "line.3.horizontal.decrease.circle.fill"
+                              : "line.3.horizontal.decrease.circle")
+                    }
+                }
+            }
         }
-        .task(id: query) {
+        .sheet(isPresented: $isShowingFilters) {
+            SourceFilterSheet(
+                sourceName: source?.name ?? "this source",
+                filters: $draftFilters,
+                defaults: sourceFilters
+            ) {
+                filters = draftFilters
+                didApplyFilters = true
+                Task { await load() }
+            }
+        }
+        .task(id: "\(query)|\(mode.rawValue)") {
             await load()
         }
         .fileImporter(
@@ -237,7 +319,8 @@ struct SourceBrowserView: View {
                     NavigationLink(value: SubSourceRoute(
                         sourceID: sourceID,
                         subSourceID: subSource.id,
-                        name: subSource.name
+                        name: subSource.name,
+                        supportsLatest: subSource.supportsLatest
                     )) {
                         HStack(spacing: 12) {
                             Text(subSource.language.uppercased())
@@ -321,6 +404,14 @@ struct SourceBrowserView: View {
 
         guard subSources.isEmpty else { return }
 
+        // A source's filters are asked for once, when its catalogue opens.
+        if !didLoadFilters {
+            didLoadFilters = true
+            let loaded = (try? await source.filters()) ?? []
+            sourceFilters = loaded
+            if filters.isEmpty { filters = loaded }
+        }
+
         if mangas.isEmpty {
             isLoading = true
         }
@@ -328,7 +419,13 @@ struct SourceBrowserView: View {
 
         do {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            mangas = trimmed.isEmpty ? try await source.popular() : try await source.search(trimmed)
+            // Filters narrow a search, so with any applied the source is searched even for an
+            // empty query instead of showing its popular list.
+            if trimmed.isEmpty && !didApplyFilters {
+                mangas = mode == .latest ? try await source.latest() : try await source.popular()
+            } else {
+                mangas = try await source.search(trimmed, filters: filters)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -354,6 +451,7 @@ struct SubSourceBrowserView: View {
     let sourceID: String
     let subSourceID: String
     let title: String
+    var supportsLatest = false
 
     @Environment(AppStore.self) private var store
 
@@ -361,6 +459,7 @@ struct SubSourceBrowserView: View {
     @State private var query = ""
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var mode: BrowseMode = .popular
 
     private var source: (any MangaSource)? { store.source(id: sourceID) }
 
@@ -380,12 +479,25 @@ struct SubSourceBrowserView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                MangaGrid {
-                    ForEach(mangas) { manga in
-                        NavigationLink(value: manga) {
-                            MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
+                VStack(spacing: 0) {
+                    if supportsLatest {
+                        Picker("List", selection: $mode) {
+                            Text("Popular").tag(BrowseMode.popular)
+                            Text("Latest").tag(BrowseMode.latest)
                         }
-                        .buttonStyle(.plain)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal, Space.edge)
+                        .padding(.top, Space.snug)
+                    }
+
+                    MangaGrid {
+                        ForEach(mangas) { manga in
+                            NavigationLink(value: manga) {
+                                MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
@@ -393,7 +505,7 @@ struct SubSourceBrowserView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search \(title)")
-        .task(id: query) {
+        .task(id: "\(query)|\(mode.rawValue)") {
             await reload()
         }
         .alert(
@@ -419,9 +531,13 @@ struct SubSourceBrowserView: View {
 
         do {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            mangas = trimmed.isEmpty
-                ? try await source.popular(in: subSourceID)
-                : try await source.search(trimmed, in: subSourceID)
+            if !trimmed.isEmpty {
+                mangas = try await source.search(trimmed, in: subSourceID)
+            } else if mode == .latest, supportsLatest {
+                mangas = try await source.latest(in: subSourceID)
+            } else {
+                mangas = try await source.popular(in: subSourceID)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }

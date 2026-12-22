@@ -38,12 +38,37 @@ struct Manga: Codable, Hashable, Identifiable {
     /// The extension's own notes on the title, as JS object text, kept so a
     /// later call (chapters, pages) hands the title back the way it came.
     var memo: String? = nil
+    /// The extension inside a source that holds several (a Mihon extension on Suwayomi),
+    /// so its tags can be searched in the extension they came from.
+    var subSourceID: String? = nil
 
     /// Stable identity across sessions: source plus the source-side url.
     var id: String { "\(sourceID)|\(url)" }
 
-    var authorLine: String {
-        author.isEmpty ? "Unknown author" : author
+    /// The author and the artist, as Mihon's title page shows them.
+    var byline: String {
+        let names = [author, artist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let first = names.first else { return "Unknown author" }
+        guard names.count > 1, names[1] != first else { return first }
+        return "\(first) · \(names[1])"
+    }
+
+    /// What a source said later, laid over what is already known: a details call may leave
+    /// fields empty (Mihon keeps its stored copy), so nothing learnt is lost.
+    func merging(_ fresh: Manga) -> Manga {
+        var merged = self
+        if !fresh.title.isEmpty { merged.title = fresh.title }
+        if !fresh.author.isEmpty { merged.author = fresh.author }
+        if !fresh.artist.isEmpty { merged.artist = fresh.artist }
+        if !fresh.summary.isEmpty { merged.summary = fresh.summary }
+        if !fresh.genres.isEmpty { merged.genres = fresh.genres }
+        if fresh.status != .unknown { merged.status = fresh.status }
+        if let thumbnail = fresh.thumbnailURL { merged.thumbnailURL = thumbnail }
+        if let memo = fresh.memo, !memo.isEmpty { merged.memo = memo }
+        if let subSource = fresh.subSourceID { merged.subSourceID = subSource }
+        return merged
     }
 }
 
@@ -87,8 +112,49 @@ struct PageRef: Identifiable, Hashable {
 struct LibraryEntry: Codable, Hashable, Identifiable {
     var manga: Manga
     var dateAdded: Date
+    /// The newest chapter the library had seen when it last looked, so the next check knows
+    /// which chapters are new. Nil until the first check.
+    var knownChapterNumber: Double? = nil
+    var knownChapterDate: Date? = nil
+    /// Chapters not read yet, counted by the last update check.
+    var unreadCount: Int? = nil
+    /// The categories this title is filed under. Optional so a state file written before
+    /// categories existed still loads.
+    var categories: [String]? = nil
+    /// Chapter numbers to mark read once the new source's chapter list arrives: what a title
+    /// migrated from another source had read.
+    var readNumbersToApply: [Double]? = nil
+    /// The chapter number and page to carry over from the source a title was migrated from.
+    var resumeNumber: Double? = nil
+    var resumePage: Int? = nil
+    /// Download new chapters of this title as an update check finds them.
+    var autoDownload: Bool? = nil
 
     var id: String { manga.id }
+
+    var categoryIDs: [String] {
+        get { categories ?? [] }
+        set { categories = newValue.isEmpty ? nil : newValue }
+    }
+}
+
+/// A shelf in the library, as Mihon's categories are: a title can sit in several at once.
+struct LibraryCategory: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+}
+
+// MARK: - History
+
+/// A chapter that has been opened, with where it was left.
+struct HistoryEntry: Codable, Hashable, Identifiable {
+    var manga: Manga
+    let chapter: Chapter
+    var page: Int
+    var total: Int
+    var date: Date
+
+    var id: String { chapter.id }
 }
 
 // MARK: - Reading
@@ -126,6 +192,98 @@ enum ReadingMode: String, Codable, CaseIterable, Identifiable {
     var isPaged: Bool { self != .webtoon }
 }
 
+// MARK: - Chapter list
+
+/// The order a title's chapters are listed in (Mihon's chapter sort setting).
+enum ChapterOrder: String, Codable, CaseIterable, Identifiable {
+    case newest
+    case oldest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .newest: return "Newest first"
+        case .oldest: return "Oldest first"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .newest: return "arrow.down"
+        case .oldest: return "arrow.up"
+        }
+    }
+}
+
+/// Which of a title's chapters the chapter list shows.
+enum ChapterFilter: String, Codable, CaseIterable, Identifiable {
+    case all
+    case unread
+    case downloaded
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All chapters"
+        case .unread: return "Unread"
+        case .downloaded: return "Downloaded"
+        }
+    }
+}
+
+/// The colour behind a page in the reader (Mihon's reader background).
+enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
+    case black
+    case dim
+    case white
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .black: return "Black"
+        case .dim: return "Dim"
+        case .white: return "White"
+        }
+    }
+}
+
+/// The order the library shows its titles in (Mihon's library sort).
+enum LibrarySort: String, Codable, CaseIterable, Identifiable {
+    case title
+    case recentlyRead
+    case dateAdded
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .title: return "Title"
+        case .recentlyRead: return "Recently read"
+        case .dateAdded: return "Date added"
+        }
+    }
+}
+
+/// Which titles of the library are shown.
+enum LibraryFilter: String, Codable, CaseIterable, Identifiable {
+    case all
+    case unread
+    case offline
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All titles"
+        case .unread: return "With unread chapters"
+        case .offline: return "Available offline"
+        }
+    }
+}
+
 // MARK: - Status mapping
 
 extension Manga.Status {
@@ -149,6 +307,17 @@ struct Settings: Codable, Hashable {
     var doublePage: Bool = false
     /// Address of the Suwayomi server running the Mihon extensions.
     var serverURL: String = ""
+    /// How a title's chapter list is sorted and filtered; both are remembered the way
+    /// Mihon remembers its chapter settings.
+    var chapterOrder: ChapterOrder = .newest
+    var chapterFilter: ChapterFilter = .all
+    /// Keep the screen awake while a chapter is open.
+    var keepScreenOn: Bool = true
+    /// How the library is ordered and what it leaves out; both are remembered.
+    var librarySort: LibrarySort = .title
+    var libraryFilter: LibraryFilter = .all
+    /// The colour behind a page while reading.
+    var readerBackground: ReaderBackground = .black
 
     init() {}
 
@@ -157,6 +326,12 @@ struct Settings: Codable, Hashable {
         case showPageNumber
         case doublePage
         case serverURL
+        case chapterOrder
+        case chapterFilter
+        case keepScreenOn
+        case librarySort
+        case libraryFilter
+        case readerBackground
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -166,6 +341,12 @@ struct Settings: Codable, Hashable {
         showPageNumber = try container.decodeIfPresent(Bool.self, forKey: .showPageNumber) ?? true
         doublePage = try container.decodeIfPresent(Bool.self, forKey: .doublePage) ?? false
         serverURL = try container.decodeIfPresent(String.self, forKey: .serverURL) ?? ""
+        chapterOrder = try container.decodeIfPresent(ChapterOrder.self, forKey: .chapterOrder) ?? .newest
+        chapterFilter = try container.decodeIfPresent(ChapterFilter.self, forKey: .chapterFilter) ?? .all
+        keepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
+        librarySort = try container.decodeIfPresent(LibrarySort.self, forKey: .librarySort) ?? .title
+        libraryFilter = try container.decodeIfPresent(LibraryFilter.self, forKey: .libraryFilter) ?? .all
+        readerBackground = try container.decodeIfPresent(ReaderBackground.self, forKey: .readerBackground) ?? .black
     }
 }
 

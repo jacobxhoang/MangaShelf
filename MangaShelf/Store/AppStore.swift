@@ -113,6 +113,37 @@ final class AppStore {
         await refreshHost()
     }
 
+    /// A repository entry for an installed extension, when a repository offers a newer build.
+    /// Its `versionCode` is the one the repository publishes.
+    func update(for item: NobuInstalled) -> (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)? {
+        for repository in extensionRepositories.repositories {
+            guard let entry = extensionRepositories.extensions(for: repository)
+                .first(where: { $0.packageName == item.packageName })
+            else { continue }
+
+            guard entry.versionCode > 0, entry.versionCode > item.versionCode else { return nil }
+            return (repository, entry)
+        }
+        return nil
+    }
+
+    /// How many installed extensions have a newer build in one of the repositories.
+    var extensionUpdateCount: Int {
+        hostInstalled.reduce(0) { $0 + (update(for: $1) == nil ? 0 : 1) }
+    }
+
+    /// Installs a repository's newer build of an extension the host already has.
+    @MainActor
+    func updateHostExtension(_ item: NobuInstalled) async throws {
+        guard let (repository, entry) = update(for: item) else { return }
+
+        let _: NobuInstalled = try await ExtensionRuntime.shared.call(
+            "install",
+            ["repo": repository.urlString, "package": entry.packageName]
+        )
+        await refreshHost()
+    }
+
     // MARK: - Sources
 
     var sources: [any MangaSource] {
@@ -195,13 +226,358 @@ final class AppStore {
         save()
     }
 
+    /// What a source just said about a title, kept in the library's copy of it, so the author,
+    /// the tags and the cover are there the next time it is opened.
+    func updateStoredManga(_ manga: Manga) {
+        guard let index = library.firstIndex(where: { $0.manga.id == manga.id }) else { return }
+        let merged = library[index].manga.merging(manga)
+        guard merged != library[index].manga else { return }
+        library[index].manga = merged
+        save()
+    }
+
     func removeFromLibrary(_ manga: Manga) {
         library.removeAll { $0.manga.id == manga.id }
         progress[manga.id] = nil
+        updates[manga.id] = nil
+        save()
+    }
+
+    // MARK: - Migrating
+
+    /// Moves a title to another source: the new entry takes the old one's place in the library,
+    /// with its date added and categories, and what was read carries over by chapter number once
+    /// the new source's chapter list is known.
+    @MainActor
+    func migrate(_ manga: Manga, to replacement: Manga) {
+        guard manga.id != replacement.id else { return }
+
+        let oldEntry = library.first(where: { $0.manga.id == manga.id })
+        let readNumbers = readChapterNumbers(of: manga)
+        let lastRead = history.first { $0.manga.id == manga.id && readChapters.contains($0.chapter.id) }
+            ?? history.first { $0.manga.id == manga.id }
+
+        removeFromLibrary(manga)
+
+        var entry = oldEntry ?? LibraryEntry(manga: replacement, dateAdded: Date())
+        entry.manga = replacement
+        entry.knownChapterNumber = nil
+        entry.knownChapterDate = nil
+        entry.unreadCount = nil
+        entry.readNumbersToApply = readNumbers.isEmpty ? nil : readNumbers
+        entry.resumeNumber = lastRead?.chapter.number
+        entry.resumePage = lastRead?.page
+        library.insert(entry, at: 0)
+
+        save()
+    }
+
+    /// The chapter numbers of a title that are marked read.
+    private func readChapterNumbers(of manga: Manga) -> [Double] {
+        Set(history.filter { $0.manga.id == manga.id && readChapters.contains($0.chapter.id) }
+            .map(\.chapter.number))
+            .sorted()
+    }
+
+    /// Applies what a migrated title carried over, now that its new chapter list is in hand:
+    /// the chapters read, and the chapter and page it was left on.
+    @MainActor
+    func applyMigratedState(_ chapters: [Chapter], manga: Manga) {
+        guard !chapters.isEmpty,
+              let index = library.firstIndex(where: { $0.manga.id == manga.id })
+        else { return }
+
+        var changed = false
+
+        if let numbers = library[index].readNumbersToApply, !numbers.isEmpty {
+            for chapter in chapters where numbers.contains(where: { abs($0 - chapter.number) < 0.001 }) {
+                readChapters.insert(chapter.id)
+            }
+            library[index].readNumbersToApply = nil
+            changed = true
+        }
+
+        if let number = library[index].resumeNumber,
+           let chapter = chapters.min(by: { abs($0.number - number) < abs($1.number - number) }),
+           abs(chapter.number - number) < 0.001 {
+            // The page count of the new source's chapter is not known yet; the reader fills it
+            // in as soon as it opens.
+            progress[manga.id] = ReadingProgress(
+                chapterURL: chapter.url,
+                pageIndex: max(library[index].resumePage ?? 0, 0),
+                totalPages: 0,
+                updated: Date()
+            )
+            library[index].resumeNumber = nil
+            library[index].resumePage = nil
+            changed = true
+        }
+
+        if changed { save() }
+    }
+
+    // MARK: - Updates
+
+    /// Chapters the library has not been shown yet, by manga id. Kept across launches until
+    /// they are opened, the way Mihon keeps its update list.
+    private(set) var updates: [String: [Chapter]] = [:]
+    private(set) var isCheckingUpdates = false
+    /// How many titles the running check has looked at, of `updateTotal`.
+    private(set) var updateProgress = 0
+    private(set) var updateTotal = 0
+    private(set) var lastUpdateCheck: Date?
+
+    var newChapterCount: Int {
+        updates.values.reduce(0) { $0 + $1.count }
+    }
+
+    func newChapters(for manga: Manga) -> [Chapter] {
+        updates[manga.id] ?? []
+    }
+
+    /// Whether new chapters of a title should be downloaded as the update check finds them.
+    func autoDownloads(_ manga: Manga) -> Bool {
+        library.first(where: { $0.manga.id == manga.id })?.autoDownload ?? false
+    }
+
+    func setAutoDownload(_ enabled: Bool, for manga: Manga) {
+        guard let index = library.firstIndex(where: { $0.manga.id == manga.id }) else { return }
+        library[index].autoDownload = enabled ? true : nil
+        save()
+    }
+
+    /// Asks every source in the library for its chapter list and keeps what is newer than the
+    /// newest chapter already seen. A title checked for the first time is only marked as seen:
+    /// its whole list is not "new".
+    @MainActor
+    func checkForUpdates() async {
+        guard !isCheckingUpdates, !library.isEmpty else { return }
+
+        isCheckingUpdates = true
+        updateProgress = 0
+
+        let jobs: [UpdateJob] = library.compactMap { entry in
+            guard let source = source(id: entry.manga.sourceID) else { return nil }
+            return UpdateJob(
+                id: entry.id,
+                manga: entry.manga,
+                source: source,
+                number: entry.knownChapterNumber,
+                date: entry.knownChapterDate,
+                read: readChapters
+            )
+        }
+        updateTotal = jobs.count
+
+        let found = await withTaskGroup(of: (String, [Chapter], Chapter?, Int).self) { group in
+            var next = 0
+            let width = 4
+
+            while next < min(width, jobs.count) {
+                let job = jobs[next]
+                next += 1
+                group.addTask { await Self.inspect(job) }
+            }
+
+            var results: [(String, [Chapter], Chapter?, Int)] = []
+            for await result in group {
+                self.updateProgress += 1
+                results.append(result)
+
+                if next < jobs.count {
+                    let job = jobs[next]
+                    next += 1
+                    group.addTask { await Self.inspect(job) }
+                }
+            }
+            return results
+        }
+
+        for (id, fresh, newest, unread) in found {
+            guard let index = library.firstIndex(where: { $0.id == id }) else { continue }
+
+            if let newest {
+                library[index].knownChapterNumber = newest.number
+                library[index].knownChapterDate = max(
+                    library[index].knownChapterDate ?? .distantPast,
+                    newest.dateUpload
+                )
+            }
+
+            library[index].unreadCount = unread
+
+            // Newest first, whoever's list order the source used, and never unbounded.
+            updates[id] = Array(fresh.sorted { $0.number > $1.number }.prefix(100))
+
+            // A title set to download its new chapters gets them now, the way Mihon's
+            // library does.
+            if library[index].autoDownload == true, !fresh.isEmpty {
+                let manga = library[index].manga
+                downloads.enqueue(chapters: fresh, manga: manga)
+            }
+        }
+
+        lastUpdateCheck = Date()
+        isCheckingUpdates = false
+        save()
+    }
+
+    /// One title to check: its source, its chapter list and what was already seen.
+    private struct UpdateJob {
+        let id: String
+        let manga: Manga
+        let source: any MangaSource
+        let number: Double?
+        let date: Date?
+        /// The chapters already read, for the title's unread count.
+        let read: Set<String>
+    }
+
+    /// Asks the source once and answers with what is new, the newest chapter of all, and how
+    /// many chapters are still unread.
+    private nonisolated static func inspect(
+        _ job: UpdateJob
+    ) async -> (String, [Chapter], Chapter?, Int) {
+        guard let list = try? await job.source.chapters(for: job.manga) else {
+            return (job.id, [], nil, 0)
+        }
+
+        let newest = list.max { $0.number < $1.number }
+        let unread = list.reduce(0) { $0 + (job.read.contains($1.id) ? 0 : 1) }
+        return (job.id, fresh(list, lastNumber: job.number, lastDate: job.date), newest, unread)
+    }
+
+    /// A chapter newer than the newest already seen: by number, or by date for the sources that
+    /// number their chapters in a way numbers can't compare (-1, all the same).
+    private nonisolated static func fresh(
+        _ chapters: [Chapter],
+        lastNumber: Double?,
+        lastDate: Date?
+    ) -> [Chapter] {
+        guard let lastNumber, let lastDate else { return [] }
+
+        let byNumber = chapters.filter { $0.number.isFinite && $0.number > lastNumber + 0.0001 }
+        if !byNumber.isEmpty { return byNumber }
+
+        return chapters.filter { $0.dateUpload > lastDate.addingTimeInterval(60) }
+    }
+
+    /// Opens an update: the chapter leaves the list, so it is not offered again.
+    func clearUpdate(_ chapter: Chapter, for manga: Manga) {
+        guard updates[manga.id] != nil else { return }
+        settleUpdate(for: chapter, mangaID: manga.id)
+        save()
+    }
+
+    /// A chapter that has been read is no longer an update.
+    private func settleUpdate(for chapter: Chapter, mangaID: String) {
+        guard var list = updates[mangaID] else { return }
+        list.removeAll { $0.url == chapter.url }
+        updates[mangaID] = list.isEmpty ? nil : list
+    }
+
+    // MARK: - Categories
+
+    /// The shelves the library is filed under (Mihon's categories).
+    private(set) var categories: [LibraryCategory] = []
+
+    @discardableResult
+    func addCategory(named name: String) -> LibraryCategory? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let existing = categories.first(where: {
+            $0.name.compare(trimmed, options: .caseInsensitive) == .orderedSame
+        }) {
+            return existing
+        }
+
+        let category = LibraryCategory(id: UUID().uuidString, name: trimmed)
+        categories.append(category)
+        save()
+        return category
+    }
+
+    func renameCategory(_ category: LibraryCategory, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = categories.firstIndex(where: { $0.id == category.id })
+        else { return }
+
+        categories[index].name = trimmed
+        save()
+    }
+
+    /// Removes a shelf; the titles that were on it stay in the library.
+    func removeCategory(_ category: LibraryCategory) {
+        categories.removeAll { $0.id == category.id }
+
+        for index in library.indices {
+            library[index].categoryIDs = library[index].categoryIDs.filter { $0 != category.id }
+        }
+
+        save()
+    }
+
+    func categoryIDs(for manga: Manga) -> [String] {
+        library.first(where: { $0.manga.id == manga.id })?.categoryIDs ?? []
+    }
+
+    /// The categories a title is filed under, in the order they were made.
+    func categories(of manga: Manga) -> [LibraryCategory] {
+        let ids = Set(categoryIDs(for: manga))
+        return categories.filter { ids.contains($0.id) }
+    }
+
+    func setCategories(_ ids: [String], for manga: Manga) {
+        guard let index = library.firstIndex(where: { $0.manga.id == manga.id }) else { return }
+        guard library[index].categoryIDs != ids else { return }
+
+        library[index].categoryIDs = ids
+        save()
+    }
+
+    // MARK: - History
+
+    /// Chapters that have been opened, newest first. The list Mihon keeps of everything read.
+    private(set) var history: [HistoryEntry] = []
+    /// The most a history entry's manga is remembered: a long list should stay small.
+    private static let historyLimit = 300
+
+    /// Records a chapter being opened or turned: the entry moves to the top with the page it
+    /// reached.
+    func recordHistory(manga: Manga, chapter: Chapter, page: Int, total: Int) {
+        guard total > 0 else { return }
+
+        let entry = HistoryEntry(
+            manga: manga,
+            chapter: chapter,
+            page: min(max(page, 0), total - 1),
+            total: total,
+            date: Date()
+        )
+
+        history.removeAll { $0.id == entry.id }
+        history.insert(entry, at: 0)
+        if history.count > Self.historyLimit {
+            history.removeLast(history.count - Self.historyLimit)
+        }
+        save()
+    }
+
+    func removeFromHistory(_ entry: HistoryEntry) {
+        history.removeAll { $0.id == entry.id }
+        save()
+    }
+
+    func clearHistory() {
+        guard !history.isEmpty else { return }
+        history.removeAll()
         save()
     }
 
     // MARK: - Reading progress
+
 
     func readingProgress(for manga: Manga) -> ReadingProgress? {
         progress[manga.id]
@@ -224,6 +600,7 @@ final class AppStore {
 
         if clamped >= total - 1 {
             readChapters.insert(chapter.id)
+            settleUpdate(for: chapter, mangaID: manga.id)
         }
 
         save()
@@ -231,6 +608,14 @@ final class AppStore {
 
     func markRead(_ chapter: Chapter, manga: Manga) {
         readChapters.insert(chapter.id)
+        settleUpdate(for: chapter, mangaID: manga.id)
+        save()
+    }
+
+    /// Every chapter of a title at once, as Mihon's "Mark all as read" does.
+    func markAllRead(_ chapters: [Chapter], manga: Manga) {
+        guard !chapters.isEmpty else { return }
+        for chapter in chapters { readChapters.insert(chapter.id) }
         save()
     }
 
@@ -255,7 +640,89 @@ final class AppStore {
         return mangas
     }
 
+    // MARK: - Backup
+
+    /// When a backup was last written or restored, for the screen's caption.
+    private(set) var lastBackup: Date?
+
+    /// A backup file: the library, where each title was left, the chapters read, the settings
+    /// and the history.
+    struct Backup: Codable {
+        var format = "MangaShelf backup"
+        var version = 1
+        var exported = Date()
+        var library: [LibraryEntry] = []
+        var progress: [String: ReadingProgress] = [:]
+        var readChapters: Set<String> = []
+        var settings = Settings()
+        var history: [HistoryEntry] = []
+        var categories: [LibraryCategory] = []
+    }
+
+    enum BackupError: LocalizedError {
+        case notABackup
+
+        var errorDescription: String? {
+            "That file is not a MangaShelf backup."
+        }
+    }
+
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    private static var decoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    /// The whole of what the app holds, as the text of a backup file.
+    func backupData() throws -> Data {
+        try Self.encoder.encode(
+            Backup(
+                exported: Date(),
+                library: library,
+                progress: progress,
+                readChapters: readChapters,
+                settings: settings,
+                history: history,
+                categories: categories
+            )
+        )
+    }
+
+    /// Notes that a backup has just been written, for the screen's caption.
+    func markBackedUp() {
+        lastBackup = Date()
+        save()
+    }
+
+    /// Replaces the library, progress, settings and history with what a backup holds.
+    @MainActor
+    func restore(from data: Data) throws {
+        guard let backup = try? Self.decoder.decode(Backup.self, from: data),
+              backup.format == "MangaShelf backup"
+        else { throw BackupError.notABackup }
+
+        library = backup.library
+        progress = backup.progress
+        readChapters = backup.readChapters
+        settings = backup.settings
+        history = backup.history
+        categories = backup.categories
+        updates = [:]
+        didSeed = true
+        lastBackup = Date()
+        suwayomiSource.serverAddress = settings.serverURL
+        save()
+    }
+
     // MARK: - Persistence
+
 
     private struct PersistedState: Codable {
         var library: [LibraryEntry] = []
@@ -263,6 +730,12 @@ final class AppStore {
         var readChapters: Set<String> = []
         var settings = Settings()
         var didSeed = false
+        /// Optional so a state file written before updates existed still loads.
+        var updates: [String: [Chapter]]? = nil
+        var lastUpdateCheck: Date? = nil
+        var history: [HistoryEntry]? = nil
+        var lastBackup: Date? = nil
+        var categories: [LibraryCategory]? = nil
     }
 
     private let saveQueue = DispatchQueue(label: "MangaShelf.save", qos: .utility)
@@ -281,7 +754,12 @@ final class AppStore {
             progress: progress,
             readChapters: readChapters,
             settings: settings,
-            didSeed: didSeed
+            didSeed: didSeed,
+            updates: updates.isEmpty ? nil : updates,
+            lastUpdateCheck: lastUpdateCheck,
+            history: history.isEmpty ? nil : history,
+            lastBackup: lastBackup,
+            categories: categories.isEmpty ? nil : categories
         )
 
         saveLock.lock()
@@ -329,6 +807,11 @@ final class AppStore {
         readChapters = state.readChapters
         settings = state.settings
         didSeed = state.didSeed
+        updates = state.updates ?? [:]
+        lastUpdateCheck = state.lastUpdateCheck
+        history = state.history ?? []
+        lastBackup = state.lastBackup
+        categories = state.categories ?? []
     }
 
     /// A first launch should not land on an empty shelf.

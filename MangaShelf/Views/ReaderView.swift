@@ -14,7 +14,9 @@ private struct ReaderSpread: Identifiable {
 
 struct ReaderView: View {
     let manga: Manga
-    let chapter: Chapter
+
+    /// The chapter being read: it changes when the reader moves on to the next one.
+    @State private var chapter: Chapter
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -29,10 +31,20 @@ struct ReaderView: View {
     @State private var errorMessage: String?
     @State private var preload: Task<Void, Never>?
 
+    /// The title's chapters, for the way on from the last page. Empty when it could not be read.
+    @State private var chapters: [Chapter] = []
+    @State private var didLoadOnce = false
+
     /// Width over height of a page's image, once it has loaded.
     @State private var aspect: [String: CGFloat] = [:]
     @State private var isZoomed = false
     @State private var viewSize: CGSize = .zero
+
+    init(manga: Manga, chapter: Chapter) {
+        self.manga = manga
+        _chapter = State(initialValue: chapter)
+    }
+
 
     private var orderedPages: [PageRef] {
         mode == .pagedRTL ? Array(pages.reversed()) : pages
@@ -90,9 +102,31 @@ struct ReaderView: View {
         return index
     }
 
+    /// The chapter after this one by number, when the reader knows the title's chapters.
+    private var nextChapter: Chapter? {
+        chapters
+            .filter { $0.number > chapter.number + 0.0001 }
+            .min { $0.number < $1.number }
+    }
+
+    /// The colour behind the page, as the reader settings ask for it.
+    private var readerBackground: Color {
+        switch store.settings.readerBackground {
+        case .black: return .black
+        case .dim: return Color(white: 0.16)
+        case .white: return .white
+        }
+    }
+
+    /// The last spread of the chapter is on screen.
+    private var isAtEnd: Bool {
+        guard !pages.isEmpty else { return false }
+        return currentSpreadIndex == spreads.count - 1
+    }
+
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            readerBackground.ignoresSafeArea()
 
             content
                 .ignoresSafeArea()
@@ -128,7 +162,11 @@ struct ReaderView: View {
                     }
             }
         )
-        .task { await load() }
+        .task(id: chapter.id) { await load() }
+        .onAppear {
+            // Reading should not let the screen go dark mid-page.
+            UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn
+        }
         .onChange(of: currentPageID) { _, _ in
             handlePageChange()
         }
@@ -149,6 +187,7 @@ struct ReaderView: View {
             }
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             preload?.cancel()
             saveProgress()
             rememberMode()
@@ -170,6 +209,9 @@ struct ReaderView: View {
                         }
                         .id(page.id)
                     }
+
+                    chapterEnd
+                        .padding(.vertical, Space.section)
                 }
                 .scrollTargetLayout()
             }
@@ -186,6 +228,7 @@ struct ReaderView: View {
                                 chapter: chapter,
                                 pages: spread.pages,
                                 reversed: mode == .pagedRTL,
+                                background: readerBackground,
                                 onTap: { fraction in handleTap(fraction) },
                                 onZoom: { zoomed in isZoomed = zoomed },
                                 onAspect: { id, ratio in aspect[id] = ratio }
@@ -207,7 +250,43 @@ struct ReaderView: View {
                     }
                 }
             }
+            .overlay(alignment: .bottom) {
+                if isAtEnd && !isLoading {
+                    chapterEnd
+                        .padding(.bottom, showChrome ? 96 : Space.section)
+                        .transition(.opacity)
+                }
+            }
         }
+    }
+
+    /// The way on from the last page: the next chapter, or word that this was the last one.
+    private var chapterEnd: some View {
+        VStack(spacing: Space.snug) {
+            if let next = nextChapter {
+                Text("Chapter \(Int(chapter.number)) is done")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+
+                Button {
+                    open(next)
+                } label: {
+                    Label("Read chapter \(Int(next.number))", systemImage: "arrow.right")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Space.edge)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Text(chapters.isEmpty
+                     ? "End of chapter"
+                     : "This was the last chapter")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Space.edge)
     }
 
     // MARK: - Chrome
@@ -271,15 +350,21 @@ struct ReaderView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text("\(currentIndex + 1)")
-                    .monospacedDigit()
+            if store.settings.showPageNumber {
+                HStack(spacing: 12) {
+                    Text("\(currentIndex + 1)")
+                        .monospacedDigit()
+                    Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                    Text("\(pages.count)")
+                        .monospacedDigit()
+                }
+                .font(.caption)
+                .foregroundStyle(.white)
+            } else {
                 Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
-                Text("\(pages.count)")
-                    .monospacedDigit()
+                    .tint(.white)
+                    .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
             }
-            .font(.caption)
-            .foregroundStyle(.white)
 
             HStack(spacing: 6) {
                 Image(systemName: mode.symbol)
@@ -371,6 +456,7 @@ struct ReaderView: View {
             page: currentIndex,
             total: pages.count
         )
+        store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         preloadUpcoming()
     }
 
@@ -414,13 +500,32 @@ struct ReaderView: View {
         dismiss()
     }
 
+    /// Moves on to another chapter without leaving the reader, remembering the one finished.
+    private func open(_ next: Chapter) {
+        store.markRead(chapter, manga: manga)
+        store.flush()
+
+        pages = []
+        currentPageID = nil
+        aspect = [:]
+        errorMessage = nil
+        showChrome = true
+        isLoading = true
+        chapter = next
+    }
+
     // MARK: - Loading
 
     private func load() async {
         guard pages.isEmpty else { return }
 
-        mode = store.settings.readingMode
-        doublePage = store.settings.doublePage
+        // The mode is the reader's own from the chapter on: a change made while reading should
+        // not be undone by turning to the next chapter.
+        if !didLoadOnce {
+            mode = store.settings.readingMode
+            doublePage = store.settings.doublePage
+            didLoadOnce = true
+        }
 
         // A downloaded chapter is read from the container, with no network.
         if let downloaded = store.downloads.pages(for: chapter) {
@@ -444,7 +549,36 @@ struct ReaderView: View {
         isLoading = false
         preloadUpcoming()
 
+        if !pages.isEmpty {
+            store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
+        }
+
+        await loadChapters()
         await loadAspects()
+    }
+
+    /// The title's chapters, so the last page can offer the way on.
+    private func loadChapters() async {
+        guard chapters.isEmpty else { return }
+
+        // Offline, the downloaded chapters are the ones that can be opened anyway.
+        let downloaded = store.downloads.entries(for: manga.id)
+        if !downloaded.isEmpty {
+            chapters = downloaded.map { entry in
+                Chapter(
+                    mangaID: manga.id,
+                    url: entry.chapterURL,
+                    name: entry.chapterName,
+                    number: entry.chapterNumber,
+                    dateUpload: entry.dateUpload
+                )
+            }
+        }
+
+        guard let source = store.source(id: manga.sourceID) else { return }
+        if let list = try? await source.chapters(for: manga), !list.isEmpty {
+            chapters = list
+        }
     }
 
     /// Works out how wide each page is, so a wide page can stand on its own. Pages load a
@@ -489,6 +623,7 @@ private struct PagedSpreadView: View {
     let chapter: Chapter
     let pages: [PageRef]
     let reversed: Bool
+    let background: Color
     let onTap: (CGFloat) -> Void
     let onZoom: (Bool) -> Void
     let onAspect: (String, CGFloat) -> Void
@@ -504,7 +639,7 @@ private struct PagedSpreadView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                Color.black
+                background
 
                 if images.isEmpty {
                     ProgressView()
@@ -681,7 +816,7 @@ private struct WebtoonPageView: View {
                     .frame(maxWidth: .infinity)
             } else {
                 Rectangle()
-                    .fill(Color.black)
+                    .fill(Color.black.opacity(0.35))
                     .frame(height: 420)
             }
         }

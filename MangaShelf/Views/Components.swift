@@ -29,9 +29,15 @@ struct MangaCover: View {
                     .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
             }
             .accessibilityHidden(true)
-            .task(id: manga.id) {
+            .task(id: coverKey) {
                 image = await ImageStore.shared.coverImage(for: manga, source: source)
             }
+    }
+
+    /// Loads again when the source hands over a better cover: the details call usually has one
+    /// where the listing had none.
+    private var coverKey: String {
+        "\(manga.id)|\(manga.thumbnailURL?.absoluteString ?? "-")"
     }
 }
 

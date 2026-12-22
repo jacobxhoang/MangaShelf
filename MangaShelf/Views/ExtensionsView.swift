@@ -18,6 +18,7 @@ struct ExtensionsView: View {
 
     @State private var isAddingRepository = false
     @State private var repositoryAddress = ""
+    @State private var updatingPackage: String?
 
     private var packageTypes: [UTType] {
         var types: [UTType] = [.zip, .archive, .data]
@@ -77,16 +78,40 @@ struct ExtensionsView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(store.hostInstalled) { item in
-                            HostExtensionRow(item: item)
-                                .contextMenu {
-                                    Button("Remove", systemImage: "trash", role: .destructive) {
-                                        Task { await store.removeHostExtension(item) }
+                            HostExtensionRow(
+                                item: item,
+                                update: store.update(for: item),
+                                isUpdating: updatingPackage == item.packageName
+                            ) {
+                                updatingPackage = item.packageName
+                                Task {
+                                    do {
+                                        try await store.updateHostExtension(item)
+                                    } catch {
+                                        errorMessage = error.localizedDescription
                                     }
+                                    updatingPackage = nil
                                 }
+                            }
+                            .contextMenu {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    Task { await store.removeHostExtension(item) }
+                                }
+                            }
                         }
                     }
                 } header: {
-                    Text("Nobu extensions")
+                    HStack {
+                        Text("Nobu extensions")
+                        Spacer()
+                        if store.extensionUpdateCount > 0 {
+                            Button("Update all") {
+                                updateAll()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .disabled(updatingPackage != nil)
+                        }
+                    }
                 } footer: {
                     Text("Each extension’s own Kotlin code runs on the Java runtime embedded in the app, with the Android libraries it expects — the way Mihon runs it on Android. Getting an extension from a repository downloads it, checks its signature and converts it for the runtime.")
                 }
@@ -113,7 +138,7 @@ struct ExtensionsView: View {
             } header: {
                 Text("Imported packages")
             } footer: {
-                Text("The app reads a package’s manifest, icon and declared sources. The Android runtime on this device decodes its bytecode and runs the instructions; the libraries an extension calls are not stood in for yet.")
+                Text("The app reads a package’s manifest, icon and declared sources. Its own code runs on the Android runtime inside the app, or on the embedded Java runtime when this build carries it.")
             }
 
             if !ExtensionRuntime.shared.isBundled {
@@ -128,6 +153,10 @@ struct ExtensionsView: View {
             }
         }
         .task {
+            // A repository's index is what says whether an installed extension has an update.
+            for repository in store.extensionRepositories.repositories {
+                await store.extensionRepositories.refresh(repository)
+            }
             await store.refreshHost()
         }
         .navigationTitle("Extensions")
@@ -190,6 +219,21 @@ struct ExtensionsView: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// Updates every extension a repository offers a newer build of, one at a time.
+    private func updateAll() {
+        Task {
+            for item in store.hostInstalled where store.update(for: item) != nil {
+                updatingPackage = item.packageName
+                do {
+                    try await store.updateHostExtension(item)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            updatingPackage = nil
         }
     }
 
@@ -266,6 +310,9 @@ private struct ExtensionRow: View {
 /// An extension the Nobu host installed: its own code runs on the embedded JVM.
 private struct HostExtensionRow: View {
     let item: NobuInstalled
+    var update: (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)?
+    var isUpdating: Bool
+    var onUpdate: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
@@ -292,9 +339,21 @@ private struct HostExtensionRow: View {
 
             Spacer(minLength: 8)
 
-            Text("Runs on device")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.green)
+            if isUpdating {
+                ProgressView()
+                    .controlSize(.small)
+            } else if let update {
+                Button("Update") {
+                    onUpdate()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Update \(item.name) to \(update.entry.version)")
+            } else {
+                Text("Runs on device")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.green)
+            }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
@@ -340,7 +399,9 @@ private struct ExtensionDetailView: View {
                     } label: {
                         Label("What the runtime sees", systemImage: "gearshape.2")
                     }
-                    Text("The app’s Android runtime reads this package’s DEX and executes its bytecode. The libraries an extension calls — RxJava, OkHttp, jsoup, Android — have no stand-in yet, so a source cannot fetch a chapter on its own; Suwayomi, under More, runs them today.")
+                    Text(ExtensionRuntime.shared.isBundled
+                         ? "This extension’s own code runs on the Java runtime embedded in the app, with the Android libraries it expects. Its sources appear in Browse."
+                         : "This build has no embedded Java runtime, so the package is read by the app’s interpreter, which understands its bytecode but not yet the libraries it calls.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

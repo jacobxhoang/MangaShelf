@@ -71,17 +71,51 @@ final class SuwayomiSource: MangaSource {
         )
 
         return data.sources.nodes
-            .map { SubSource(id: $0.id, name: $0.name, language: $0.lang) }
+            .map {
+                SubSource(
+                    id: $0.id,
+                    name: $0.name,
+                    language: $0.lang,
+                    supportsLatest: $0.supportsLatest ?? false
+                )
+            }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     func popular(in subSource: String) async throws -> [Manga] {
-        try await browse(subSource: subSource, query: nil)
+        try await browse(subSource: subSource, type: "POPULAR")
+    }
+
+    func latest(in subSource: String) async throws -> [Manga] {
+        try await browse(subSource: subSource, type: "LATEST")
     }
 
     func search(_ query: String, in subSource: String) async throws -> [Manga] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return try await browse(subSource: subSource, query: trimmed.isEmpty ? nil : trimmed)
+        return try await browse(subSource: subSource, type: trimmed.isEmpty ? "POPULAR" : "SEARCH", query: trimmed)
+    }
+
+    /// The title's own page on the server: author, artist, tags and description.
+    func details(for manga: Manga) async throws -> Manga {
+        guard let mangaID = Int(manga.url) else {
+            throw SuwayomiError(message: "This entry is missing its server id.")
+        }
+
+        let query = """
+        mutation Details($id: Int!) {
+          fetchMangaAndChapters(input: {id: $id, fetchManga: true, fetchChapters: false}) {
+            manga { id title author artist description genre status thumbnailUrl url sourceId }
+          }
+        }
+        """
+
+        let data = try await configuredClient().run(
+            query,
+            variables: ["id": mangaID],
+            returning: MangaDetailsData.self
+        )
+
+        return manga.merging(self.manga(from: data.fetchMangaAndChapters.manga))
     }
 
     func chapters(for manga: Manga) async throws -> [Chapter] {
@@ -144,9 +178,7 @@ final class SuwayomiSource: MangaSource {
 
     // MARK: - Browsing an extension
 
-    private func browse(subSource: String, query: String?) async throws -> [Manga] {
-        let type = query == nil ? "POPULAR" : "SEARCH"
-
+    private func browse(subSource: String, type: String, query: String? = nil) async throws -> [Manga] {
         let gql = """
         mutation Browse($source: LongString!, $page: Int!, $query: String) {
           fetchSourceManga(input: {source: $source, type: \(type), page: $page, query: $query}) {
@@ -167,13 +199,13 @@ final class SuwayomiSource: MangaSource {
             returning: SourceMangaData.self
         )
 
-        return data.fetchSourceManga.mangas.map(manga(from:))
+        return data.fetchSourceManga.mangas.map { manga(from: $0, subSource: subSource) }
     }
 
     // MARK: - Mapping
 
-    private func manga(from dto: MangaDTO) -> Manga {
-        Manga(
+    private func manga(from dto: MangaDTO, subSource: String? = nil) -> Manga {
+        var manga = Manga(
             sourceID: id,
             url: String(dto.id),
             title: dto.title,
@@ -185,6 +217,9 @@ final class SuwayomiSource: MangaSource {
             coverSeed: DemoSource.stableSeed(String(dto.id)),
             thumbnailURL: dto.thumbnailUrl.flatMap(resolve)
         )
+        // Which extension on the server this came from: its tags search there.
+        manga.subSourceID = dto.sourceId ?? subSource
+        return manga
     }
 
     private static func date(fromMillis raw: String) -> Date {

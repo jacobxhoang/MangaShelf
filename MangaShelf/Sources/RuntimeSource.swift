@@ -57,19 +57,37 @@ final class RuntimeSource: MangaSource {
         }
     }
 
+    func details(for manga: Manga) async throws -> Manga {
+        try await perform { vm, source in
+            let mangaHandle = Self.handle(for: manga, vm: vm)
+
+            // fetchDetails = true, fetchChapters = false: the title page on the site, which
+            // carries the author, artist, tags and description a listing leaves out.
+            let outcome = try vm.call(
+                method: "getMangaUpdate",
+                descriptor: "(Leu/kanade/tachiyomi/source/model/SManga;Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                on: source,
+                arguments: [
+                    .object(mangaHandle),
+                    .object(vm.listHandle([])),
+                    .int(1),
+                    .int(0),
+                    .object(0),
+                ]
+            )
+
+            guard case .object(let updateHandle) = outcome.value,
+                  let update = vm.payload(at: updateHandle, as: NativeMangaUpdate.self),
+                  let fresh = Self.manga(from: update.manga, vm: vm, sourceID: self.id)
+            else { return manga }
+
+            return manga.merging(fresh)
+        }
+    }
+
     func chapters(for manga: Manga) async throws -> [Chapter] {
         try await perform { vm, source in
-            let mangaHandle = vm.allocateForeign(
-                "eu.kanade.tachiyomi.source.model.SManga",
-                NativeManga()
-            )
-            if let payload = vm.payload(at: mangaHandle, as: NativeManga.self) {
-                payload.url = vm.stringHandle(manga.url)
-                payload.title = vm.stringHandle(manga.title)
-                if let memo = manga.memo, !memo.isEmpty {
-                    payload.memo = (try? vm.jsonHandle(fromText: memo)) ?? 0
-                }
-            }
+            let mangaHandle = Self.handle(for: manga, vm: vm)
 
             let outcome = try vm.call(
                 method: "getMangaUpdate",
@@ -176,6 +194,22 @@ final class RuntimeSource: MangaSource {
 
     // MARK: - Turning the extension's objects into the app's
 
+    /// The title as the extension's own SManga, with the notes it keeps on it.
+    private static func handle(for manga: Manga, vm: VirtualMachine) -> UInt32 {
+        let handle = vm.allocateForeign(
+            "eu.kanade.tachiyomi.source.model.SManga",
+            NativeManga()
+        )
+        if let payload = vm.payload(at: handle, as: NativeManga.self) {
+            payload.url = vm.stringHandle(manga.url)
+            payload.title = vm.stringHandle(manga.title)
+            if let memo = manga.memo, !memo.isEmpty {
+                payload.memo = (try? vm.jsonHandle(fromText: memo)) ?? 0
+            }
+        }
+        return handle
+    }
+
     private static func mangas(
         from outcome: VirtualMachine.Outcome,
         vm: VirtualMachine,
@@ -187,42 +221,47 @@ final class RuntimeSource: MangaSource {
         else { return [] }
 
         return list.items.compactMap { item in
-            guard let value = vm.payload(at: item, as: NativeManga.self) else { return nil }
-            let url = vm.string(at: value.url) ?? ""
-            guard !url.isEmpty else { return nil }
-
-            let status: Manga.Status
-            switch value.status {
-            case 1: status = .ongoing
-            case 2: status = .completed
-            default: status = .unknown
-            }
-
-            var genres: [String] = []
-            if let genreList = vm.payload(at: value.genres, as: NativeList.self) {
-                genres = genreList.items.compactMap { vm.string(at: $0) }
-            }
-
-            var manga = Manga(
-                sourceID: sourceID,
-                url: url,
-                title: vm.string(at: value.title) ?? url,
-                author: vm.string(at: value.author) ?? "",
-                artist: vm.string(at: value.artist) ?? "",
-                summary: vm.string(at: value.description) ?? "",
-                genres: genres,
-                status: status,
-                coverSeed: abs(url.hashValue % 1000)
-            )
-            if let thumbnail = vm.string(at: value.thumbnailURL), let link = URL(string: thumbnail) {
-                manga.thumbnailURL = link
-            }
-            if let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array {
-                let text = vm.jsonText(from: value.memo)
-                if !text.isEmpty { manga.memo = text }
-            }
-            return manga
+            manga(from: item, vm: vm, sourceID: sourceID)
         }
+    }
+
+    /// One SManga, as the app's title.
+    private static func manga(from handle: UInt32, vm: VirtualMachine, sourceID: String) -> Manga? {
+        guard let value = vm.payload(at: handle, as: NativeManga.self) else { return nil }
+        let url = vm.string(at: value.url) ?? ""
+        guard !url.isEmpty else { return nil }
+
+        let status: Manga.Status
+        switch value.status {
+        case 1: status = .ongoing
+        case 2: status = .completed
+        default: status = .unknown
+        }
+
+        var genres: [String] = []
+        if let genreList = vm.payload(at: value.genres, as: NativeList.self) {
+            genres = genreList.items.compactMap { vm.string(at: $0) }
+        }
+
+        var manga = Manga(
+            sourceID: sourceID,
+            url: url,
+            title: vm.string(at: value.title) ?? url,
+            author: vm.string(at: value.author) ?? "",
+            artist: vm.string(at: value.artist) ?? "",
+            summary: vm.string(at: value.description) ?? "",
+            genres: genres,
+            status: status,
+            coverSeed: abs(url.hashValue % 1000)
+        )
+        if let thumbnail = vm.string(at: value.thumbnailURL), let link = URL(string: thumbnail) {
+            manga.thumbnailURL = link
+        }
+        if let json = vm.jsonElement(at: value.memo), json.kind == .object || json.kind == .array {
+            let text = vm.jsonText(from: value.memo)
+            if !text.isEmpty { manga.memo = text }
+        }
+        return manga
     }
 
     private static func chapters(

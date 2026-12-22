@@ -165,6 +165,15 @@ struct MangaAndChaptersData: Decodable {
     let fetchMangaAndChapters: Payload
 }
 
+/// A title's own page: the same call with chapters left out.
+struct MangaDetailsData: Decodable {
+    struct Payload: Decodable {
+        let manga: MangaDTO
+    }
+
+    let fetchMangaAndChapters: Payload
+}
+
 struct ChapterPagesData: Decodable {
     struct Payload: Decodable {
         let pages: [String]

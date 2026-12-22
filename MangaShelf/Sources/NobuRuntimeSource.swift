@@ -188,6 +188,8 @@ final class NobuRuntimeSource: MangaSource {
     /// What the host calls `source`: its own id for the source.
     var sourceID: String { info.id }
     var packageName: String { info.packageName }
+    /// Whether the extension has a latest list worth a switch in Browse.
+    var supportsLatest: Bool { info.supportsLatest }
 
     init(info: NobuSourceInfo) {
         self.info = info
@@ -203,9 +205,44 @@ final class NobuRuntimeSource: MangaSource {
         return mangas(from: page)
     }
 
+    func latest() async throws -> [Manga] {
+        let page: NobuEntriesPage = try await sourceCall("latest", ["page": "1"])
+        return mangas(from: page)
+    }
+
     func search(_ query: String) async throws -> [Manga] {
         let page: NobuEntriesPage = try await sourceCall("search", ["page": "1", "query": query])
         return mangas(from: page)
+    }
+
+    /// The filters the extension offers, for the filter sheet above the results.
+    func filters() async throws -> [SourceFilter] {
+        let list: NobuList<SourceFilter> = try await sourceCall("filters")
+        return list.items
+    }
+
+    /// A search with the user's chosen filters, sent back the way Mihon sends them: the whole
+    /// list in order, only the values changed.
+    func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
+        var params = ["page": "1", "query": query]
+        if !filters.isEmpty {
+            guard let data = try? JSONEncoder().encode(filters),
+                  let text = String(data: data, encoding: .utf8)
+            else { return try await search(query) }
+            params["filters"] = text
+        }
+        let page: NobuEntriesPage = try await sourceCall("search", params)
+        return mangas(from: page)
+    }
+
+    /// The title's own page on the site: the author, artist, tags and description a listing
+    /// leaves out. The host asks the extension the way Mihon does (`fetchDetails`).
+    func details(for manga: Manga) async throws -> Manga {
+        var params = ["url": manga.url, "title": manga.title]
+        if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        let entry: NobuEntry = try await sourceCall("details", params)
+        guard let fresh = self.manga(from: entry) else { return manga }
+        return manga.merging(fresh)
     }
 
     func chapters(for manga: Manga) async throws -> [Chapter] {
@@ -252,6 +289,20 @@ final class NobuRuntimeSource: MangaSource {
 
     // MARK: - Asking the host
 
+    /// The title's page on the site, built from the extension's base URL the way the extension
+    /// builds its own requests.
+    func webURL(for manga: Manga) -> URL? {
+        guard let base = info.baseUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty else {
+            return nil
+        }
+        if let direct = URL(string: manga.url), direct.scheme != nil { return direct }
+
+        var trimmedBase = base
+        while trimmedBase.hasSuffix("/") { trimmedBase.removeLast() }
+        let path = manga.url.hasPrefix("/") ? manga.url : "/" + manga.url
+        return URL(string: trimmedBase + path)
+    }
+
     private func sourceCall<Result: Decodable>(_ method: String, _ params: [String: String] = [:]) async throws -> Result {
         var body = params
         body["source"] = info.id
@@ -259,34 +310,37 @@ final class NobuRuntimeSource: MangaSource {
     }
 
     private func mangas(from page: NobuEntriesPage) -> [Manga] {
-        page.entries.compactMap { entry in
-            guard !entry.url.isEmpty else { return nil }
+        page.entries.compactMap(manga(from:))
+    }
 
-            let status: Manga.Status
-            switch entry.status {
-            case 1: status = .ongoing
-            case 2: status = .completed
-            case 6: status = .hiatus
-            default: status = .unknown
-            }
+    /// One entry of a listing or a details call, as the app's title.
+    private func manga(from entry: NobuEntry) -> Manga? {
+        guard !entry.url.isEmpty else { return nil }
 
-            var manga = Manga(
-                sourceID: id,
-                url: entry.url,
-                title: entry.title.isEmpty ? entry.url : entry.title,
-                author: entry.author ?? "",
-                artist: entry.artist ?? "",
-                summary: entry.description ?? "",
-                genres: entry.genres,
-                status: status,
-                coverSeed: abs(entry.url.hashValue % 1000)
-            )
-            if let thumbnail = entry.thumbnailUrl, !thumbnail.isEmpty, let link = URL(string: thumbnail) {
-                manga.thumbnailURL = link
-            }
-            // Passed back with the next calls: extension-lib 1.6 sources keep data in it.
-            if let memo = entry.memo, !memo.isEmpty { manga.memo = memo }
-            return manga
+        let status: Manga.Status
+        switch entry.status {
+        case 1: status = .ongoing
+        case 2: status = .completed
+        case 6: status = .hiatus
+        default: status = .unknown
         }
+
+        var manga = Manga(
+            sourceID: id,
+            url: entry.url,
+            title: entry.title.isEmpty ? entry.url : entry.title,
+            author: entry.author ?? "",
+            artist: entry.artist ?? "",
+            summary: entry.description ?? "",
+            genres: entry.genres,
+            status: status,
+            coverSeed: abs(entry.url.hashValue % 1000)
+        )
+        if let thumbnail = entry.thumbnailUrl, !thumbnail.isEmpty, let link = URL(string: thumbnail) {
+            manga.thumbnailURL = link
+        }
+        // Passed back with the next calls: extension-lib 1.6 sources keep data in it.
+        if let memo = entry.memo, !memo.isEmpty { manga.memo = memo }
+        return manga
     }
 }

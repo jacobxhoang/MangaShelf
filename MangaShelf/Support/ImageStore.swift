@@ -143,6 +143,20 @@ final class ImageStore: @unchecked Sendable {
         }
     }
 
+    /// What the pictures kept on disk take up, for the storage row in More.
+    var diskUsage: Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: remoteDirectory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+
+        return files.reduce(into: Int64.zero) { total, file in
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            total += Int64(size)
+        }
+    }
+
+
     // MARK: - Ahead of the reader
 
     /// Loads pages into the cache without showing them, so the reader finds

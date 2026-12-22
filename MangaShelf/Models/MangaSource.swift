@@ -14,7 +14,19 @@ protocol MangaSource {
     var symbol: String { get }
 
     func popular() async throws -> [Manga]
+    /// The source's newest titles, the second half of Browse in Mihon; its popular list when
+    /// it has none to offer.
+    func latest() async throws -> [Manga]
+    /// Whether the source has a latest list of its own, so Browse can offer the switch.
+    var supportsLatest: Bool { get }
     func search(_ query: String) async throws -> [Manga]
+    /// A search narrowed by the source's own filters, in the order `filters()` returned them.
+    func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga]
+    /// The filters the source offers (Mihon's Filter list); empty when it has none.
+    func filters() async throws -> [SourceFilter]
+    /// A title's full record: author, artist, tags, description, status, cover. Lists carry
+    /// little more than a title and a thumbnail, so the title page asks for the rest here.
+    func details(for manga: Manga) async throws -> Manga
     func chapters(for manga: Manga) async throws -> [Chapter]
     func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef]
 
@@ -24,13 +36,29 @@ protocol MangaSource {
     /// A source that holds other sources — a Suwayomi server and its extensions.
     func subSources() async throws -> [SubSource]
     func popular(in subSource: String) async throws -> [Manga]
+    /// The newest titles of one of a server's extensions, when it has a latest list.
+    func latest(in subSource: String) async throws -> [Manga]
     func search(_ query: String, in subSource: String) async throws -> [Manga]
 }
 
 extension MangaSource {
     func coverURL(for manga: Manga) -> URL? { nil }
+    /// A source with no latest list of its own shows its popular one.
+    func latest() async throws -> [Manga] { try await popular() }
+    var supportsLatest: Bool { false }
+    /// A source that has nothing more to say about a title keeps the copy it was given.
+    func details(for manga: Manga) async throws -> Manga { manga }
+    /// A source without filters searches the way it always does.
+    func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
+        try await search(query)
+    }
+    func filters() async throws -> [SourceFilter] { [] }
+    /// Where a title lives on the site, when the app can tell: used for Share and for opening
+    /// it in a browser.
+    func webURL(for manga: Manga) -> URL? { nil }
     func subSources() async throws -> [SubSource] { [] }
     func popular(in subSource: String) async throws -> [Manga] { [] }
+    func latest(in subSource: String) async throws -> [Manga] { try await popular(in: subSource) }
     func search(_ query: String, in subSource: String) async throws -> [Manga] { [] }
 }
 
@@ -39,6 +67,8 @@ struct SubSource: Identifiable, Hashable {
     let id: String
     let name: String
     let language: String
+    /// Whether the extension has a latest list of its own.
+    var supportsLatest: Bool = false
 }
 
 /// A source as the UI needs to see it, without dragging an existential through every list.
