@@ -578,7 +578,6 @@ final class AppStore {
 
     // MARK: - Reading progress
 
-
     func readingProgress(for manga: Manga) -> ReadingProgress? {
         progress[manga.id]
     }
@@ -722,7 +721,6 @@ final class AppStore {
     }
 
     // MARK: - Persistence
-
 
     private struct PersistedState: Codable {
         var library: [LibraryEntry] = []
