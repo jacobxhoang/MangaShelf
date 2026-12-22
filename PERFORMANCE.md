@@ -37,8 +37,10 @@ Each page is one image, and for extension sources one call through the host:
   shrinking it; this runs away from the main thread.
 - **Kept on disk** (`RemoteImages`): extension pages are stored beside Suwayomi's, so turning
   back to a page costs no network; the folder is trimmed to 512 MB, oldest first.
-- **Ahead of the reader** (`ReaderView.preloadUpcoming`): three spreads ahead are loadable at
-  any time; the chapter list (needed only at the last page) loads alongside the width scan
+- **Ahead of the reader** (`ReaderView.preloadUpcoming`): six pages ahead in webtoon mode and
+  three spreads ahead in paged mode are loadable at any time — asked for as the pages on
+  screen move (`.onAppear`, `onScrollTargetVisibilityChange`), not only when the scroll
+  settles; the chapter list (needed only at the last page) loads alongside the width scan
   instead of before it.
 
 ## Lists and search

@@ -25,8 +25,9 @@ final class ImageStore: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 120
-        // Counted in decoded bytes: a page takes tens of megabytes in memory.
-        cache.totalCostLimit = 256 << 20
+        // Counted in decoded bytes: a page takes tens of megabytes in memory, and the
+        // reader keeps the pages it is about to scroll to in hand.
+        cache.totalCostLimit = 384 << 20
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -136,6 +137,21 @@ final class ImageStore: @unchecked Sendable {
                 title: manga.title,
                 chapterName: chapter.name
             )
+        }
+    }
+
+    /// A page already decoded in memory, without waiting: the reader draws a page it
+    /// prefetched on the very frame it scrolls to it, with no placeholder before it.
+    func cachedPageImage(for page: PageRef, manga: Manga, chapter: Chapter) -> UIImage? {
+        switch page.kind {
+        case .generated(let seed):
+            return cache.object(forKey: "page|\(seed)|\(page.index)|\(manga.id)|\(chapter.url)" as NSString)
+        case .file(let url):
+            return cache.object(forKey: "file|\(url.path)" as NSString)
+        case .remote(let url):
+            return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
+        case .hosted(let sourceID, let index, let url, let imageUrl):
+            return cache.object(forKey: "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString)
         }
     }
 

@@ -336,3 +336,32 @@ struct BackupShapeTests {
         #expect(restored.categories.first?.name == "Romance")
     }
 }
+
+struct PageCacheTests {
+    @Test func aPageInHandIsFoundWithoutWaiting() async {
+        let manga = Manga(
+            sourceID: "nobu:1",
+            url: "/manga/one",
+            title: "One",
+            author: "",
+            artist: "",
+            summary: "",
+            genres: [],
+            status: .ongoing,
+            coverSeed: 1
+        )
+        let chapter = Chapter(
+            mangaID: manga.id,
+            url: "/chapter/1",
+            name: "Chapter 1",
+            number: 1,
+            dateUpload: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let page = PageRef(id: "\(chapter.id)#0", index: 0, kind: .generated(seed: 41))
+
+        // Prefetched pages answer straight from memory, so the reader draws them at once.
+        #expect(ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter) == nil)
+        _ = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+        #expect(ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter) != nil)
+    }
+}

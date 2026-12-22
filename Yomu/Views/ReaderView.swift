@@ -178,10 +178,12 @@ struct ReaderView: View {
         }
         .onChange(of: mode) { _, _ in
             normalizePosition()
+            preloadUpcoming()
             saveProgress()
         }
         .onChange(of: doublePage) { _, isOn in
             normalizePosition()
+            preloadUpcoming()
             if isOn {
                 Task { await loadAspects() }
             }
@@ -214,6 +216,12 @@ struct ReaderView: View {
                             toggleChrome()
                         }
                         .id(page.id)
+                        // Scrolling brings a page near: the ones after it start loading now.
+                        .onAppear {
+                            if let index = pages.firstIndex(where: { $0.id == page.id }) {
+                                preloadUpcoming(after: index)
+                            }
+                        }
                     }
 
                     chapterEnd
@@ -223,6 +231,14 @@ struct ReaderView: View {
             }
             .scrollPosition(id: $currentPageID, anchor: .top)
             .scrollIndicators(.hidden)
+            // The pages on screen say where the scroll is, even before it settles, so
+            // what comes next is asked for while the finger is still moving.
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.05) { ids in
+                Task { @MainActor in
+                    guard let furthest = pages.lastIndex(where: { ids.contains($0.id) }) else { return }
+                    preloadUpcoming(after: furthest)
+                }
+            }
 
         case .pagedLTR, .pagedRTL:
             ScrollViewReader { proxy in
@@ -242,6 +258,12 @@ struct ReaderView: View {
                             )
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(spread.id)
+                            // The next spread coming into view keeps the pages after it loading.
+                            .onAppear {
+                                if let index = spreads.firstIndex(where: { $0.id == spread.id }) {
+                                    preloadUpcoming(after: index)
+                                }
+                            }
                         }
                     }
                     .scrollTargetLayout()
@@ -470,16 +492,24 @@ struct ReaderView: View {
         preloadUpcoming()
     }
 
-    /// Loads the pages the reader will show next — the two spreads after the
-    /// one on screen — so turning the page finds them already in hand.
-    private func preloadUpcoming() {
-        preload?.cancel()
+    /// Pages kept in hand ahead of the one on screen in webtoon mode: enough to keep
+    /// scrolling at a steady pace while the next ones come in. Paged mode counts
+    /// spreads instead (three, or six pages in double page).
+    private static let pagesAhead = 6
+    private static let spreadsAhead = 3
+
+    /// Loads the pages the reader will show next — the pages or spreads after the one
+    /// on screen — so scrolling or turning to them finds them already in hand. The
+    /// pages asked for before are dropped from the queue; any still downloading carry on.
+    private func preloadUpcoming(after spreadIndex: Int? = nil) {
         let ordered = spreads
-        let start = currentSpreadIndex + 1
+        let start = (spreadIndex ?? currentSpreadIndex) + 1
         guard start < ordered.count else { return }
-        let upcoming = ordered[start..<min(start + 3, ordered.count)].flatMap(\.pages)
+        let ahead = mode == .webtoon ? Self.pagesAhead : Self.spreadsAhead
+        let upcoming = ordered[start..<min(start + ahead, ordered.count)].flatMap(\.pages)
         guard !upcoming.isEmpty else { return }
 
+        preload?.cancel()
         let manga = self.manga
         let chapter = self.chapter
         preload = Task(priority: .utility) {
@@ -655,6 +685,32 @@ private struct PagedSpreadView: View {
     @State private var pendingTap: Task<Void, Never>?
     @State private var lastTapDate = Date.distantPast
 
+    init(
+        manga: Manga,
+        chapter: Chapter,
+        pages: [PageRef],
+        reversed: Bool,
+        background: Color,
+        ink: Color,
+        onTap: @escaping (CGFloat) -> Void,
+        onZoom: @escaping (Bool) -> Void,
+        onAspect: @escaping (String, CGFloat) -> Void
+    ) {
+        self.manga = manga
+        self.chapter = chapter
+        self.pages = pages
+        self.reversed = reversed
+        self.background = background
+        self.ink = ink
+        self.onTap = onTap
+        self.onZoom = onZoom
+        self.onAspect = onAspect
+
+        // A spread both pages of which are prefetched is drawn on the first frame.
+        let cached = pages.map { ImageStore.shared.cachedPageImage(for: $0, manga: manga, chapter: chapter) }
+        _images = State(initialValue: cached.allSatisfy { $0 != nil } ? cached.compactMap { $0 } : [])
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack {
@@ -703,15 +759,19 @@ private struct PagedSpreadView: View {
             onZoom(false)
 
             // Both pages of a spread load at once, so the spread shows when the slower one is in.
-            var loaded: [UIImage?] = Array(repeating: nil, count: pages.count)
-            await withTaskGroup(of: (Int, UIImage).self) { group in
-                for (position, page) in pages.enumerated() {
-                    group.addTask {
-                        (position, await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter))
+            var loaded: [UIImage?] = pages.map {
+                ImageStore.shared.cachedPageImage(for: $0, manga: manga, chapter: chapter)
+            }
+            if loaded.contains(where: { $0 == nil }) {
+                await withTaskGroup(of: (Int, UIImage).self) { group in
+                    for (position, page) in pages.enumerated() where loaded[position] == nil {
+                        group.addTask {
+                            (position, await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter))
+                        }
                     }
-                }
-                for await (position, image) in group {
-                    loaded[position] = image
+                    for await (position, image) in group {
+                        loaded[position] = image
+                    }
                 }
             }
             let images = loaded.compactMap { $0 }
@@ -826,6 +886,15 @@ private struct WebtoonPageView: View {
 
     @State private var image: UIImage?
 
+    init(manga: Manga, chapter: Chapter, page: PageRef, onTap: @escaping () -> Void) {
+        self.manga = manga
+        self.chapter = chapter
+        self.page = page
+        self.onTap = onTap
+        // A page prefetched is drawn on the first frame, with no placeholder before it.
+        _image = State(initialValue: ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter))
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -842,6 +911,10 @@ private struct WebtoonPageView: View {
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
         .task(id: page.id) {
+            if let cached = ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter) {
+                image = cached
+                return
+            }
             image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
         }
     }
