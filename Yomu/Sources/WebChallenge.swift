@@ -16,14 +16,24 @@ final class WebChallenge {
 
     private init() {}
 
-    /// Opens a page for real and waits until its challenge is past. Blocks
-    /// the calling thread, which is the runtime's own, not the screen's.
+    /// How long the hidden view waits for a page to clear on its own.
+    private static let quietTimeout: TimeInterval = 14
+
+    /// Opens a page for real and waits until its challenge is past. A check the
+    /// hidden view can't pass — one that wants a tap, a captcha's box — is
+    /// shown over the app for the reader to pass, and the page it comes to is
+    /// the answer.
     func solve(url: String, userAgent: String) -> WebChallengeResult? {
         guard let address = URL(string: url) else { return nil }
         let box = OutcomeBox()
         let done = DispatchSemaphore(value: 0)
         Task { @MainActor in
-            box.result = await WebChallengePage.open(address: address, userAgent: userAgent)
+            let quick = await WebChallengePage.open(address: address, userAgent: userAgent, timeout: WebChallenge.quietTimeout)
+            if let quick, !quick.isChallenge {
+                box.result = quick
+            } else {
+                box.result = await WebChallengePrompt.shared.ask(address: address, userAgent: userAgent) ?? quick
+            }
             done.signal()
         }
         done.wait()
@@ -144,13 +154,7 @@ private final class WebChallengePage: NSObject, WKNavigationDelegate, WKUIDelega
             try? await Task.sleep(nanoseconds: 400_000_000)
             let title = (await evaluate("document.title")) as? String ?? ""
             let ready = (await evaluate("document.readyState")) as? String ?? ""
-            let lower = title.lowercased()
-            let challengeTitles = [
-                "just a moment", "attention required", "checking your browser",
-                "verify you are human", "verifying you are human", "please wait",
-                "请稍候", "稍等", "confirmation",
-            ]
-            let challenged = challengeTitles.contains { lower.contains($0) }
+            let challenged = WebChallengeResult.isChallengeTitle(title)
             if ready == "complete", !challenged, !webView.isLoading {
                 if settledAt == nil { settledAt = Date() }
                 if let settledAt, Date().timeIntervalSince(settledAt) > 1.0 {

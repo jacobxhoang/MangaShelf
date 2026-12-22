@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import WebKit
 
 /// One cookie, as a site handed it over.
 struct StoredCookie {
@@ -31,6 +32,41 @@ struct WebChallengeResult {
     var title: String = ""
     var finalURL: String = ""
     var cookies: [StoredCookie] = []
+
+    /// The titles a check stands behind: Cloudflare's, Anubis's and the rest.
+    static let challengeTitles: [String] = [
+        "just a moment", "attention required", "checking your browser",
+        "verify you are human", "verifying you are human", "please wait",
+        "请稍候", "稍等", "confirmation",
+    ]
+
+    static func isChallengeTitle(_ title: String) -> Bool {
+        let lower = title.lowercased()
+        return challengeTitles.contains { lower.contains($0) }
+    }
+
+    /// Whether this page is the check itself, not the page behind it: a title
+    /// or markup no browser would show a reader as content.
+    var isChallenge: Bool {
+        if Self.isChallengeTitle(title) { return true }
+        let lower = String(html.prefix(8192)).lowercased()
+        return lower.contains("challenge-platform") || lower.contains("cf-chl")
+            || lower.contains("__cf_chl") || lower.contains("cf-turnstile")
+            || lower.contains("verify you are human") || lower.contains("h-captcha")
+    }
+}
+
+/// The cookies of a page loaded in a browser view, handed back as a cookie store
+/// would: a challenge solved in it is kept by every request that follows.
+extension WebChallengeResult {
+    static func cookies(of webView: WKWebView) async -> [StoredCookie] {
+        let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                continuation.resume(returning: cookies)
+            }
+        }
+        return all.map { WebCookieStore.stored($0) }
+    }
 }
 
 final class WebCookieStore {
