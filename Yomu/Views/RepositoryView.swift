@@ -170,13 +170,9 @@ struct RepositoryView: View {
 
     @ViewBuilder
     private func icon(for entry: RepositoryExtension, isInstalled: Bool) -> some View {
-        let data = isInstalled
-            ? store.extensionStore.extensions
-                .first { $0.packageName == entry.packageName }
-                .flatMap { store.extensionStore.iconData(for: $0) }
-            : nil
-
-        if let data, let image = UIImage(data: data) {
+        if isInstalled,
+           let installed = store.extensionStore.extensions.first(where: { $0.packageName == entry.packageName }),
+           let image = store.extensionStore.iconImage(for: installed) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -220,16 +216,20 @@ struct RepositoryView: View {
         Downloader.shared.download(url, progress: { value in
             installProgress = value
         }, completion: { result in
-            installingPackage = nil
-
             switch result {
             case .success(let data):
-                do {
-                    _ = try store.extensionStore.install(data: data, fileExtension: url.pathExtension)
-                } catch {
-                    errorMessage = error.localizedDescription
+                // The package is parsed and written off the main thread: the spinner
+                // stays live while a large extension is installed.
+                Task {
+                    do {
+                        _ = try await store.extensionStore.install(data: data, fileExtension: url.pathExtension)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                    installingPackage = nil
                 }
             case .failure(let error):
+                installingPackage = nil
                 errorMessage = error.localizedDescription
             }
         })

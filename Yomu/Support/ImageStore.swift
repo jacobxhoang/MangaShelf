@@ -59,8 +59,16 @@ final class ImageStore: @unchecked Sendable {
     }
 
     /// A repository's extension icon, for the lists: small, and kept like a cover.
+    /// A long catalogue scrolls rows back into view: the picture is decoded once and
+    /// comes from memory after that instead of the disk and ImageIO again.
     func extensionIcon(for url: URL) async -> UIImage? {
-        await remoteImage(url, maxWidth: 120)
+        let key = "remote|120|\(url.absoluteString)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let image = await remoteImage(url, maxWidth: 120) else { return nil }
+        store(image, forKey: key)
+        return image
     }
 
     // MARK: - Pages

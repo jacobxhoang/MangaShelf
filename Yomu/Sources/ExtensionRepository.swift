@@ -70,6 +70,10 @@ final class ExtensionRepositories {
     private(set) var errors: [String: String] = [:]
     private(set) var loading: Set<String> = []
 
+    /// When each repository's index was last read: the Extensions list asks for
+    /// a fresh one when it is old, instead of downloading every index on each visit.
+    private var refreshedAt: [String: Date] = [:]
+
     private let storeURL: URL
 
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
@@ -114,6 +118,7 @@ final class ExtensionRepositories {
         guard entries[Self.defaultAddress] == nil, let builtInTask else { return }
         if let bundled = await builtInTask.value {
             entries[Self.defaultAddress] = bundled
+            refreshedAt[Self.defaultAddress] = Date()
         }
     }
 
@@ -170,6 +175,7 @@ final class ExtensionRepositories {
 
         entries[repository.id] = fetched
         errors[repository.id] = nil
+        refreshedAt[repository.id] = Date()
     }
 
     func refresh(_ repository: Repository) async {
@@ -183,9 +189,22 @@ final class ExtensionRepositories {
         do {
             entries[repository.id] = try await Self.fetchIndex(url: url)
             errors[repository.id] = nil
+            refreshedAt[repository.id] = Date()
         } catch {
             errors[repository.id] = error.localizedDescription
         }
+    }
+
+    /// Refreshes a repository only when its index is old or missing: opening the
+    /// Extensions list should not fetch and parse every catalogue on the way to
+    /// adding one. Pulling the repository down reads it again whatever its age.
+    func refreshIfStale(_ repository: Repository, within age: TimeInterval = 600) async {
+        if let read = refreshedAt[repository.id],
+           Date().timeIntervalSince(read) < age,
+           entries[repository.id] != nil {
+            return
+        }
+        await refresh(repository)
     }
 
     func remove(_ repository: Repository) {
@@ -193,6 +212,7 @@ final class ExtensionRepositories {
         repositories.removeAll { $0.id == repository.id }
         entries[repository.id] = nil
         errors[repository.id] = nil
+        refreshedAt[repository.id] = nil
         save()
     }
 

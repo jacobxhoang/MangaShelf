@@ -45,6 +45,17 @@ Each page is one image, and for extension sources one call through the host:
 
 ## Lists and search
 
+- **Extension installs** (`ExtensionStore.install`): a picked or downloaded package is read,
+  parsed and written, with its icon, on a thread of its own; the list it was added from stays
+  live, and its spinner keeps turning while a large extension is installed.
+- **Extension icons** (`ImageStore.extensionIcon`, `ExtensionStore.iconImage`): a repository's
+  icon is decoded once and kept in memory like a cover, and an installed package's icon and size
+  are read once instead of on every redraw, so scrolling a long catalogue back and forth and
+  redrawing the imported packages cost no disk or ImageIO work.
+- **Extension catalogues** (`ExtensionRepositories.refreshIfStale`): opening Extensions lists
+  reads a repository's index again only when it is ten minutes old; a refresh added or pulled
+  down replaces it at once. The bundled catalogue is put in place first, without fetching it
+  again on the way to adding an extension.
 - **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw.
 - **Library** (`LibraryView`): the sort runs when the library or its order changes, not on
   every redraw; the category counts are one pass; the offline filter reads downloads once.

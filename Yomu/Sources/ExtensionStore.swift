@@ -8,6 +8,7 @@
 
 import Foundation
 import Observation
+import UIKit
 import WebKit
 
 /// The browser user agent the app's web views and bot checks wear.
@@ -52,6 +53,11 @@ final class ExtensionStore {
     private let root: URL
     private let metadataURL: URL
 
+    /// What the lists show of an installed package, read once and kept for
+    /// the redraws: a long list asks for the same row again as it scrolls.
+    private let iconCache = NSCache<NSString, UIImage>()
+    private var sizeCache: [String: String] = [:]
+
     init(root: URL) {
         self.root = root
         metadataURL = root.appendingPathComponent("extensions.json")
@@ -68,35 +74,85 @@ final class ExtensionStore {
         try? Data(contentsOf: iconURL(for: `extension`))
     }
 
+    /// The installed package's icon, decoded once and kept in memory: reading
+    /// the PNG and decoding it again for every redraw made the list stutter.
+    func iconImage(for `extension`: InstalledExtension) -> UIImage? {
+        let key = `extension`.packageName as NSString
+        if let cached = iconCache.object(forKey: key) { return cached }
+        guard let data = iconData(for: `extension`), let image = UIImage(data: data) else { return nil }
+        iconCache.setObject(image, forKey: key)
+        return image
+    }
+
     private func iconURL(for `extension`: InstalledExtension) -> URL {
         root.appendingPathComponent(`extension`.fileName).appendingPathExtension("png")
     }
 
     func sizeDescription(for `extension`: InstalledExtension) -> String {
+        if let cached = sizeCache[`extension`.packageName] { return cached }
         let url = packageURL(for: `extension`)
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+        let description = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+        sizeCache[`extension`.packageName] = description
+        return description
     }
 
-    func install(fileURL: URL) throws -> InstalledExtension {
+    /// Installs a package picked from the Files app. The file is read and parsed off the
+    /// main thread, so a large package does not freeze the list it was picked from.
+    @MainActor
+    func install(fileURL: URL) async throws -> InstalledExtension {
         let scoped = fileURL.startAccessingSecurityScopedResource()
         defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
 
-        let data = try Data(contentsOf: fileURL)
         let fileExtension = fileURL.pathExtension.isEmpty ? "apk" : fileURL.pathExtension.lowercased()
-        return try install(data: data, fileExtension: fileExtension)
+        let data = try await Task.detached(priority: .userInitiated) {
+            try Data(contentsOf: fileURL)
+        }.value
+        return try await install(data: data, fileExtension: fileExtension)
     }
 
-    /// Installs a package already in memory — a download, or a file picked earlier.
-    func install(data: Data, fileExtension: String = "apk") throws -> InstalledExtension {
+    /// Installs a package already in memory — a download, or a file picked earlier. The
+    /// manifest, the ZIP directory and the icon are read and written on a thread of
+    /// their own; only the list itself changes here, on the main thread.
+    @MainActor
+    func install(data: Data, fileExtension: String = "apk") async throws -> InstalledExtension {
+        let root = self.root
+        let fileExtension = fileExtension.isEmpty ? "apk" : fileExtension
+        let installed = try await Task.detached(priority: .userInitiated) {
+            try Self.write(data: data, fileExtension: fileExtension, root: root)
+        }.value
+
+        extensions.removeAll { $0.packageName == installed.packageName }
+        extensions.insert(installed, at: 0)
+        extensions.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        lastError = nil
+        iconCache.removeObject(forKey: installed.packageName as NSString)
+        sizeCache[installed.packageName] = nil
+
+        save()
+
+        return installed
+    }
+
+    /// Reads a package and writes it, and its icon, beside the app's other extensions.
+    /// Runs away from the main thread: it touches only the files, not the store's state.
+    private static func write(data: Data, fileExtension: String, root: URL) throws -> InstalledExtension {
         let info = try ExtensionPackage.read(data: data)
 
-        let fileName = "\(info.packageName).\(fileExtension.isEmpty ? "apk" : fileExtension)"
+        let fileName = "\(info.packageName).\(fileExtension)"
         let target = root.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: target)
         try data.write(to: target, options: .atomic)
 
-        let installed = InstalledExtension(
+        // The icon is written out once, so listing does not re-read a whole package.
+        let iconTarget = target.appendingPathExtension("png")
+        if let icon = info.iconPNG {
+            try? icon.write(to: iconTarget, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: iconTarget)
+        }
+
+        return InstalledExtension(
             packageName: info.packageName,
             displayName: info.displayName,
             versionName: info.versionName,
@@ -108,29 +164,14 @@ final class ExtensionStore {
             fileName: fileName,
             importedAt: Date()
         )
-
-        extensions.removeAll { $0.packageName == installed.packageName }
-        extensions.insert(installed, at: 0)
-        extensions.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        lastError = nil
-
-        // The icon is written out once, so listing does not re-read a whole package.
-        let iconTarget = iconURL(for: installed)
-        if let icon = info.iconPNG {
-            try? icon.write(to: iconTarget, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: iconTarget)
-        }
-
-        save()
-
-        return installed
     }
 
     func remove(_ `extension`: InstalledExtension) {
         try? FileManager.default.removeItem(at: packageURL(for: `extension`))
         try? FileManager.default.removeItem(at: iconURL(for: `extension`))
         extensions.removeAll { $0.packageName == `extension`.packageName }
+        iconCache.removeObject(forKey: `extension`.packageName as NSString)
+        sizeCache[`extension`.packageName] = nil
         save()
     }
 
@@ -140,6 +181,8 @@ final class ExtensionStore {
             try? FileManager.default.removeItem(at: iconURL(for: item))
         }
         extensions.removeAll()
+        iconCache.removeAllObjects()
+        sizeCache.removeAll()
         save()
     }
 

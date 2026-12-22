@@ -125,7 +125,7 @@ struct ExtensionsView: View {
                     } label: {
                         ExtensionRow(
                             item: item,
-                            icon: store.extensionStore.iconData(for: item),
+                            icon: store.extensionStore.iconImage(for: item),
                             size: store.extensionStore.sizeDescription(for: item)
                         )
                     }
@@ -158,7 +158,7 @@ struct ExtensionsView: View {
             // then refresh the repositories, which is what says whether an extension has an update.
             await store.extensionRepositories.loadBuiltIn()
             for repository in store.extensionRepositories.repositories {
-                await store.extensionRepositories.refresh(repository)
+                await store.extensionRepositories.refreshIfStale(repository)
             }
             await store.refreshHost()
         }
@@ -243,18 +243,23 @@ struct ExtensionsView: View {
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            var failures: [String] = []
+            guard !urls.isEmpty else { return }
+            // Each package is read and parsed off the main thread: the list stays live
+            // while a large extension is imported, and a failure names the file it came from.
+            Task {
+                var failures: [String] = []
 
-            for url in urls {
-                do {
-                    _ = try store.extensionStore.install(fileURL: url)
-                } catch {
-                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                for url in urls {
+                    do {
+                        _ = try await store.extensionStore.install(fileURL: url)
+                    } catch {
+                        failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    }
                 }
-            }
 
-            if !failures.isEmpty {
-                errorMessage = failures.joined(separator: "\n")
+                if !failures.isEmpty {
+                    errorMessage = failures.joined(separator: "\n")
+                }
             }
 
         case .failure(let error):
@@ -265,14 +270,14 @@ struct ExtensionsView: View {
 
 private struct ExtensionRow: View {
     let item: InstalledExtension
-    let icon: Data?
+    let icon: UIImage?
     let size: String
 
     var body: some View {
         HStack(spacing: 14) {
             Group {
-                if let icon, let image = UIImage(data: icon) {
-                    Image(uiImage: image)
+                if let icon {
+                    Image(uiImage: icon)
                         .resizable()
                         .scaledToFill()
                 } else {
