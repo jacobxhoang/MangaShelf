@@ -15,6 +15,7 @@ let browserUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) A
 
 final class NativeCacheControl {
     var maxAgeSeconds: Int32 = 0
+    var noStore = false
 }
 
 final class NativeFormBody {
@@ -143,7 +144,9 @@ final class NativeRequest {
     var headers = NativeHeaders()
     var body: Data?
     var contentType: String?
-    var tag: UInt32 = 0
+    /// Tags are filed under the class they were set for, as OkHttp keeps them:
+    /// asking for one class's tag doesn't hand back another's.
+    var tags: [String: UInt32] = [:]
 
     init(url: NativeHttpUrl = NativeHttpUrl(scheme: "https", host: "")) {
         self.url = url
@@ -162,7 +165,7 @@ final class NativeRequest {
         copy.headers.entries = headers.entries
         copy.body = body
         copy.contentType = contentType
-        copy.tag = tag
+        copy.tags = tags
         return copy
     }
 }
@@ -210,6 +213,18 @@ final class NativeChain {
         self.interceptors = interceptors
         self.index = index
         self.request = request
+    }
+}
+
+/// The connection an interceptor's chain is on, as far as its route goes: the
+/// host and port the request was sent to.
+final class NativeConnection {
+    let host: String
+    let port: Int
+
+    init(host: String, port: Int) {
+        self.host = host
+        self.port = port
     }
 }
 
@@ -425,6 +440,42 @@ extension VirtualMachine {
             builder.port = Int(vm.int(args, 1))
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.HttpUrl$Builder.addEncodedQueryParameter(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.addEncodedQueryParameter")
+            builder.query.append((
+                vm.text(args, 1).removingPercentEncoding ?? vm.text(args, 1),
+                vm.text(args, 2).removingPercentEncoding ?? vm.text(args, 2)
+            ))
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.HttpUrl$Builder.setEncodedQueryParameter(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.setEncodedQueryParameter")
+            let name = vm.text(args, 1).removingPercentEncoding ?? vm.text(args, 1)
+            builder.query.removeAll { $0.0 == name }
+            builder.query.append((name, vm.text(args, 2).removingPercentEncoding ?? vm.text(args, 2)))
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.HttpUrl$Builder.addEncodedPathSegments(Ljava/lang/String;)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.addEncodedPathSegments")
+            let path = vm.text(args, 1)
+            builder.segments += path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.HttpUrl$Builder.toString()Ljava/lang/String;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.toString")
+            return .object(vm.stringHandle(builder.string))
+        }
+        register("okhttp3.HttpUrl$Builder.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("HttpUrl.Builder") }
+            vm.foreign[vm.handle(args, 0)] = NativeHttpUrl(scheme: "https", host: "")
+            return .void
+        }
+        register("okhttp3.HttpUrl$Builder.removePathSegment(I)Lokhttp3/HttpUrl$Builder;") { vm, args in
+            let builder = try vm.url(args, 0, "HttpUrl.Builder.removePathSegment")
+            let index = Int(vm.int(args, 1))
+            if builder.segments.indices.contains(index) { builder.segments.remove(at: index) }
+            return .object(vm.handle(args, 0))
+        }
 
         // Headers
         register("okhttp3.Headers.newBuilder()Lokhttp3/Headers$Builder;") { vm, args in
@@ -454,6 +505,11 @@ extension VirtualMachine {
             headers.entries.removeAll { $0.0.caseInsensitiveCompare(name) == .orderedSame }
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.Headers$Builder.get(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.Builder.get")
+            guard let value = headers.value(vm.text(args, 1)) else { return .object(0) }
+            return .object(vm.stringHandle(value))
+        }
         register("okhttp3.Headers$Builder.build()Lokhttp3/Headers;") { vm, args in
             let headers = try vm.headers(args, 0, "Headers.Builder.build")
             let copy = NativeHeaders()
@@ -475,6 +531,40 @@ extension VirtualMachine {
         }
         register("okhttp3.Headers.size()I") { vm, args in
             .int(Int32(try vm.headers(args, 0, "Headers.size").entries.count))
+        }
+        register("okhttp3.Headers.iterator()Ljava/util/Iterator;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.iterator")
+            let pairs = headers.entries.map { entry in
+                vm.allocateForeign(
+                    "kotlin.Pair",
+                    NativePair(vm.stringHandle(entry.0), vm.stringHandle(entry.1))
+                )
+            }
+            return .object(vm.allocateForeign("java.util.Iterator", NativeIterator(pairs)))
+        }
+        register("okhttp3.Headers.name(I)Ljava/lang/String;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.name")
+            let index = Int(vm.int(args, 1))
+            return .object(vm.stringHandle(headers.entries.indices.contains(index) ? headers.entries[index].0 : ""))
+        }
+        register("okhttp3.Headers.value(I)Ljava/lang/String;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.value")
+            let index = Int(vm.int(args, 1))
+            return .object(vm.stringHandle(headers.entries.indices.contains(index) ? headers.entries[index].1 : ""))
+        }
+        register("okhttp3.Headers.names()Ljava/util/Set;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.names")
+            var seen = Set<String>()
+            var names: [UInt32] = []
+            for entry in headers.entries {
+                let key = entry.0.lowercased()
+                if seen.insert(key).inserted { names.append(vm.stringHandle(entry.0)) }
+            }
+            return .object(vm.listHandle(names, className: "java.util.LinkedHashSet"))
+        }
+        register("okhttp3.Headers.values()Ljava/util/List;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.values")
+            return .object(vm.listHandle(headers.entries.map { vm.stringHandle($0.1) }))
         }
         register("okhttp3.Headers.toString()Ljava/lang/String;") { vm, args in
             let headers = try vm.headers(args, 0, "Headers.toString")
@@ -539,7 +629,15 @@ extension VirtualMachine {
         }
         register("okhttp3.Request$Builder.tag(Ljava/lang/Class;Ljava/lang/Object;)Lokhttp3/Request$Builder;") { vm, args in
             let request = try vm.request(args, 0, "Request.Builder.tag")
-            request.tag = vm.handle(args, 2)
+            request.tags[vm.tagKey(vm.handle(args, 1))] = vm.handle(args, 2)
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.Request$Builder.tag(Ljava/lang/Object;)Lokhttp3/Request$Builder;") { vm, args in
+            let request = try vm.request(args, 0, "Request.Builder.tag")
+            let tag = vm.handle(args, 1)
+            if let object = vm.object(at: tag) {
+                request.tags[vm.runtimeClassName(of: object)] = tag
+            }
             return .object(vm.handle(args, 0))
         }
         register("okhttp3.Request$Builder.get()Lokhttp3/Request$Builder;") { vm, args in
@@ -556,6 +654,25 @@ extension VirtualMachine {
                 request.contentType = body.contentType
             }
             return .object(vm.handle(args, 0))
+        }
+        for method in ["delete", "head"] {
+            register("okhttp3.Request$Builder.\(method)()Lokhttp3/Request$Builder;") { vm, args in
+                let request = try vm.request(args, 0, "Request.Builder.\(method)")
+                request.method = method.uppercased()
+                request.body = nil
+                return .object(vm.handle(args, 0))
+            }
+        }
+        for method in ["put", "patch", "delete"] {
+            register("okhttp3.Request$Builder.\(method)(Lokhttp3/RequestBody;)Lokhttp3/Request$Builder;") { vm, args in
+                let request = try vm.request(args, 0, "Request.Builder.\(method)")
+                request.method = method.uppercased()
+                if let body = vm.requestBodyPieces(vm.handle(args, 1)) {
+                    request.body = body.data
+                    request.contentType = body.contentType
+                }
+                return .object(vm.handle(args, 0))
+            }
         }
         register("okhttp3.Request$Builder.build()Lokhttp3/Request;") { vm, args in
             let request = try vm.request(args, 0, "Request.Builder.build")
@@ -581,7 +698,11 @@ extension VirtualMachine {
         }
         register("okhttp3.Request.tag(Ljava/lang/Class;)Ljava/lang/Object;") { vm, args in
             let request = try vm.request(args, 0, "Request.tag")
-            return .object(request.tag)
+            return .object(request.tags[vm.tagKey(vm.handle(args, 1))] ?? 0)
+        }
+        register("okhttp3.Request.tag()Ljava/lang/Object;") { vm, args in
+            let request = try vm.request(args, 0, "Request.tag")
+            return .object(request.tags.values.first(where: { $0 != 0 }) ?? 0)
         }
         register("okhttp3.Request.cacheControl()Lokhttp3/CacheControl;") { vm, args in
             .object(vm.runtimeInstance("okhttp3.CacheControl"))
@@ -601,10 +722,16 @@ extension VirtualMachine {
             cache.maxAgeSeconds = vm.int(args, 1)
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.CacheControl$Builder.noStore()Lokhttp3/CacheControl$Builder;") { vm, args in
+            let cache = try vm.cacheControlBuilder(args, 0, "CacheControl.Builder.noStore")
+            cache.noStore = true
+            return .object(vm.handle(args, 0))
+        }
         register("okhttp3.CacheControl$Builder.build()Lokhttp3/CacheControl;") { vm, args in
             let builder = try vm.cacheControlBuilder(args, 0, "CacheControl.Builder.build")
             let cache = NativeCacheControl()
             cache.maxAgeSeconds = builder.maxAgeSeconds
+            cache.noStore = builder.noStore
             return .object(vm.allocateForeign("okhttp3.CacheControl", cache))
         }
         register("okhttp3.CacheControl.maxAgeSeconds()I") { vm, args in
@@ -650,6 +777,26 @@ extension VirtualMachine {
         register("okhttp3.Response.headers()Lokhttp3/Headers;") { vm, args in
             .object(vm.allocateForeign("okhttp3.Headers", try vm.response(args, 0, "Response.headers").headers))
         }
+        register("okhttp3.Response.headers(Ljava/lang/String;)Lokhttp3/Headers;") { vm, args in
+            let response = try vm.response(args, 0, "Response.headers")
+            let name = vm.text(args, 1)
+            let headers = NativeHeaders()
+            headers.entries = response.headers.entries.filter { $0.0.caseInsensitiveCompare(name) == .orderedSame }
+            return .object(vm.allocateForeign("okhttp3.Headers", headers))
+        }
+        register("okhttp3.Response.headers(Ljava/lang/String;)Ljava/util/List;") { vm, args in
+            let response = try vm.response(args, 0, "Response.headers")
+            let name = vm.text(args, 1)
+            let values = response.headers.entries
+                .filter { $0.0.caseInsensitiveCompare(name) == .orderedSame }
+                .map { vm.stringHandle($0.1) }
+            return .object(vm.listHandle(values))
+        }
+        register("okhttp3.Response.peekBody(J)Lokhttp3/ResponseBody;") { vm, args in
+            let response = try vm.response(args, 0, "Response.peekBody")
+            let count = max(Int(clamping: vm.long(args, 1)), 0)
+            return .object(vm.allocateForeign("okhttp3.ResponseBody", Data(response.body.prefix(count))))
+        }
         register("okhttp3.Response.header(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
             let response = try vm.response(args, 0, "Response.header")
             guard let value = response.headers.value(vm.text(args, 1)) else { return .object(0) }
@@ -676,6 +823,25 @@ extension VirtualMachine {
             return .object(response.request)
         }
         register("okhttp3.Response.close()V") { _, _ in .void }
+        register("okhttp3.Response.isRedirect()Z") { vm, args in
+            let response = try vm.response(args, 0, "Response.isRedirect")
+            let redirect = (300..<400).contains(response.code) && response.headers.value("Location") != nil
+            return .int(redirect ? 1 : 0)
+        }
+        register("okhttp3.Response.protocol()Lokhttp3/Protocol;") { vm, args in
+            _ = try vm.response(args, 0, "Response.protocol")
+            return .object(UInt32(truncatingIfNeeded: vm.libraryStaticFields["okhttp3.Protocol.HTTP_1_1"] ?? 0))
+        }
+        for name in ["priorResponse", "cacheResponse", "networkResponse"] {
+            register("okhttp3.Response.\(name)()Lokhttp3/Response;") { _, _ in .object(0) }
+        }
+        register("okhttp3.Response.handshake()Lokhttp3/Handshake;") { _, _ in .object(0) }
+        for (name, suffix) in [("sentRequestAtMillis", "sent"), ("receivedResponseAtMillis", "received")] {
+            register("okhttp3.Response.\(name)()J") { vm, args in
+                _ = try vm.response(args, 0, "Response.\(name)")
+                return .long(Int64((Date().timeIntervalSince1970 * 1000).rounded()))
+            }
+        }
         register("okhttp3.Response.newBuilder()Lokhttp3/Response$Builder;") { vm, args in
             let response = try vm.response(args, 0, "Response.newBuilder")
             let builder = NativeResponse(
@@ -892,6 +1058,29 @@ extension VirtualMachine {
             client.networkInterceptors = builder.networkInterceptors
             return .object(vm.allocateForeign("okhttp3.OkHttpClient", client))
         }
+        // The settings a client is built with: they only have to answer the
+        // builder itself, as the requests go through URLSession.
+        for method in [
+            "dns(Lokhttp3/Dns;)",
+            "followRedirects(Z)",
+            "followSslRedirects(Z)",
+            "retryOnConnectionFailure(Z)",
+            "cookieJar(Lokhttp3/CookieJar;)",
+            "proxy(Ljava/net/Proxy;)",
+            "connectTimeout(JLjava/util/concurrent/TimeUnit;)",
+            "readTimeout(JLjava/util/concurrent/TimeUnit;)",
+            "writeTimeout(JLjava/util/concurrent/TimeUnit;)",
+            "callTimeout(JLjava/util/concurrent/TimeUnit;)",
+            "connectTimeout-LRDsOJo(J)",
+            "readTimeout-LRDsOJo(J)",
+            "writeTimeout-LRDsOJo(J)",
+            "callTimeout-LRDsOJo(J)",
+        ] {
+            register("okhttp3.OkHttpClient$Builder.\(method)Lokhttp3/OkHttpClient$Builder;") { vm, args in
+                _ = try vm.client(args, 0, "OkHttpClient.Builder.\(method)")
+                return .object(vm.handle(args, 0))
+            }
+        }
         register("okhttp3.OkHttpClient.interceptors()Ljava/util/List;") { vm, args in
             let client = vm.payload(at: vm.handle(args, 0), as: NativeClient.self)
             return .object(vm.listHandle(client?.interceptors ?? []))
@@ -902,6 +1091,15 @@ extension VirtualMachine {
             builder.interceptors = client?.interceptors ?? []
             builder.networkInterceptors = client?.networkInterceptors ?? []
             return .object(vm.allocateForeign("okhttp3.OkHttpClient$Builder", builder))
+        }
+
+        register("okhttp3.Credentials.basic(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            let text = "\(vm.text(args, 0)):\(vm.text(args, 1))"
+            return .object(vm.stringHandle("Basic " + Data(text.utf8).base64EncodedString()))
+        }
+        register("okhttp3.Credentials.basic$default(Ljava/lang/String;Ljava/lang/String;Ljava/nio/charset/Charset;ILjava/lang/Object;)Ljava/lang/String;") { vm, args in
+            let text = "\(vm.text(args, 0)):\(vm.text(args, 1))"
+            return .object(vm.stringHandle("Basic " + Data(text.utf8).base64EncodedString()))
         }
 
         // The source-api side OkHttp calls: the helper behind the client and the
@@ -960,6 +1158,59 @@ extension VirtualMachine {
         register("okhttp3.Interceptor$Chain.call()Lokhttp3/Call;") { vm, args in
             guard let chain = vm.payload(at: vm.handle(args, 0), as: NativeChain.self) else { return .object(0) }
             return .object(vm.allocateForeign("okhttp3.Call", NativeCall(request: chain.request)))
+        }
+        register("okhttp3.Interceptor$Chain.connection()Lokhttp3/Connection;") { vm, args in
+            guard let chain = vm.payload(at: vm.handle(args, 0), as: NativeChain.self) else { return .object(0) }
+            let url = vm.payload(at: chain.request, as: NativeRequest.self)?.url
+            let connection = NativeConnection(
+                host: url?.host ?? "",
+                port: url?.port ?? (url?.scheme == "http" ? 80 : 443)
+            )
+            return .object(vm.allocateForeign("okhttp3.Connection", connection))
+        }
+        register("okhttp3.Connection.route()Lokhttp3.Route;") { vm, args in
+            guard let connection = vm.payload(at: vm.handle(args, 0), as: NativeConnection.self) else { return .object(0) }
+            return .object(vm.allocateForeign("okhttp3.Route", connection))
+        }
+        register("okhttp3.Route.socketAddress()Ljava/net/InetSocketAddress;") { vm, args in
+            guard let connection = vm.payload(at: vm.handle(args, 0), as: NativeConnection.self) else { return .object(0) }
+            return .object(vm.allocateForeign("java.net.InetSocketAddress", connection))
+        }
+        register("okhttp3.Route.address()Lokhttp3/Address;") { vm, args in
+            guard let connection = vm.payload(at: vm.handle(args, 0), as: NativeConnection.self) else { return .object(0) }
+            return .object(vm.allocateForeign("okhttp3.Address", connection))
+        }
+        register("okhttp3.Address.host()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.host ?? ""))
+        }
+        register("okhttp3.Address.port()I") { vm, args in
+            .int(Int32(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.port ?? 0))
+        }
+        register("java.net.InetSocketAddress.getHostString()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.host ?? ""))
+        }
+        register("java.net.InetSocketAddress.getHostName()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.host ?? ""))
+        }
+        register("java.net.InetSocketAddress.getPort()I") { vm, args in
+            .int(Int32(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.port ?? 0))
+        }
+        register("java.net.InetSocketAddress.getAddress()Ljava/net/InetAddress;") { vm, args in
+            guard let connection = vm.payload(at: vm.handle(args, 0), as: NativeConnection.self) else { return .object(0) }
+            return .object(vm.allocateForeign("java.net.InetAddress", connection))
+        }
+        register("java.net.InetAddress.getHostAddress()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeConnection.self)?.host ?? ""))
+        }
+        // The protocol a connection is on: HTTP/1.1, and the constants a
+        // source compares it with.
+        for (ordinal, name) in ["HTTP_1_0", "HTTP_1_1", "SPDY_3", "HTTP_2", "H2_PRIOR_KNOWLEDGE", "QUIC"].enumerated() {
+            libraryStaticFields["okhttp3.Protocol.\(name)"] = UInt64(
+                allocateForeign("okhttp3.Protocol", NativeEnum(name, Int32(ordinal)))
+            )
+        }
+        register("okhttp3.Connection.protocol()Lokhttp3/Protocol;") { vm, _ in
+            .object(UInt32(truncatingIfNeeded: vm.libraryStaticFields["okhttp3.Protocol.HTTP_1_1"] ?? 0))
         }
 
         for (method, part) in [("type", 0), ("subtype", 1)] {
@@ -1354,6 +1605,15 @@ extension VirtualMachine {
         register("okio.Okio.source(Ljava/io/File;)Lokio/Source;") { vm, args in
             .object(vm.allocateForeign("okio.Source", NativeSource(Data())))
         }
+        register("okio.Okio.source(Ljava/io/InputStream;)Lokio/Source;") { vm, args in
+            if let source = vm.payload(at: vm.handle(args, 0), as: NativeSource.self) {
+                return .object(vm.allocateForeign("okio.Source", NativeSource(source.remaining)))
+            }
+            if let data = vm.payload(at: vm.handle(args, 0), as: Data.self) {
+                return .object(vm.allocateForeign("okio.Source", NativeSource(data)))
+            }
+            return .object(0)
+        }
     }
 
     // MARK: - Helpers
@@ -1368,6 +1628,13 @@ extension VirtualMachine {
     func urlHandle(_ text: String) -> RuntimeValue {
         guard let url = NativeHttpUrl(text) else { return .object(0) }
         return .object(allocateForeign("okhttp3.HttpUrl", url))
+    }
+
+    /// The key a request's tags are filed under: the descriptor of the class
+    /// the tag is asked for, and "" for a tag set without one.
+    func tagKey(_ handle: UInt32) -> String {
+        if case .classObject(let descriptor)? = object(at: handle) { return descriptor }
+        return ""
     }
 
     /// What a request body holds — its bytes and the type it is sent as —

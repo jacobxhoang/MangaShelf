@@ -105,6 +105,17 @@ final class NativeFilter {
     }
 }
 
+/// A sort filter's choice: the index picked and which way it sorts.
+final class NativeSortSelection {
+    let index: Int32
+    let ascending: Bool
+
+    init(index: Int32, ascending: Bool) {
+        self.index = index
+        self.ascending = ascending
+    }
+}
+
 // MARK: - The source model
 
 extension VirtualMachine {
@@ -567,6 +578,14 @@ extension VirtualMachine {
         register("\(owner)$CheckBox.getState()Ljava/lang/Object;") { vm, args in
             .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
         }
+        register("\(owner)$CheckBox.setState(Ljava/lang/Object;)V") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner)$TriState.setState(Ljava/lang/Object;)V") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
+            return .void
+        }
         register("\(owner)$CheckBox.setName(Ljava/lang/String;)V") { _, _ in .void }
 
         register("\(owner)$TriState.<init>(Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
@@ -647,6 +666,72 @@ extension VirtualMachine {
         }
         register("\(owner)$Group.getItems()Ljava/util/List;") { vm, args in
             .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.children ?? 0)
+        }
+
+        register("\(owner)$Separator.<init>(Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            let name = vm.int(args, 2) & 1 != 0 ? "" : vm.text(args, 1)
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: name)
+            return .void
+        }
+        register("\(owner)$Separator.<init>(Ljava/lang/String;)V") { vm, args in
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1))
+            return .void
+        }
+        register("\(owner)$Separator.<init>()V") { vm, args in
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: "")
+            return .void
+        }
+
+        // Filter.Sort: its choice is a Selection of an index and a direction.
+        let selection = "L" + owner.replacingOccurrences(of: ".", with: "/") + "$Sort$Selection;"
+        register("\(owner)$Sort$Selection.<init>(IZ)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else {
+                throw InterpreterError.nullReference("Filter.Sort.Selection.<init>")
+            }
+            vm.foreign[vm.handle(args, 0)] = NativeSortSelection(
+                index: vm.int(args, 1),
+                ascending: vm.int(args, 2) != 0
+            )
+            return .void
+        }
+        register("\(owner)$Sort$Selection.getIndex()I") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)?.index ?? 0)
+        }
+        register("\(owner)$Sort$Selection.getAscending()Z") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)?.ascending == true ? 1 : 0)
+        }
+        register("\(owner)$Sort$Selection.component1()I") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)?.index ?? 0)
+        }
+        register("\(owner)$Sort$Selection.component2()Z") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)?.ascending == true ? 1 : 0)
+        }
+        register("\(owner)$Sort$Selection.toString()Ljava/lang/String;") { vm, args in
+            let selection = vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)
+            let text = "Selection(index=\(selection?.index ?? 0), ascending=\(selection?.ascending == true))"
+            return .object(vm.stringHandle(text))
+        }
+        register("\(owner)$Sort.<init>(Ljava/lang/String;[Ljava/lang/String;\(selection))V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1))
+            filter.children = vm.handle(args, 2)
+            filter.state = vm.handle(args, 3)
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$Sort.<init>(Ljava/lang/String;[Ljava/lang/String;\(selection)ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1))
+            filter.children = vm.handle(args, 2)
+            let flags = vm.int(args, 4)
+            filter.state = (flags & 2) != 0 ? 0 : vm.handle(args, 3)
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$Sort.getState()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
+        }
+        register("\(owner)$Sort.setState(Ljava/lang/Object;)V") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
+            return .void
         }
     }
 

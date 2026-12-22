@@ -158,6 +158,40 @@ extension VirtualMachine {
             vm.foreign[vm.handle(args, 0)] = NativeRange(first: vm.int(args, 1), last: vm.int(args, 2))
             return .void
         }
+        register("kotlin.ranges.CharRange.<init>(CC)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("CharRange.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeRange(first: vm.int(args, 1), last: vm.int(args, 2))
+            return .void
+        }
+        register("kotlin.ranges.RangesKt.until(CC)Lkotlin/ranges/CharRange;") { vm, args in
+            .object(vm.allocateForeign(
+                "kotlin.ranges.CharRange",
+                NativeRange(first: vm.int(args, 0), last: vm.int(args, 1) &- 1)
+            ))
+        }
+        register("kotlin.ranges.RangesKt.rangeTo(CC)Lkotlin/ranges/CharRange;") { vm, args in
+            .object(vm.allocateForeign(
+                "kotlin.ranges.CharRange",
+                NativeRange(first: vm.int(args, 0), last: vm.int(args, 1))
+            ))
+        }
+        for owner in ["kotlin.ranges.CharRange", "kotlin.ranges.CharProgression"] {
+            register("\(owner).getFirst()C") { vm, args in
+                .int(try vm.range(args, 0, "\(owner).getFirst").first)
+            }
+            register("\(owner).getLast()C") { vm, args in
+                .int(try vm.range(args, 0, "\(owner).getLast").last)
+            }
+            register("\(owner).isEmpty()Z") { vm, args in
+                let range = try vm.range(args, 0, "\(owner).isEmpty")
+                return .int(range.first > range.last ? 1 : 0)
+            }
+            register("\(owner).contains(C)Z") { vm, args in
+                let range = try vm.range(args, 0, "\(owner).contains")
+                let value = vm.int(args, 1)
+                return .int(value >= range.first && value <= range.last ? 1 : 0)
+            }
+        }
         register("kotlin.ranges.IntProgression.<init>(III)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("IntProgression.<init>") }
             vm.foreign[vm.handle(args, 0)] = NativeRange(first: vm.int(args, 1), last: vm.int(args, 2), step: vm.int(args, 3))

@@ -581,6 +581,23 @@ extension VirtualMachine {
             let simple = name.split(separator: ".").last.map(String.init) ?? name
             return .object(vm.stringHandle(simple))
         }
+        // A function reference (`::something`) keeps its receiver, owner and
+        // signature; the code that calls it calls the method straight.
+        register("kotlin.jvm.internal.FunctionReferenceImpl.<init>(ILjava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("FunctionReferenceImpl.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
+        }
+        register("kotlin.jvm.internal.AdaptedFunctionReference.<init>(ILjava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("AdaptedFunctionReference.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
+        }
+        register("kotlin.jvm.internal.PropertyReference0Impl.<init>(Ljava/lang/Object;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;I)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("PropertyReference0Impl.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
+        }
 
         // The descriptor of the list, set and map serializers the runtime makes.
         for (owner, name) in [
@@ -1076,6 +1093,20 @@ extension VirtualMachine {
                     method: "invoke",
                     descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;",
                     on: vm.handle(args, 0),
+                    arguments: [.object(builder)]
+                )
+            }
+            return .object(vm.allocateForeign("kotlinx.serialization.json.Json", NativeJsonBuilder()))
+        }
+        register("kotlinx.serialization.json.JsonKt.Json$default(Lkotlinx/serialization/json/Json;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lkotlinx/serialization/json/Json;") { vm, args in
+            // With the action left out, the base format is the one asked for.
+            if vm.int(args, 2) & 2 != 0 { return .object(vm.handle(args, 0)) }
+            let builder = vm.allocateForeign("kotlinx.serialization.json.JsonBuilder", NativeJsonBuilder())
+            if vm.handle(args, 1) != 0 {
+                _ = try? vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: vm.handle(args, 1),
                     arguments: [.object(builder)]
                 )
             }

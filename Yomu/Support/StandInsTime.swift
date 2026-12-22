@@ -1643,6 +1643,38 @@ extension VirtualMachine {
         libraryStaticFields["java.time.ZoneOffset.UTC"] = UInt64(
             allocateForeign("java.time.ZoneOffset", NativeZone("Z", fixedSeconds: 0))
         )
+        // The days and months as their enums list them: values() and valueOf().
+        let weekdays = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
+        register("java.time.DayOfWeek.values()[Ljava/time/DayOfWeek;") { vm, _ in
+            let handles = weekdays.enumerated().map { ordinal, name in
+                vm.allocateForeign("java.time.DayOfWeek", NativeEnum(name, Int32(ordinal + 1)))
+            }
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[Ljava/time/DayOfWeek;", words: handles))))
+        }
+        register("java.time.DayOfWeek.valueOf(Ljava/lang/String;)Ljava/time/DayOfWeek;") { vm, args in
+            let text = vm.text(args, 0).uppercased()
+            guard let index = weekdays.firstIndex(of: text) else {
+                throw InterpreterError.javaException("IllegalArgumentException: No enum constant java.time.DayOfWeek.\(text)")
+            }
+            return .object(vm.allocateForeign("java.time.DayOfWeek", NativeEnum(text, Int32(index + 1))))
+        }
+        let months = [
+            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+        ]
+        register("java.time.Month.values()[Ljava/time/Month;") { vm, _ in
+            let handles = months.enumerated().map { ordinal, name in
+                vm.allocateForeign("java.time.Month", NativeEnum(name, Int32(ordinal + 1)))
+            }
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[Ljava/time/Month;", words: handles))))
+        }
+        register("java.time.Month.valueOf(Ljava/lang/String;)Ljava/time/Month;") { vm, args in
+            let text = vm.text(args, 0).uppercased()
+            guard let index = months.firstIndex(of: text) else {
+                throw InterpreterError.javaException("IllegalArgumentException: No enum constant java.time.Month.\(text)")
+            }
+            return .object(vm.allocateForeign("java.time.Month", NativeEnum(text, Int32(index + 1))))
+        }
 
         register("java.time.ZoneId.of(Ljava/lang/String;)Ljava/time/ZoneId;") { vm, args in
             let text = vm.text(args, 0)

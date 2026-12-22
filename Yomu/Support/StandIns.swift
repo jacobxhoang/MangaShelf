@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import CryptoKit
 
 // MARK: - Payloads
 
@@ -87,6 +88,15 @@ final class NativeMatchResult {
     }
 }
 
+/// One group of a match, as `MatchResult.groups` hands it out.
+final class NativeMatchGroup {
+    let value: String?
+
+    init(_ value: String?) {
+        self.value = value
+    }
+}
+
 /// The destructuring a MatchResult hands out: its groups, one by one.
 final class NativeMatchDestructured {
     let result: NativeMatchResult
@@ -132,6 +142,22 @@ final class NativeBox {
     }
 }
 
+/// A BigDecimal: the number a site gave as text, kept as it was written.
+final class NativeDecimal {
+    let text: String
+    let value: Decimal
+
+    init(_ text: String) {
+        self.text = text
+        value = Decimal(string: text) ?? 0
+    }
+
+    init(_ value: Decimal) {
+        self.value = value
+        text = NSDecimalNumber(decimal: value).stringValue
+    }
+}
+
 final class NativeDuration {
     let nanoseconds: Int64
 
@@ -165,11 +191,56 @@ final class NativeDeferred {
     var failure: String?
 }
 
+/// An item in a list with the place it holds, as `withIndex` hands it over.
+final class NativeIndexedValue {
+    let index: Int32
+    let value: UInt32
+
+    init(_ index: Int32, _ value: UInt32) {
+        self.index = index
+        self.value = value
+    }
+}
+
+/// A Triple: three values Kotlin keeps together.
+final class NativeTriple {
+    let first: UInt32
+    let second: UInt32
+    let third: UInt32
+
+    init(_ first: UInt32, _ second: UInt32, _ third: UInt32) {
+        self.first = first
+        self.second = second
+        self.third = third
+    }
+}
+
+/// A message digest being fed bytes, for the checks an extension signs with.
+final class NativeDigest {
+    let algorithm: String
+    var data = Data()
+
+    init(_ algorithm: String) {
+        self.algorithm = algorithm
+    }
+
+    var value: [UInt8] {
+        switch algorithm.uppercased() {
+        case "MD5": return Array(Insecure.MD5.hash(data: data))
+        case "SHA-1": return Array(Insecure.SHA1.hash(data: data))
+        case "SHA-256": return Array(SHA256.hash(data: data))
+        case "SHA-512": return Array(SHA512.hash(data: data))
+        default: return Array(Insecure.MD5.hash(data: data))
+        }
+    }
+}
+
 final class NativePreferences {
     var booleans: [String: Bool] = [:]
     var strings: [String: String] = [:]
     var integers: [String: Int32] = [:]
     var longs: [String: Int64] = [:]
+    var stringSets: [String: [String]] = [:]
 }
 
 final class NativeLocale {
@@ -186,6 +257,18 @@ final class NativeLocale {
     var country: String {
         let parts = tag.split(whereSeparator: { $0 == "-" || $0 == "_" })
         return parts.count > 1 ? String(parts[1]) : ""
+    }
+}
+
+/// A Locale.Builder: the language and region a locale is put together from.
+final class NativeLocaleBuilder {
+    var language = ""
+    var region = ""
+    var tag = ""
+
+    var localeTag: String {
+        if !tag.isEmpty { return tag }
+        return [language, region].filter { !$0.isEmpty }.joined(separator: "-")
     }
 }
 
@@ -242,6 +325,28 @@ extension VirtualMachine {
         // A JsonArray is a list too: its elements answer the reads.
         if let json = jsonElement(at: listHandle), json.kind == .array {
             return NativeList(json.elements)
+        }
+        // And an array answers as a list: Kotlin's helpers hand one over
+        // where a List is asked for.
+        if case .array(let array)? = object(at: listHandle) {
+            return NativeList(array.words)
+        }
+        // A progression is a list of its numbers: `(10 downTo 1).toList()`.
+        if let range = payload(at: listHandle, as: NativeRange.self) {
+            var items: [UInt32] = []
+            var value = range.first
+            if range.step > 0 {
+                while value <= range.last {
+                    items.append(boxedInt(value))
+                    value = value &+ range.step
+                }
+            } else {
+                while value >= range.last {
+                    items.append(boxedInt(value))
+                    value = value &+ range.step
+                }
+            }
+            return NativeList(items)
         }
         throw InterpreterError.malformed("\(name) on a value that is not a list")
     }
@@ -336,6 +441,13 @@ extension VirtualMachine {
             return .object(vm.handle(args, 0))
         }
         register("java.lang.StringBuilder.append(C)Ljava/lang/StringBuilder;") { vm, args in
+            let builder = try vm.builder(args, 0, "StringBuilder.append")
+            if let scalar = Unicode.Scalar(vm.handle(args, 1)) {
+                builder.text.unicodeScalars.append(scalar)
+            }
+            return .object(vm.handle(args, 0))
+        }
+        register("java.lang.StringBuilder.append(C)Ljava/lang/Appendable;") { vm, args in
             let builder = try vm.builder(args, 0, "StringBuilder.append")
             if let scalar = Unicode.Scalar(vm.handle(args, 1)) {
                 builder.text.unicodeScalars.append(scalar)
@@ -590,6 +702,52 @@ extension VirtualMachine {
                 : text.replacingOccurrences(of: old, with: new)
             return .object(vm.stringHandle(result))
         }
+        register("kotlin.text.StringsKt.replace$default(Ljava/lang/String;CCZILjava/lang/Object;)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 0)
+            let old = String(UnicodeScalar(vm.handle(args, 1)) ?? " ")
+            let new = String(UnicodeScalar(vm.handle(args, 2)) ?? " ")
+            let ignoreCase = vm.int(args, 3) != 0
+            let result = ignoreCase
+                ? text.replacingOccurrences(of: old, with: new, options: .caseInsensitive)
+                : text.replacingOccurrences(of: old, with: new)
+            return .object(vm.stringHandle(result))
+        }
+        register("kotlin.text.StringsKt.replace(Ljava/lang/String;CC)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 0)
+            let old = String(UnicodeScalar(vm.handle(args, 1)) ?? " ")
+            let new = String(UnicodeScalar(vm.handle(args, 2)) ?? " ")
+            return .object(vm.stringHandle(text.replacingOccurrences(of: old, with: new)))
+        }
+        register("kotlin.text.StringsKt.padStart(Ljava/lang/String;IC)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 0)
+            let length = Int(vm.int(args, 1))
+            let pad = String(UnicodeScalar(vm.handle(args, 2)) ?? " ")
+            let missing = length - text.count
+            return .object(vm.stringHandle(missing > 0 ? String(repeating: pad, count: missing) + text : text))
+        }
+        register("kotlin.text.StringsKt.padEnd(Ljava/lang/String;IC)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 0)
+            let length = Int(vm.int(args, 1))
+            let pad = String(UnicodeScalar(vm.handle(args, 2)) ?? " ")
+            let missing = length - text.count
+            return .object(vm.stringHandle(missing > 0 ? text + String(repeating: pad, count: missing) : text))
+        }
+        register("kotlin.text.StringsKt.replaceAfterLast$default(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;") { vm, args in
+            let text = vm.text(args, 0)
+            let delimiter = vm.text(args, 1)
+            let replacement = vm.text(args, 2)
+            var missing = vm.text(args, 3)
+            // The mask counts the value parameters from 0: the missing value is bit 4.
+            if vm.int(args, 4) & 4 != 0 { missing = text }
+            guard let range = text.range(of: delimiter, options: .backwards) else {
+                return .object(vm.stringHandle(missing))
+            }
+            return .object(vm.stringHandle(String(text[..<range.upperBound]) + replacement))
+        }
+        register("kotlin.text.StringsKt.encodeToByteArray(Ljava/lang/String;)[B") { vm, args in
+            let bytes = Array(vm.text(args, 0).utf8).map { UInt32($0) }
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[B", words: bytes))))
+        }
         register("kotlin.text.StringsKt.split$default(Ljava/lang/CharSequence;[CZIILjava/lang/Object;)Ljava/util/List;") { vm, args in
             let text = vm.text(args, 0)
             var separators: [String] = []
@@ -704,7 +862,9 @@ extension VirtualMachine {
                     let text = vm.text(args, 0)
                     let separator = separatorType ? String(UnicodeScalar(vm.handle(args, 1)) ?? " ") : vm.text(args, 1)
                     var missing = vm.text(args, 2)
-                    if suffix.hasPrefix("$default"), vm.int(args, 3) & 4 != 0 {
+                    // The mask counts the value parameters from 0: the missing
+                    // value, the second one, is bit 2.
+                    if suffix.hasPrefix("$default"), vm.int(args, 3) & 2 != 0 {
                         missing = text
                     }
                     let result = Self.substring(text, separator: separator, missing: missing, last: isLast, after: isAfter)
@@ -713,6 +873,10 @@ extension VirtualMachine {
             }
         }
         register("kotlin.text.StringsKt.repeat(Ljava/lang/CharSequence;I)Ljava/lang/CharSequence;") { vm, args in
+            let count = Swift.max(Int(vm.int(args, 1)), 0)
+            return .object(vm.stringHandle(String(repeating: vm.text(args, 0), count: count)))
+        }
+        register("kotlin.text.StringsKt.repeat(Ljava/lang/CharSequence;I)Ljava/lang/String;") { vm, args in
             let count = Swift.max(Int(vm.int(args, 1)), 0)
             return .object(vm.stringHandle(String(repeating: vm.text(args, 0), count: count)))
         }
@@ -796,7 +960,7 @@ extension VirtualMachine {
             let text = vm.text(args, 0)
             let separator = vm.text(args, 1)
             var missing = vm.text(args, 2)
-            if vm.int(args, 3) & 4 != 0 { missing = text }
+            if vm.int(args, 3) & 2 != 0 { missing = text }
             return .object(vm.stringHandle(Self.substring(text, separator: separator, missing: missing, last: true, after: true)))
         }
         register("kotlin.text.StringsKt.drop(Ljava/lang/String;I)Ljava/lang/String;") { vm, args in
@@ -946,6 +1110,31 @@ extension VirtualMachine {
             }
             return .object(vm.listHandle(result.groups.map { vm.stringHandle($0) }))
         }
+        register("kotlin.text.MatchResult.getGroups()Lkotlin/text/MatchGroupCollection;") { vm, args in
+            guard let result = vm.payload(at: vm.handle(args, 0), as: NativeMatchResult.self) else {
+                throw InterpreterError.malformed("MatchResult.getGroups")
+            }
+            let groups = result.groups.enumerated().map { index, value in
+                index == 0 || !value.isEmpty
+                    ? vm.allocateForeign("kotlin.text.MatchGroup", NativeMatchGroup(value))
+                    : 0
+            }
+            return .object(vm.listHandle(groups, className: "kotlin.text.MatchGroupCollection"))
+        }
+        register("kotlin.text.MatchGroupCollection.get(I)Lkotlin/text/MatchGroup;") { vm, args in
+            let list = try vm.list(args, 0, "MatchGroupCollection.get")
+            let index = Int(vm.int(args, 1))
+            return .object(list.items.indices.contains(index) ? list.items[index] : 0)
+        }
+        register("kotlin.text.MatchGroupCollection.size()I") { vm, args in
+            .int(Int32(try vm.list(args, 0, "MatchGroupCollection.size").items.count))
+        }
+        register("kotlin.text.MatchGroup.getValue()Ljava/lang/String;") { vm, args in
+            guard let group = vm.payload(at: vm.handle(args, 0), as: NativeMatchGroup.self) else {
+                throw InterpreterError.malformed("MatchGroup.getValue")
+            }
+            return .object(vm.stringHandle(group.value ?? ""))
+        }
         register("kotlin.text.MatchResult.getValue()Ljava/lang/String;") { vm, args in
             guard let result = vm.payload(at: vm.handle(args, 0), as: NativeMatchResult.self) else {
                 throw InterpreterError.malformed("MatchResult.getValue")
@@ -1003,6 +1192,8 @@ extension VirtualMachine {
             "kotlin.collections.MutableCollection",
             "kotlin.collections.Set",
             "kotlin.collections.MutableSet",
+            "kotlin.collections.ArrayDeque",
+            "java.util.concurrent.ConcurrentHashMap$KeySetView",
             "org.jsoup.select.Elements",
         ]
 
@@ -1248,6 +1439,22 @@ extension VirtualMachine {
                 vm.foreign[vm.handle(args, 0)] = NativeMap()
                 return .void
             }
+            for suffix in ["IF", "IFZ"] {
+                register("\(owner).<init>(\(suffix))V") { vm, args in
+                    guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Map.<init>") }
+                    vm.foreign[vm.handle(args, 0)] = NativeMap()
+                    return .void
+                }
+            }
+            register("\(owner).<init>(Ljava/util/Map;)V") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Map.<init>") }
+                let map = NativeMap()
+                if let source = vm.payload(at: vm.handle(args, 1), as: NativeMap.self) {
+                    map.entries = source.entries
+                }
+                vm.foreign[vm.handle(args, 0)] = map
+                return .void
+            }
         }
 
         // kotlin.collections
@@ -1398,6 +1605,18 @@ extension VirtualMachine {
             let pieces = list.items.map { vm.stringValue(of: $0) }
             return .object(vm.stringHandle(prefix + pieces.joined(separator: separator) + postfix))
         }
+        register("kotlin.collections.CollectionsKt.joinTo$default(Ljava/lang/Iterable;Ljava/lang/Appendable;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;ILjava/lang/CharSequence;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Appendable;") { vm, args in
+            let list = try vm.list(args, 0, "joinTo")
+            let buffer = vm.handle(args, 1)
+            let separator = vm.string(at: vm.handle(args, 2)) ?? ", "
+            let prefix = vm.string(at: vm.handle(args, 3)) ?? ""
+            let postfix = vm.string(at: vm.handle(args, 4)) ?? ""
+            let pieces = list.items.map { vm.stringValue(of: $0) }
+            if let builder = vm.payload(at: buffer, as: NativeStringBuilder.self) {
+                builder.text += prefix + pieces.joined(separator: separator) + postfix
+            }
+            return .object(buffer)
+        }
         register("kotlin.collections.MapsKt.emptyMap()Ljava/util/Map;") { vm, _ in
             .object(vm.allocateForeign("java.util.HashMap", NativeMap()))
         }
@@ -1472,6 +1691,226 @@ extension VirtualMachine {
             let list = try vm.list(args, 0, "toSet")
             return .object(vm.listHandle(list.items, className: "java.util.LinkedHashSet"))
         }
+        register("kotlin.collections.CollectionsKt.toMutableList(Ljava/util/Collection;)Ljava/util/List;") { vm, args in
+            let list = try vm.list(args, 0, "toMutableList")
+            return .object(vm.listHandle(list.items))
+        }
+        register("kotlin.collections.CollectionsKt.toMutableSet(Ljava/util/Collection;)Ljava/util/Set;") { vm, args in
+            let list = try vm.list(args, 0, "toMutableSet")
+            return .object(vm.listHandle(list.items, className: "java.util.LinkedHashSet"))
+        }
+        register("kotlin.collections.CollectionsKt.flatten(Ljava/lang/Iterable;)Ljava/util/List;") { vm, args in
+            let list = try vm.list(args, 0, "flatten")
+            var items: [UInt32] = []
+            for item in list.items {
+                if let inner = vm.payload(at: item, as: NativeList.self) {
+                    items += inner.items
+                } else if case .array(let array)? = vm.object(at: item) {
+                    items += array.words
+                } else if let json = vm.jsonElement(at: item), json.kind == .array {
+                    items += json.elements
+                }
+            }
+            return .object(vm.listHandle(items))
+        }
+        register("kotlin.collections.CollectionsKt.single(Ljava/lang/Iterable;)Ljava/lang/Object;") { vm, args in
+            let list = try vm.list(args, 0, "single")
+            guard list.items.count == 1, let item = list.items.first else {
+                throw InterpreterError.javaException("IllegalArgumentException: List has more than one element.")
+            }
+            return .object(item)
+        }
+        register("kotlin.collections.CollectionsKt.removeAll(Ljava/util/List;Lkotlin/jvm/functions/Function1;)Z") { vm, args in
+            let list = try vm.list(args, 0, "removeAll")
+            let function = vm.handle(args, 1)
+            let before = list.items.count
+            list.items.removeAll { item in
+                guard let outcome = try? vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: function,
+                    arguments: [.object(item)]
+                ) else { return false }
+                return vm.boolOf(vm.runtimeHandle(outcome.value))
+            }
+            return .int(before != list.items.count ? 1 : 0)
+        }
+        register("kotlin.collections.CollectionsKt.plus(Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljava/util/List;") { vm, args in
+            let left = try vm.list(args, 0, "plus")
+            let right = try vm.list(args, 1, "plus")
+            return .object(vm.listHandle(left.items + right.items))
+        }
+        register("kotlin.collections.CollectionsKt.chunked(Ljava/lang/Iterable;I)Ljava/util/List;") { vm, args in
+            let list = try vm.list(args, 0, "chunked")
+            let size = max(Int(vm.int(args, 1)), 1)
+            var chunks: [UInt32] = []
+            var index = 0
+            while index < list.items.count {
+                let end = min(index + size, list.items.count)
+                chunks.append(vm.listHandle(Array(list.items[index..<end])))
+                index = end
+            }
+            return .object(vm.listHandle(chunks))
+        }
+        register("kotlin.text.CharsKt.checkRadix(I)I") { vm, args in
+            let radix = vm.int(args, 0)
+            guard (2...36).contains(radix) else {
+                throw InterpreterError.javaException("IllegalArgumentException: radix \(radix) was not in valid range 2..36")
+            }
+            return .int(radix)
+        }
+        register("kotlin.text.StringsKt.append(Ljava/lang/StringBuilder;[Ljava/lang/Object;)Ljava/lang/StringBuilder;") { vm, args in
+            let builder = try vm.builder(args, 0, "StringsKt.append")
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                for item in array.words { builder.text += vm.stringValue(of: item) }
+            }
+            return .object(vm.handle(args, 0))
+        }
+        register("java.lang.Long.parseLong(Ljava/lang/String;I)J") { vm, args in
+            let text = vm.text(args, 0).trimmingCharacters(in: .whitespaces)
+            guard let value = Int64(text, radix: Int(vm.int(args, 1))) else {
+                throw InterpreterError.javaException("NumberFormatException: For input string: \"\(text)\"")
+            }
+            return .long(value)
+        }
+        register("android.os.Looper.myLooper()Landroid/os/Looper;") { vm, _ in
+            .object(vm.runtimeInstance("android.os.Looper"))
+        }
+        register("android.os.Looper.getMainLooper()Landroid/os/Looper;") { vm, _ in
+            .object(vm.runtimeInstance("android.os.Looper"))
+        }
+        register("java.lang.Character.valueOf(C)Ljava/lang/Character;") { vm, args in
+            .object(vm.allocateForeign("java.lang.Character", NativeBox(vm.handle(args, 0))))
+        }
+        register("java.lang.Character.charValue()C") { vm, args in
+            .int(Int32(bitPattern: vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0))
+        }
+        for descriptor in ["()V", "(I)V"] {
+            register("kotlin.collections.ArrayDeque.<init>\(descriptor)") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("ArrayDeque.<init>") }
+                vm.foreign[vm.handle(args, 0)] = NativeList()
+                return .void
+            }
+        }
+        for name in ["addFirst", "addLast"] {
+            register("kotlin.collections.ArrayDeque.\(name)(Ljava/lang/Object;)V") { vm, args in
+                let list = try vm.list(args, 0, "ArrayDeque.\(name)")
+                if name == "addFirst" {
+                    list.items.insert(vm.handle(args, 1), at: 0)
+                } else {
+                    list.items.append(vm.handle(args, 1))
+                }
+                return .void
+            }
+        }
+        for name in ["removeFirst", "removeLast", "removeFirstOrNull", "removeLastOrNull"] {
+            register("kotlin.collections.ArrayDeque.\(name)()Ljava/lang/Object;") { vm, args in
+                let list = try vm.list(args, 0, "ArrayDeque.\(name)")
+                if name.hasPrefix("removeFirst") {
+                    guard !list.items.isEmpty else { return .object(0) }
+                    return .object(list.items.removeFirst())
+                }
+                return .object(list.items.popLast() ?? 0)
+            }
+        }
+        for name in ["first", "last"] {
+            register("kotlin.collections.ArrayDeque.\(name)()Ljava/lang/Object;") { vm, args in
+                let list = try vm.list(args, 0, "ArrayDeque.\(name)")
+                guard let item = name == "first" ? list.items.first : list.items.last else {
+                    throw InterpreterError.javaException("NoSuchElementException: ArrayDeque is empty.")
+                }
+                return .object(item)
+            }
+            register("kotlin.collections.ArrayDeque.\(name)OrNull()Ljava/lang/Object;") { vm, args in
+                let list = try vm.list(args, 0, "ArrayDeque.\(name)OrNull")
+                return .object((name == "first" ? list.items.first : list.items.last) ?? 0)
+            }
+        }
+        register("kotlin.collections.MapsKt.linkedMapOf([Lkotlin/Pair;)Ljava/util/LinkedHashMap;") { vm, args in
+            let map = NativeMap()
+            if case .array(let array)? = vm.object(at: vm.handle(args, 0)) {
+                for item in array.words {
+                    if let pair = vm.payload(at: item, as: NativePair.self) {
+                        map.entries[vm.string(at: pair.first) ?? ""] = pair.second
+                    }
+                }
+            }
+            return .object(vm.allocateForeign("java.util.LinkedHashMap", map))
+        }
+        register("kotlin.collections.MapsKt.linkedMapOf()Ljava/util/LinkedHashMap;") { vm, _ in
+            .object(vm.allocateForeign("java.util.LinkedHashMap", NativeMap()))
+        }
+        // kotlin.Triple and the digest an extension signs a request with.
+        register("kotlin.Triple.<init>(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Triple.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeTriple(vm.handle(args, 1), vm.handle(args, 2), vm.handle(args, 3))
+            return .void
+        }
+        for (name, property) in [("First", "first"), ("Second", "second"), ("Third", "third")] {
+            register("kotlin.Triple.get\(name)()Ljava/lang/Object;") { vm, args in
+                guard let triple = vm.payload(at: vm.handle(args, 0), as: NativeTriple.self) else { return .object(0) }
+                switch property {
+                case "first": return .object(triple.first)
+                case "second": return .object(triple.second)
+                default: return .object(triple.third)
+                }
+            }
+        }
+        register("kotlin.Triple.component1()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeTriple.self)?.first ?? 0)
+        }
+        register("kotlin.Triple.component2()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeTriple.self)?.second ?? 0)
+        }
+        register("kotlin.Triple.component3()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeTriple.self)?.third ?? 0)
+        }
+        register("java.security.MessageDigest.getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;") { vm, args in
+            .object(vm.allocateForeign("java.security.MessageDigest", NativeDigest(vm.text(args, 0))))
+        }
+        register("java.security.MessageDigest.update([B)V") { vm, args in
+            guard let digest = vm.payload(at: vm.handle(args, 0), as: NativeDigest.self) else { return .void }
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                digest.data.append(contentsOf: array.words.map { UInt8(truncatingIfNeeded: $0) })
+            }
+            return .void
+        }
+        register("java.security.MessageDigest.update([BII)V") { vm, args in
+            guard let digest = vm.payload(at: vm.handle(args, 0), as: NativeDigest.self) else { return .void }
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                let offset = max(Int(vm.int(args, 2)), 0)
+                let count = max(Int(vm.int(args, 3)), 0)
+                let slice = array.words.dropFirst(offset).prefix(count)
+                digest.data.append(contentsOf: slice.map { UInt8(truncatingIfNeeded: $0) })
+            }
+            return .void
+        }
+        register("java.security.MessageDigest.reset()V") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeDigest.self)?.data = Data()
+            return .void
+        }
+        for descriptor in ["()[B", "([B)[B"] {
+            register("java.security.MessageDigest.digest\(descriptor)") { vm, args in
+                guard let digest = vm.payload(at: vm.handle(args, 0), as: NativeDigest.self) else { return .object(0) }
+                if descriptor.hasPrefix("([B"), case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                    digest.data.append(contentsOf: array.words.map { UInt8(truncatingIfNeeded: $0) })
+                }
+                let bytes = digest.value
+                digest.data = Data()
+                return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[B", words: bytes.map { UInt32($0) }))))
+            }
+        }
+        register("kotlin.collections.ArraysKt.getOrNull([Ljava/lang/Object;I)Ljava/lang/Object;") { vm, args in
+            guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else { return .object(0) }
+            let index = Int(vm.int(args, 1))
+            return .object(array.words.indices.contains(index) ? array.words[index] : 0)
+        }
+        register("kotlin.collections.MapsKt.toMutableMap(Ljava/util/Map;)Ljava/util/Map;") { vm, args in
+            let map = try vm.map(args, 0, "toMutableMap")
+            let copy = NativeMap()
+            copy.entries = map.entries
+            return .object(vm.allocateForeign("java.util.LinkedHashMap", copy))
+        }
         register("kotlin.collections.CollectionsKt.createListBuilder(I)Ljava/util/List;") { vm, _ in
             .object(vm.listHandle([], className: "kotlin.collections.ListBuilder"))
         }
@@ -1539,6 +1978,16 @@ extension VirtualMachine {
         register("java.lang.Character.isWhitespace(C)Z") { vm, args in
             let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
             return .int(CharacterSet.whitespacesAndNewlines.contains(scalar) ? 1 : 0)
+        }
+        register("java.lang.Character.isLowerCase(C)Z") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            let text = String(scalar)
+            return .int(!text.isEmpty && text == text.lowercased() && text != text.uppercased() ? 1 : 0)
+        }
+        register("java.lang.Character.isUpperCase(C)Z") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            let text = String(scalar)
+            return .int(!text.isEmpty && text == text.uppercased() && text != text.lowercased() ? 1 : 0)
         }
         register("java.lang.Character.isHighSurrogate(C)Z") { vm, args in
             let value = UInt32(bitPattern: vm.int(args, 0))
@@ -1763,6 +2212,81 @@ extension VirtualMachine {
             let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
             return .long(preferences?.longs[vm.text(args, 1)] ?? vm.long(args, 2))
         }
+        register("android.content.SharedPreferences.getStringSet(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;") { vm, args in
+            let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
+            if let value = preferences?.stringSets[vm.text(args, 1)] {
+                return .object(vm.listHandle(value.map { vm.stringHandle($0) }, className: "java.util.LinkedHashSet"))
+            }
+            return .object(vm.handle(args, 2))
+        }
+        register("android.content.SharedPreferences.contains(Ljava/lang/String;)Z") { vm, args in
+            let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
+            let key = vm.text(args, 1)
+            let found = preferences?.strings[key] != nil || preferences?.booleans[key] != nil
+                || preferences?.integers[key] != nil || preferences?.longs[key] != nil
+                || preferences?.stringSets[key] != nil
+            return .int(found ? 1 : 0)
+        }
+        register("android.content.SharedPreferences$Editor.putStringSet(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;") { vm, args in
+            let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
+            preferences?.stringSets[vm.text(args, 1)] = (vm.elements(of: vm.handle(args, 2)) ?? []).compactMap { vm.string(at: $0) }
+            return .object(vm.handle(args, 0))
+        }
+        register("android.content.SharedPreferences$Editor.putLong(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;") { vm, args in
+            let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
+            preferences?.longs[vm.text(args, 1)] = vm.long(args, 2)
+            return .object(vm.handle(args, 0))
+        }
+        register("android.content.SharedPreferences$Editor.clear()Landroid/content/SharedPreferences$Editor;") { vm, args in
+            let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self)
+            preferences?.strings = [:]
+            preferences?.booleans = [:]
+            preferences?.integers = [:]
+            preferences?.longs = [:]
+            preferences?.stringSets = [:]
+            return .object(vm.handle(args, 0))
+        }
+        register("android.util.LruCache.<init>(I)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("LruCache.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMap()
+            return .void
+        }
+        for (name, descriptor) in [
+            ("get", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+            ("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
+            ("remove", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+        ] {
+            register("android.util.LruCache.\(name)\(descriptor)") { vm, args in
+                let cache = try vm.map(args, 0, "LruCache.\(name)")
+                let key = vm.text(args, 1)
+                if name == "put" {
+                    let previous = cache.entries[key] ?? 0
+                    cache.entries[key] = vm.handle(args, 2)
+                    return .object(previous)
+                }
+                if name == "remove" {
+                    return .object(cache.entries.removeValue(forKey: key) ?? 0)
+                }
+                return .object(cache.entries[key] ?? 0)
+            }
+        }
+        register("android.util.LruCache.size()I") { vm, args in
+            .int(Int32(try vm.map(args, 0, "LruCache.size").entries.count))
+        }
+        register("android.util.LruCache.clear()V") { vm, args in
+            try vm.map(args, 0, "LruCache.clear").entries.removeAll()
+            return .void
+        }
+        register("android.util.LruCache.evictAll()V") { vm, args in
+            try vm.map(args, 0, "LruCache.evictAll").entries.removeAll()
+            return .void
+        }
+        register("android.util.LruCache.snapshot()Ljava/util/Map;") { vm, args in
+            let map = try vm.map(args, 0, "LruCache.snapshot")
+            let copy = NativeMap()
+            copy.entries = map.entries
+            return .object(vm.allocateForeign("java.util.LinkedHashMap", copy))
+        }
         register("android.content.SharedPreferences.edit()Landroid/content/SharedPreferences$Editor;") { vm, args in
             let preferences = vm.payload(at: vm.handle(args, 0), as: NativePreferences.self) ?? NativePreferences()
             return .object(vm.allocateForeign("android.content.SharedPreferences$Editor", preferences))
@@ -1874,6 +2398,14 @@ extension VirtualMachine {
             let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
             let lowered = String(scalar).lowercased().unicodeScalars.first ?? scalar
             return .int(Int32(lowered.value))
+        }
+        register("kotlin.text.CharsKt.titlecase(C)Ljava/lang/String;") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            return .object(vm.stringHandle(String(scalar).uppercased()))
+        }
+        register("kotlin.text.CharsKt.titlecase(CLjava/util/Locale;)Ljava/lang/String;") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            return .object(vm.stringHandle(String(scalar).uppercased()))
         }
         register("kotlin.collections.CollectionsKt.sorted(Ljava/lang/Iterable;)Ljava/util/List;") { vm, args in
             let list = try vm.list(args, 0, "sorted")
@@ -1996,6 +2528,62 @@ extension VirtualMachine {
         register("kotlin.sequences.SequencesKt.toSet(Lkotlin/sequences/Sequence;)Ljava/util/Set;") { vm, args in
             .object(vm.listHandle(try vm.sequenceItems(args, 0, "Sequence.toSet"), className: "java.util.LinkedHashSet"))
         }
+        register("kotlin.sequences.SequencesKt.sequenceOf([Ljava/lang/Object;)Lkotlin/sequences/Sequence;") { vm, args in
+            var items: [UInt32] = []
+            if case .array(let array)? = vm.object(at: vm.handle(args, 0)) {
+                items = array.words
+            }
+            return .object(vm.allocateForeign("kotlin.sequences.Sequence", NativeSequence(items)))
+        }
+        register("kotlin.sequences.SequencesKt.sequenceOf(Ljava/lang/Object;)Lkotlin/sequences/Sequence;") { vm, args in
+            .object(vm.allocateForeign("kotlin.sequences.Sequence", NativeSequence([vm.handle(args, 0)])))
+        }
+        register("kotlin.sequences.Sequence.iterator()Ljava/util/Iterator;") { vm, args in
+            let items = try vm.sequenceItems(args, 0, "Sequence.iterator")
+            return .object(vm.allocateForeign("java.util.Iterator", NativeIterator(items)))
+        }
+        register("kotlin.sequences.SequencesKt.elementAt(Lkotlin/sequences/Sequence;I)Ljava/lang/Object;") { vm, args in
+            let items = try vm.sequenceItems(args, 0, "Sequence.elementAt")
+            let index = Int(vm.int(args, 1))
+            guard items.indices.contains(index) else {
+                throw InterpreterError.javaException("IndexOutOfBoundsException: Sequence index \(index)")
+            }
+            return .object(items[index])
+        }
+        register("kotlin.sequences.SequencesKt.sortedWith(Lkotlin/sequences/Sequence;Ljava/util/Comparator;)Lkotlin/sequences/Sequence;") { vm, args in
+            let items = try vm.sequenceItems(args, 0, "Sequence.sortedWith")
+            let comparator = vm.handle(args, 1)
+            let sorted = try items.sorted { left, right in
+                let outcome = try vm.call(
+                    method: "compare",
+                    descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)I",
+                    on: comparator,
+                    arguments: [.object(left), .object(right)]
+                )
+                if case .int(let value) = outcome.value { return value < 0 }
+                return false
+            }
+            return .object(vm.allocateForeign("kotlin.sequences.Sequence", NativeSequence(sorted)))
+        }
+        register("kotlin.collections.CollectionsKt.withIndex(Ljava/lang/Iterable;)Ljava/lang/Iterable;") { vm, args in
+            let list = try vm.list(args, 0, "withIndex")
+            let indexed = list.items.enumerated().map { index, item in
+                vm.allocateForeign("kotlin.collections.IndexedValue", NativeIndexedValue(Int32(index), item))
+            }
+            return .object(vm.listHandle(indexed))
+        }
+        register("kotlin.collections.IndexedValue.getIndex()I") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeIndexedValue.self)?.index ?? 0)
+        }
+        register("kotlin.collections.IndexedValue.getValue()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeIndexedValue.self)?.value ?? 0)
+        }
+        register("kotlin.collections.IndexedValue.component1()I") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeIndexedValue.self)?.index ?? 0)
+        }
+        register("kotlin.collections.IndexedValue.component2()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeIndexedValue.self)?.value ?? 0)
+        }
         register("kotlin.sequences.SequencesKt.first(Lkotlin/sequences/Sequence;)Ljava/lang/Object;") { vm, args in
             let items = try vm.sequenceItems(args, 0, "Sequence.first")
             guard let first = items.first else {
@@ -2082,6 +2670,7 @@ extension VirtualMachine {
             }
         }
         register("kotlin.time.Duration.getInWholeNanoseconds-impl(J)J") { vm, args in .long(vm.long(args, 0)) }
+        register("kotlin.time.Duration.getInWholeMilliseconds-impl(J)J") { vm, args in .long(vm.long(args, 0) / 1_000_000) }
         register("kotlin.time.Duration.equals-impl0(JJ)Z") { vm, args in
             .int(vm.long(args, 0) == vm.long(args, 2) ? 1 : 0)
         }
@@ -2096,9 +2685,28 @@ extension VirtualMachine {
             let millis = Int64(date.timeIntervalSince1970 * 1000)
             return .object(vm.allocateForeign("kotlin.time.Instant", NativeDuration(millis)))
         }
+        register("kotlin.time.Instant$Companion.parse(Ljava/lang/CharSequence;)Lkotlin/time/Instant;") { vm, args in
+            let text = vm.text(args, 1)
+            guard let date = ISO8601DateFormatter().date(from: text) else {
+                throw InterpreterError.javaException("DateTimeParseException: Text '\(text)' could not be parsed.")
+            }
+            let millis = Int64(date.timeIntervalSince1970 * 1000)
+            return .object(vm.allocateForeign("kotlin.time.Instant", NativeDuration(millis)))
+        }
+        register("kotlin.time.Instant$Companion.getDISTANT_PAST()Lkotlin/time/Instant;") { vm, _ in
+            // The first instant Kotlin knows: January 1st of year 1.
+            .object(vm.allocateForeign("kotlin.time.Instant", NativeDuration(-62_135_596_800_000)))
+        }
+        register("kotlin.time.Instant$Companion.getDISTANT_FUTURE()Lkotlin/time/Instant;") { vm, _ in
+            .object(vm.allocateForeign("kotlin.time.Instant", NativeDuration(9_223_372_036_854_775)))
+        }
         register("kotlin.time.Instant.toEpochMilliseconds()J") { vm, args in
             guard let value = vm.payload(at: vm.handle(args, 0), as: NativeDuration.self) else { return .long(0) }
             return .long(value.nanoseconds)
+        }
+        register("kotlin.time.Instant.getEpochSeconds()J") { vm, args in
+            guard let value = vm.payload(at: vm.handle(args, 0), as: NativeDuration.self) else { return .long(0) }
+            return .long(value.nanoseconds / 1000)
         }
         register("kotlin.time.Clock$System.now()Lkotlin/time/Instant;") { vm, _ in
             let millis = Int64((Date().timeIntervalSince1970 * 1000).rounded())
@@ -2189,6 +2797,24 @@ extension VirtualMachine {
         // coroutineScope { … }: with the network here running synchronously, the
         // block's body has finished by the time it returns, so its value is the
         // result.
+        register("kotlinx.coroutines.CoroutineScopeKt.CoroutineScope(Lkotlin/coroutines/CoroutineContext;)Lkotlinx/coroutines/CoroutineScope;") { vm, _ in
+            .object(vm.runtimeInstance("kotlinx.coroutines.CoroutineScope"))
+        }
+        // launch { … }: the block runs here and now, and the job it would have
+        // returned is already done.
+        register("kotlinx.coroutines.BuildersKt.launch$default(Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/Job;") { vm, args in
+            let scope = vm.handle(args, 0)
+            let block = vm.handle(args, 3)
+            if block != 0 {
+                _ = try? vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: block,
+                    arguments: [.object(scope), .object(vm.runtimeInstance("kotlin.coroutines.Continuation"))]
+                )
+            }
+            return .object(vm.runtimeInstance("kotlinx.coroutines.Job"))
+        }
         register("kotlinx.coroutines.CoroutineScopeKt.coroutineScope(Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, args in
             let block = vm.handle(args, 0)
             let continuation = vm.handle(args, 1)
@@ -2209,6 +2835,56 @@ extension VirtualMachine {
             }
 
             return outcome.value
+        }
+        // withContext(Dispatchers.IO) { … }: the block runs here and now, the way
+        // coroutineScope's does, so its result is what it answered.
+        for (name, descriptor, blockIndex, continuationIndex) in [
+            ("withContext$default", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;", 1, 2),
+            ("withContext", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;", 1, 2),
+        ] {
+            register("kotlinx.coroutines.BuildersKt.\(name)\(descriptor)") { vm, args in
+                let block = vm.handle(args, blockIndex)
+                let continuation = vm.handle(args, continuationIndex)
+                let outcome = try vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: block,
+                    arguments: [.object(vm.runtimeInstance("kotlinx.coroutines.CoroutineScope")), .object(continuation)]
+                )
+                if case .object(let value) = outcome.value, vm.suspendedHandle != 0, value == vm.suspendedHandle,
+                   let resumed = vm.payload(at: continuation, as: NativeContinuation.self),
+                   let result = resumed.result {
+                    resumed.result = nil
+                    return .object(result)
+                }
+                return outcome.value
+            }
+        }
+        for name in ["Main", "IO", "Default", "Unconfined"] {
+            register("kotlinx.coroutines.Dispatchers.get\(name)()Lkotlinx/coroutines/CoroutineDispatcher;") { vm, _ in
+                .object(vm.runtimeInstance("kotlinx.coroutines.CoroutineDispatcher"))
+            }
+        }
+        register("kotlinx.coroutines.Dispatchers.getMain()Lkotlinx/coroutines/MainCoroutineDispatcher;") { vm, _ in
+            .object(vm.runtimeInstance("kotlinx.coroutines.MainCoroutineDispatcher"))
+        }
+        register("java.util.concurrent.ConcurrentHashMap.newKeySet()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;") { vm, _ in
+            .object(vm.listHandle([], className: "java.util.concurrent.ConcurrentHashMap$KeySetView"))
+        }
+        register("kotlinx.coroutines.AwaitKt.awaitAll(Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, args in
+            let list = try vm.list(args, 0, "awaitAll")
+            var results: [UInt32] = []
+            for item in list.items {
+                guard let deferred = vm.payload(at: item, as: NativeDeferred.self) else {
+                    results.append(item)
+                    continue
+                }
+                if let failure = deferred.failure {
+                    throw InterpreterError.javaException(failure)
+                }
+                results.append(deferred.result)
+            }
+            return .object(vm.listHandle(results))
         }
         // async { … }: run the block now and hand back a deferred that is already done.
         register("kotlinx.coroutines.BuildersKt.async$default(Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;") { vm, args in
@@ -2235,6 +2911,50 @@ extension VirtualMachine {
                 throw InterpreterError.javaException(failure)
             }
             return .object(deferred.result)
+        }
+        // A CompletableDeferred is a Deferred that is filled in later: here the
+        // work runs synchronously, so it is complete when it is handed back.
+        register("kotlinx.coroutines.CompletableDeferredKt.CompletableDeferred$default(Lkotlinx/coroutines/Job;ILjava/lang/Object;)Lkotlinx/coroutines/CompletableDeferred;") { vm, args in
+            .object(vm.allocateForeign("kotlinx.coroutines.CompletableDeferred", NativeDeferred()))
+        }
+        register("kotlinx.coroutines.CompletableDeferredKt.CompletableDeferred(Ljava/lang/Object;)Lkotlinx/coroutines/CompletableDeferred;") { vm, args in
+            let deferred = vm.allocateForeign("kotlinx.coroutines.CompletableDeferred", NativeDeferred())
+            vm.payload(at: deferred, as: NativeDeferred.self)?.result = vm.handle(args, 0)
+            return .object(deferred)
+        }
+        register("kotlinx.coroutines.CompletableDeferred.complete(Ljava/lang/Object;)Z") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeDeferred.self)?.result = vm.handle(args, 1)
+            return .int(1)
+        }
+        register("kotlinx.coroutines.CompletableDeferred.completeExceptionally(Ljava/lang/Throwable;)Z") { vm, args in
+            vm.payload(at: vm.handle(args, 0), as: NativeDeferred.self)?.failure = vm.stringValue(of: vm.handle(args, 1))
+            return .int(1)
+        }
+        register("kotlinx.coroutines.CompletableDeferred.await(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, args in
+            guard let deferred = vm.payload(at: vm.handle(args, 0), as: NativeDeferred.self) else {
+                throw InterpreterError.malformed("CompletableDeferred.await on a value that is not a deferred")
+            }
+            if let failure = deferred.failure {
+                throw InterpreterError.javaException(failure)
+            }
+            return .object(deferred.result)
+        }
+        // runBlocking { … }: the block runs here and now, and its value is the result.
+        for (name, descriptor) in [
+            ("runBlocking$default", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/Object;"),
+            ("runBlockingK$default", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/Object;"),
+            ("runBlocking", "(Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;"),
+        ] {
+            register("kotlinx.coroutines.BuildersKt.\(name)\(descriptor)") { vm, args in
+                let block = vm.handle(args, 1)
+                let outcome = try vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: block,
+                    arguments: [.object(vm.runtimeInstance("kotlinx.coroutines.CoroutineScope")), .object(0)]
+                )
+                return outcome.value
+            }
         }
         register("kotlinx.coroutines.Deferred.getCompleted()Ljava/lang/Object;") { vm, args in
             .object(vm.payload(at: vm.handle(args, 0), as: NativeDeferred.self)?.result ?? 0)
@@ -2512,8 +3232,57 @@ extension VirtualMachine {
         register("java.lang.Math.abs(J)J") { vm, args in .long(abs(vm.long(args, 0))) }
         register("java.lang.Math.min(II)I") { vm, args in .int(min(vm.int(args, 0), vm.int(args, 1))) }
         register("java.lang.Math.max(II)I") { vm, args in .int(max(vm.int(args, 0), vm.int(args, 1))) }
-        register("java.lang.Math.min(DD)D") { vm, args in .double(min(vm.double(args, 0), vm.double(args, 1))) }
-        register("java.lang.Math.max(DD)D") { vm, args in .double(max(vm.double(args, 0), vm.double(args, 1))) }
+        register("java.lang.Math.min(DD)D") { vm, args in .double(min(vm.double(args, 0), vm.double(args, 2))) }
+        register("java.lang.Math.max(DD)D") { vm, args in .double(max(vm.double(args, 0), vm.double(args, 2))) }
+        register("java.lang.Math.min(FF)F") { vm, args in .float(min(Float(bitPattern: vm.handle(args, 0)), Float(bitPattern: vm.handle(args, 1)))) }
+        register("java.lang.Math.max(FF)F") { vm, args in .float(max(Float(bitPattern: vm.handle(args, 0)), Float(bitPattern: vm.handle(args, 1)))) }
+        register("java.lang.Math.min(JJ)J") { vm, args in .long(min(vm.long(args, 0), vm.long(args, 2))) }
+        register("java.lang.Math.max(JJ)J") { vm, args in .long(max(vm.long(args, 0), vm.long(args, 2))) }
+        register("java.lang.Math.ceil(D)D") { vm, args in .double(Foundation.ceil(vm.double(args, 0))) }
+        register("java.lang.Math.floor(D)D") { vm, args in .double(Foundation.floor(vm.double(args, 0))) }
+        register("java.lang.Math.rint(D)D") { vm, args in .double(Foundation.rint(vm.double(args, 0))) }
+        register("java.lang.Math.round(D)J") { vm, args in .long(Int64(vm.double(args, 0).rounded())) }
+        register("java.lang.Math.round(F)I") { vm, args in .int(Int32(Float(bitPattern: vm.handle(args, 0)).rounded())) }
+        register("java.lang.Math.sqrt(D)D") { vm, args in .double(Foundation.sqrt(vm.double(args, 0))) }
+        register("java.lang.Math.pow(DD)D") { vm, args in .double(Foundation.pow(vm.double(args, 0), vm.double(args, 2))) }
+        register("java.lang.Math.log(D)D") { vm, args in .double(Foundation.log(vm.double(args, 0))) }
+        register("java.lang.Math.log10(D)D") { vm, args in .double(Foundation.log10(vm.double(args, 0))) }
+        register("java.lang.Math.exp(D)D") { vm, args in .double(Foundation.exp(vm.double(args, 0))) }
+        register("java.lang.Math.sin(D)D") { vm, args in .double(Foundation.sin(vm.double(args, 0))) }
+        register("java.lang.Math.cos(D)D") { vm, args in .double(Foundation.cos(vm.double(args, 0))) }
+        register("java.lang.Math.tan(D)D") { vm, args in .double(Foundation.tan(vm.double(args, 0))) }
+        register("java.lang.Math.atan2(DD)D") { vm, args in .double(Foundation.atan2(vm.double(args, 0), vm.double(args, 2))) }
+        register("java.lang.Math.hypot(DD)D") { vm, args in .double(Foundation.hypot(vm.double(args, 0), vm.double(args, 2))) }
+        register("java.lang.Math.toRadians(D)D") { vm, args in .double(vm.double(args, 0) * .pi / 180) }
+        register("java.lang.Math.toDegrees(D)D") { vm, args in .double(vm.double(args, 0) * 180 / .pi) }
+        register("java.lang.Math.signum(D)D") { vm, args in
+            let value = vm.double(args, 0)
+            return .double(value == 0 ? 0 : (value > 0 ? 1 : -1))
+        }
+        register("java.lang.Math.floorDiv(II)I") { vm, args in
+            let left = Int(vm.int(args, 0)), right = Int(vm.int(args, 1))
+            guard right != 0 else { throw InterpreterError.javaException("ArithmeticException: / by zero") }
+            return .int(Int32(left / right))
+        }
+        for name in ["ceil", "floor", "round", "sqrt", "log", "log10", "abs"] {
+            register("kotlin.math.MathKt.\(name)(D)D") { vm, args in
+                let value = vm.double(args, 0)
+                let result: Double
+                switch name {
+                case "ceil": result = Foundation.ceil(value)
+                case "floor": result = Foundation.floor(value)
+                case "round": result = Foundation.rint(value)
+                case "sqrt": result = Foundation.sqrt(value)
+                case "log": result = Foundation.log(value)
+                case "log10": result = Foundation.log10(value)
+                default: result = abs(value)
+                }
+                return .double(result)
+            }
+        }
+        register("kotlin.math.MathKt.pow(DD)D") { vm, args in .double(Foundation.pow(vm.double(args, 0), vm.double(args, 2))) }
+        register("kotlin.math.MathKt.roundToInt(D)I") { vm, args in .int(Int32(vm.double(args, 0).rounded())) }
+        register("kotlin.math.MathKt.roundToLong(D)J") { vm, args in .long(Int64(vm.double(args, 0).rounded())) }
         register("java.time.format.DateTimeFormatterBuilder.parseDefaulting(Ljava/time/temporal/TemporalField;J)Ljava/time/format/DateTimeFormatterBuilder;") { vm, args in
             .object(vm.handle(args, 0))
         }
@@ -2691,6 +3460,219 @@ extension VirtualMachine {
         }
 
         // Numbers: reading them from text, ordering them, and printing them
+        register("java.lang.ref.SoftReference.<init>(Ljava/lang/Object;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("SoftReference.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeBox(vm.handle(args, 1))
+            return .void
+        }
+        for owner in ["java.util.concurrent.atomic.AtomicInteger", "java.util.concurrent.atomic.AtomicBoolean"] {
+            for descriptor in ["()V", "(I)V", "(Z)V"] {
+                register("\(owner).<init>\(descriptor)") { vm, args in
+                    guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("\(owner).<init>") }
+                    vm.foreign[vm.handle(args, 0)] = NativeBox(UInt32(bitPattern: vm.int(args, 1)))
+                    return .void
+                }
+            }
+            register("\(owner).get()I") { vm, args in
+                .int(Int32(bitPattern: vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0))
+            }
+            register("\(owner).set(I)V") { vm, args in
+                vm.foreign[vm.handle(args, 0)] = NativeBox(UInt32(bitPattern: vm.int(args, 1)))
+                return .void
+            }
+            register("\(owner).getAndSet(I)I") { vm, args in
+                let previous = vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0
+                vm.foreign[vm.handle(args, 0)] = NativeBox(UInt32(bitPattern: vm.int(args, 1)))
+                return .int(Int32(bitPattern: previous))
+            }
+            register("\(owner).incrementAndGet()I") { vm, args in
+                let next = (vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0) &+ 1
+                vm.foreign[vm.handle(args, 0)] = NativeBox(next)
+                return .int(Int32(bitPattern: next))
+            }
+            register("\(owner).decrementAndGet()I") { vm, args in
+                let next = (vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0) &- 1
+                vm.foreign[vm.handle(args, 0)] = NativeBox(next)
+                return .int(Int32(bitPattern: next))
+            }
+            register("\(owner).addAndGet(I)I") { vm, args in
+                let next = (vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0) &+ UInt32(bitPattern: vm.int(args, 1))
+                vm.foreign[vm.handle(args, 0)] = NativeBox(next)
+                return .int(Int32(bitPattern: next))
+            }
+            register("\(owner).getAndIncrement()I") { vm, args in
+                let previous = vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0
+                vm.foreign[vm.handle(args, 0)] = NativeBox(previous &+ 1)
+                return .int(Int32(bitPattern: previous))
+            }
+            register("\(owner).compareAndSet(II)Z") { vm, args in
+                let current = vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0
+                if current == UInt32(bitPattern: vm.int(args, 1)) {
+                    vm.foreign[vm.handle(args, 0)] = NativeBox(UInt32(bitPattern: vm.int(args, 2)))
+                    return .int(1)
+                }
+                return .int(0)
+            }
+        }
+        for owner in ["java.lang.ref.SoftReference", "java.lang.ref.WeakReference", "java.lang.ref.Reference"] {
+            register("\(owner).get()Ljava/lang/Object;") { vm, args in
+                guard let box = vm.payload(at: vm.handle(args, 0), as: NativeBox.self) else { return .object(0) }
+                return .object(box.bits)
+            }
+        }
+        register("java.util.concurrent.atomic.AtomicReference.<init>(Ljava/lang/Object;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("AtomicReference.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeBox(vm.handle(args, 1))
+            return .void
+        }
+        register("java.util.concurrent.atomic.AtomicReference.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("AtomicReference.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeBox(0)
+            return .void
+        }
+        register("java.util.concurrent.atomic.AtomicReference.get()Ljava/lang/Object;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0)
+        }
+        register("java.util.concurrent.atomic.AtomicReference.set(Ljava/lang/Object;)V") { vm, args in
+            vm.foreign[vm.handle(args, 0)] = NativeBox(vm.handle(args, 1))
+            return .void
+        }
+        register("java.util.concurrent.atomic.AtomicReference.compareAndSet(Ljava/lang/Object;Ljava/lang/Object;)Z") { vm, args in
+            let current = vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0
+            if current == vm.handle(args, 1) {
+                vm.foreign[vm.handle(args, 0)] = NativeBox(vm.handle(args, 2))
+                return .int(1)
+            }
+            return .int(0)
+        }
+        for descriptor in ["(I)V", "(IZ)V"] {
+            register("java.util.concurrent.Semaphore.<init>\(descriptor)") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Semaphore.<init>") }
+                vm.foreign[vm.handle(args, 0)] = NativeBox(UInt32(bitPattern: vm.int(args, 1)))
+                return .void
+            }
+        }
+        register("java.util.concurrent.Semaphore.acquire()V") { vm, args in
+            let permits = (vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0) &- 1
+            vm.foreign[vm.handle(args, 0)] = NativeBox(permits)
+            return .void
+        }
+        register("java.util.concurrent.Semaphore.release()V") { vm, args in
+            let permits = (vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0) &+ 1
+            vm.foreign[vm.handle(args, 0)] = NativeBox(permits)
+            return .void
+        }
+        register("java.util.concurrent.Semaphore.tryAcquire()Z") { vm, args in
+            let permits = vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0
+            if permits > 0 {
+                vm.foreign[vm.handle(args, 0)] = NativeBox(permits &- 1)
+                return .int(1)
+            }
+            return .int(0)
+        }
+        register("java.math.BigDecimal.<init>(Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("BigDecimal.<init>") }
+            let text = vm.text(args, 1)
+            guard Decimal(string: text) != nil else {
+                throw InterpreterError.javaException("NumberFormatException: Character \(text) is not a decimal number.")
+            }
+            vm.foreign[vm.handle(args, 0)] = NativeDecimal(text)
+            return .void
+        }
+        register("java.math.BigDecimal.compareTo(Ljava/math/BigDecimal;)I") { vm, args in
+            let left = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            let right = vm.payload(at: vm.handle(args, 1), as: NativeDecimal.self)?.value ?? 0
+            return .int(left == right ? 0 : (left < right ? -1 : 1))
+        }
+        register("java.math.BigDecimal.toDouble()D") { vm, args in
+            let decimal = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)
+            return .double(decimal.map { NSDecimalNumber(decimal: $0.value).doubleValue } ?? 0)
+        }
+        register("java.math.BigDecimal.doubleValue()D") { vm, args in
+            let decimal = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)
+            return .double(decimal.map { NSDecimalNumber(decimal: $0.value).doubleValue } ?? 0)
+        }
+        register("java.math.BigDecimal.intValue()I") { vm, args in
+            let decimal = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)
+            return .int(Int32(clamping: decimal.map { NSDecimalNumber(decimal: $0.value).intValue } ?? 0))
+        }
+        register("java.math.BigDecimal.longValue()J") { vm, args in
+            let decimal = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)
+            return .long(decimal.map { NSDecimalNumber(decimal: $0.value).int64Value } ?? 0)
+        }
+        register("java.math.BigDecimal.toString()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.text ?? "0"))
+        }
+        register("java.math.BigDecimal.toPlainString()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.text ?? "0"))
+        }
+        register("java.math.BigDecimal.add(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;") { vm, args in
+            let left = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            let right = vm.payload(at: vm.handle(args, 1), as: NativeDecimal.self)?.value ?? 0
+            return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(left + right)))
+        }
+        register("java.math.BigDecimal.subtract(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;") { vm, args in
+            let left = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            let right = vm.payload(at: vm.handle(args, 1), as: NativeDecimal.self)?.value ?? 0
+            return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(left - right)))
+        }
+        register("java.math.BigDecimal.multiply(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;") { vm, args in
+            let left = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            let right = vm.payload(at: vm.handle(args, 1), as: NativeDecimal.self)?.value ?? 0
+            return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(left * right)))
+        }
+        register("java.math.BigDecimal.divide(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;") { vm, args in
+            let left = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            let right = vm.payload(at: vm.handle(args, 1), as: NativeDecimal.self)?.value ?? 0
+            guard right != 0 else { throw InterpreterError.javaException("ArithmeticException: Division by zero") }
+            return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(left / right)))
+        }
+        for (name, descriptor, scaleIndex, modeIndex) in [
+            ("setScale", "(ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", 1, 2),
+            ("setScale", "(I)Ljava/math/BigDecimal;", 1, -1),
+        ] {
+            register("java.math.BigDecimal.\(name)\(descriptor)") { vm, args in
+                let value = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+                let scale = Int16(truncatingIfNeeded: vm.int(args, scaleIndex))
+                let rounding = modeIndex >= 0
+                    ? vm.payload(at: vm.handle(args, modeIndex), as: NativeEnum.self)?.name ?? "HALF_UP"
+                    : "HALF_UP"
+                let mode: NSDecimalNumber.RoundingMode
+                switch rounding {
+                case "DOWN": mode = .down
+                case "UP": mode = .up
+                case "FLOOR": mode = .down
+                case "CEILING": mode = .up
+                default: mode = .plain
+                }
+                let handler = NSDecimalNumberHandler(
+                    roundingMode: mode,
+                    scale: scale,
+                    raiseOnExactness: false,
+                    raiseOnOverflow: false,
+                    raiseOnUnderflow: false,
+                    raiseOnDivideByZero: false
+                )
+                let rounded = NSDecimalNumber(decimal: value).rounding(accordingToBehavior: handler)
+                return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(rounded.decimalValue)))
+            }
+        }
+        register("java.math.BigDecimal.signum()I") { vm, args in
+            let value = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.value ?? 0
+            return .int(value == 0 ? 0 : (value > 0 ? 1 : -1))
+        }
+        register("java.math.BigDecimal.stripTrailingZeros()Ljava/math/BigDecimal;") { vm, args in
+            let text = vm.payload(at: vm.handle(args, 0), as: NativeDecimal.self)?.text ?? "0"
+            var pieces = text.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if pieces.count == 2 {
+                var fraction = pieces[1]
+                while fraction.hasSuffix("0") { fraction.removeLast() }
+                pieces[1] = fraction
+                if fraction.isEmpty { pieces.removeLast() }
+            }
+            let trimmed = pieces.joined(separator: ".")
+            return .object(vm.allocateForeign("java.math.BigDecimal", NativeDecimal(trimmed.isEmpty ? "0" : trimmed)))
+        }
         register("java.lang.Integer.parseInt(Ljava/lang/String;)I") { vm, args in
             let text = vm.text(args, 0).trimmingCharacters(in: .whitespaces)
             guard let value = Int32(text) else {
@@ -2942,6 +3924,27 @@ extension VirtualMachine {
         }
 
         // java.util.Locale
+        register("kotlin.uuid.Uuid$Companion.random()Lkotlin/uuid/Uuid;") { vm, _ in
+            .object(vm.allocateForeign("kotlin.uuid.Uuid", UUID().uuidString.lowercased()))
+        }
+        register("kotlin.uuid.Uuid.toString()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: String.self) ?? ""))
+        }
+        register("kotlin.uuid.Uuid.toHexString-qt1fo60(Lkotlin/uuid/Uuid$HexFormat;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle((vm.payload(at: vm.handle(args, 0), as: String.self) ?? "").replacingOccurrences(of: "-", with: "")))
+        }
+        register("java.time.Year.now()Ljava/time/Year;") { vm, _ in
+            let year = Int32(Calendar.current.component(.year, from: Date()))
+            return .object(vm.allocateForeign("java.time.Year", NativeBox(UInt32(bitPattern: year))))
+        }
+        register("java.time.Year.getValue()I") { vm, args in
+            guard let box = vm.payload(at: vm.handle(args, 0), as: NativeBox.self) else { return .int(0) }
+            return .int(Int32(bitPattern: box.bits))
+        }
+        register("java.time.Year.toString()Ljava/lang/String;") { vm, args in
+            guard let box = vm.payload(at: vm.handle(args, 0), as: NativeBox.self) else { return .object(vm.stringHandle("")) }
+            return .object(vm.stringHandle(String(Int32(bitPattern: box.bits))))
+        }
         register("java.util.Locale.forLanguageTag(Ljava/lang/String;)Ljava/util/Locale;") { vm, args in
             .object(vm.allocateForeign("java.util.Locale", NativeLocale(vm.text(args, 0))))
         }
@@ -2977,7 +3980,78 @@ extension VirtualMachine {
         register("java.util.Locale.getDefault()Ljava/util/Locale;") { vm, _ in
             .object(vm.allocateForeign("java.util.Locale", NativeLocale("en")))
         }
+        register("java.util.Locale.getDisplayLanguage(Ljava/util/Locale;)Ljava/lang/String;") { vm, args in
+            guard let locale = vm.payload(at: vm.handle(args, 0), as: NativeLocale.self) else {
+                return .object(vm.stringHandle(""))
+            }
+            let language = Locale(identifier: locale.tag).localizedString(forLanguageCode: locale.language) ?? locale.language
+            return .object(vm.stringHandle(language.prefix(1).uppercased() + language.dropFirst()))
+        }
         register("java.util.Locale$Companion.getDefault()Ljava/util/Locale;") { vm, _ in
+            .object(vm.allocateForeign("java.util.Locale", NativeLocale("en")))
+        }
+        register("java.util.Locale$Builder.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Locale.Builder") }
+            vm.foreign[vm.handle(args, 0)] = NativeLocaleBuilder()
+            return .void
+        }
+        for field in ["Language", "Region", "Script", "Variant"] {
+            register("java.util.Locale$Builder.set\(field)(Ljava/lang/String;)Ljava/util/Locale$Builder;") { vm, args in
+                guard let builder = vm.payload(at: vm.handle(args, 0), as: NativeLocaleBuilder.self) else {
+                    throw InterpreterError.malformed("Locale.Builder.set\(field)")
+                }
+                let text = vm.text(args, 1)
+                if field == "Language" { builder.language = text }
+                if field == "Region" { builder.region = text }
+                return .object(vm.handle(args, 0))
+            }
+        }
+        register("java.util.Locale$Builder.setLanguageTag(Ljava/lang/String;)Ljava/util/Locale$Builder;") { vm, args in
+            guard let builder = vm.payload(at: vm.handle(args, 0), as: NativeLocaleBuilder.self) else {
+                throw InterpreterError.malformed("Locale.Builder.setLanguageTag")
+            }
+            builder.tag = vm.text(args, 1)
+            return .object(vm.handle(args, 0))
+        }
+        register("java.util.Locale$Builder.setLocale(Ljava/util/Locale;)Ljava/util/Locale$Builder;") { vm, args in
+            guard let builder = vm.payload(at: vm.handle(args, 0), as: NativeLocaleBuilder.self) else {
+                throw InterpreterError.malformed("Locale.Builder.setLocale")
+            }
+            builder.tag = vm.payload(at: vm.handle(args, 1), as: NativeLocale.self)?.tag ?? ""
+            return .object(vm.handle(args, 0))
+        }
+        register("java.util.Locale$Builder.build()Ljava/util/Locale;") { vm, args in
+            guard let builder = vm.payload(at: vm.handle(args, 0), as: NativeLocaleBuilder.self) else {
+                throw InterpreterError.malformed("Locale.Builder.build")
+            }
+            return .object(vm.allocateForeign("java.util.Locale", NativeLocale(builder.localeTag)))
+        }
+        // The phone's locales, as Android hands them over: one, English.
+        register("android.os.LocaleList.getDefault()Landroid/os/LocaleList;") { vm, _ in
+            let locale = vm.allocateForeign("java.util.Locale", NativeLocale("en"))
+            return .object(vm.allocateForeign("android.os.LocaleList", NativeList([locale])))
+        }
+        register("android.os.LocaleList.<init>([Ljava/util/Locale;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("LocaleList.<init>") }
+            var items: [UInt32] = []
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                items = array.words
+            }
+            vm.foreign[vm.handle(args, 0)] = NativeList(items)
+            return .void
+        }
+        register("android.os.LocaleList.get(I)Ljava/util/Locale;") { vm, args in
+            let list = try vm.list(args, 0, "LocaleList.get")
+            let index = Int(vm.int(args, 1))
+            return .object(list.items.indices.contains(index) ? list.items[index] : 0)
+        }
+        register("android.os.LocaleList.size()I") { vm, args in
+            .int(Int32(try vm.list(args, 0, "LocaleList.size").items.count))
+        }
+        register("android.os.LocaleList.isEmpty()Z") { vm, args in
+            .int(try vm.list(args, 0, "LocaleList.isEmpty").items.isEmpty ? 1 : 0)
+        }
+        register("android.os.LocaleList.getFirstMatch([Ljava/lang/String;)Ljava/util/Locale;") { vm, args in
             .object(vm.allocateForeign("java.util.Locale", NativeLocale("en")))
         }
 

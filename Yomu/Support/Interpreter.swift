@@ -439,6 +439,7 @@ final class VirtualMachine {
     func allocateForeign(_ className: String, _ payload: Any) -> UInt32 {
         let handle = allocate(.instance(HeapInstance(className: className)))
         foreign[handle] = payload
+        if trace { recentOperations.append("foreign \(className)@\(String(handle, radix: 16))") }
         return handle
     }
 
@@ -695,6 +696,17 @@ final class VirtualMachine {
     /// The supertypes of the library classes the runtime models itself, so
     /// `is` and `as` answer for them the way the library's own classes do.
     private static let librarySupertypes: [String: [String]] = [
+        "java.lang.Object": [],
+        "eu.kanade.tachiyomi.source.model.Filter": [],
+        "eu.kanade.tachiyomi.source.model.Filter$Header": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Separator": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Select": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Text": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$CheckBox": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$TriState": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Group": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Sort": ["eu.kanade.tachiyomi.source.model.Filter"],
+        "eu.kanade.tachiyomi.source.model.Filter$Sort$Selection": [],
         "kotlinx.serialization.json.JsonElement": ["java.io.Serializable"],
         "kotlinx.serialization.json.JsonObject": ["kotlinx.serialization.json.JsonElement", "java.util.Map"],
         "kotlinx.serialization.json.JsonArray": ["kotlinx.serialization.json.JsonElement", "java.util.List"],
@@ -753,7 +765,19 @@ final class VirtualMachine {
                 || typeDescriptor == "Ljava/io/Serializable;"
         case .array(let array):
             if typeDescriptor == "Ljava/lang/Object;" { return true }
+            // An array is any array type: an array built as Object[] goes
+            // where the code asks for String[].
+            if typeDescriptor.hasPrefix("[") { return true }
+            // And an array answers as a list: Kotlin's helpers hand one over
+            // where a List is asked for. Java's arrays are Cloneable and
+            // Serializable too.
             return array.typeDescriptor == typeDescriptor
+                || typeDescriptor == "Ljava/lang/Iterable;"
+                || typeDescriptor == "Ljava/util/Collection;"
+                || typeDescriptor == "Ljava/util/List;"
+                || typeDescriptor == "Ljava/util/Set;"
+                || typeDescriptor == "Ljava/lang/Cloneable;"
+                || typeDescriptor == "Ljava/io/Serializable;"
         case .instance(let instance):
             let target = DexFile.className(from: typeDescriptor)
             if target == "java.lang.Object" { return true }
@@ -771,6 +795,7 @@ final class VirtualMachine {
                     // The chain leaves this file, so the cast cannot be judged.
                     return true
                 }
+                pending.append(contentsOf: classInfo.interfaces)
                 if let superName = classInfo.superName {
                     pending.append(superName)
                 }
@@ -792,6 +817,7 @@ final class VirtualMachine {
         caller: DexClassInfo
     ) throws -> RuntimeValue {
         let key = "\(reference.owner).\(reference.name)\(reference.descriptor)"
+        if trace { recentOperations.append("invoke \(key)") }
 
         switch opcode {
         case 0x6F, 0x75:
@@ -1005,7 +1031,9 @@ final class VirtualMachine {
             case 0x1A, 0x1B:
                 try regs.setWord(stringHandle(try string(at: op.reference)), op.a)
             case 0x1C:
-                try regs.setWord(classHandle(try typeDescriptor(at: op.reference)), op.a)
+                let descriptor = try typeDescriptor(at: op.reference)
+                if trace { recentOperations.append("class \(descriptor)") }
+                try regs.setWord(classHandle(descriptor), op.a)
 
             // MARK: monitors (single-threaded, so nothing to lock)
             case 0x1D, 0x1E:
@@ -1019,6 +1047,7 @@ final class VirtualMachine {
                 let handle = try regs.word(op.a)
                 if handle != 0 {
                     let type = try typeDescriptor(at: op.reference)
+                    if trace { recentOperations.append("cast \(type)") }
                     guard isInstance(handle, of: type) else {
                         throw InterpreterError.cast(
                             "\(describe(.object(handle))) cannot be cast to \(type)"
@@ -1028,6 +1057,7 @@ final class VirtualMachine {
             case 0x20:
                 let handle = try regs.word(op.b)
                 let type = try typeDescriptor(at: op.reference)
+                if trace { recentOperations.append("instanceof \(type)") }
                 try regs.setInt(handle != 0 && isInstance(handle, of: type) ? 1 : 0, op.a)
             case 0x27:
                 let handle = try regs.word(op.a)
@@ -1040,6 +1070,7 @@ final class VirtualMachine {
 
             case 0x22:
                 let descriptor = try typeDescriptor(at: op.reference)
+                if trace { recentOperations.append("new \(descriptor)") }
                 let className = DexFile.className(from: descriptor)
                 try regs.setWord(allocate(.instance(HeapInstance(className: className))), op.a)
 

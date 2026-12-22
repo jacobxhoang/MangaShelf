@@ -194,7 +194,21 @@ final class RuntimeSource: MangaSource {
             vm.webChallenge = { url, userAgent in
                 WebChallenge.shared.solve(url: url, userAgent: userAgent)
             }
-            let source = try vm.instantiate(className: className)
+            var source = try vm.instantiate(className: className)
+            // Newer packages hand their sources out from a factory: the class the
+            // package names makes them, and the first one is the source asked for.
+            if !vm.responds(to: "getName", descriptor: "()Ljava/lang/String;", on: source),
+               vm.responds(to: "createSources", descriptor: "()Ljava/util/List;", on: source) {
+                let outcome = try vm.call(
+                    method: "createSources",
+                    descriptor: "()Ljava/util/List;",
+                    on: source
+                )
+                if case .object(let list) = outcome.value,
+                   let first = vm.elements(of: list)?.first, first != 0 {
+                    source = first
+                }
+            }
             return try body(vm, source)
         }.value
     }
@@ -224,10 +238,10 @@ final class RuntimeSource: MangaSource {
     ) -> [Manga] {
         guard case .object(let handle) = outcome.value,
               let page = vm.payload(at: handle, as: NativeMangasPage.self),
-              let list = vm.payload(at: page.mangas, as: NativeList.self)
+              let items = vm.elements(of: page.mangas)
         else { return [] }
 
-        return list.items.compactMap { item in
+        return items.compactMap { item in
             manga(from: item, vm: vm, sourceID: sourceID)
         }
     }
@@ -246,8 +260,8 @@ final class RuntimeSource: MangaSource {
         }
 
         var genres: [String] = []
-        if let genreList = vm.payload(at: value.genres, as: NativeList.self) {
-            genres = genreList.items.compactMap { vm.string(at: $0) }
+        if let genreItems = vm.elements(of: value.genres) {
+            genres = genreItems.compactMap { vm.string(at: $0) }
         }
 
         var manga = Manga(
@@ -279,10 +293,10 @@ final class RuntimeSource: MangaSource {
     ) -> [Chapter] {
         guard case .object(let handle) = outcome.value,
               let update = vm.payload(at: handle, as: NativeMangaUpdate.self),
-              let list = vm.payload(at: update.chapters, as: NativeList.self)
+              let items = vm.elements(of: update.chapters)
         else { return [] }
 
-        return list.items.compactMap { item in
+        return items.compactMap { item in
             guard let value = vm.payload(at: item, as: NativeChapter.self) else { return nil }
             let url = vm.string(at: value.url) ?? ""
             guard !url.isEmpty else { return nil }
@@ -325,10 +339,10 @@ final class RuntimeSource: MangaSource {
         chapterID: String
     ) -> [PageRef] {
         guard case .object(let handle) = outcome.value,
-              let list = vm.payload(at: handle, as: NativeList.self)
+              let items = vm.elements(of: handle)
         else { return [] }
 
-        return list.items.enumerated().compactMap { index, item in
+        return items.enumerated().compactMap { index, item in
             guard let value = vm.payload(at: item, as: NativePage.self) else { return nil }
             let address = vm.string(at: value.imageUrl) ?? vm.string(at: value.url) ?? ""
             guard let url = URL(string: address) else { return nil }

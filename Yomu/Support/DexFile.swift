@@ -56,6 +56,8 @@ struct DexMethodInfo {
 struct DexClassInfo {
     let name: String
     let superName: String?
+    /// The interfaces the class implements, which a type check has to see.
+    let interfaces: [String]
     let accessFlags: UInt32
     let methods: [DexMethodInfo]
 
@@ -223,6 +225,7 @@ struct DexFile {
             let classIndex = Int(reader.u32(base))
             let accessFlags = reader.u32(base + 4)
             let superIndex = reader.u32(base + 8)
+            let interfacesOffset = Int(reader.u32(base + 12))
             let classDataOffset = Int(reader.u32(base + 24))
 
             let name = classIndex < descriptors.count
@@ -232,6 +235,20 @@ struct DexFile {
             let superName: String? = (superIndex == 0xFFFF_FFFF || Int(superIndex) >= descriptors.count)
                 ? nil
                 : Self.className(from: descriptors[Int(superIndex)])
+
+            // The interfaces the class implements, from its type list.
+            var interfaces: [String] = []
+            if interfacesOffset > 0, interfacesOffset + 4 <= reader.count {
+                let interfaceCount = Int(reader.u32(interfacesOffset))
+                if interfaceCount <= (reader.count - interfacesOffset - 4) / 2 {
+                    for slot in 0..<interfaceCount {
+                        let typeIndex = Int(reader.u16(interfacesOffset + 4 + slot * 2))
+                        if typeIndex < descriptors.count {
+                            interfaces.append(Self.className(from: descriptors[typeIndex]))
+                        }
+                    }
+                }
+            }
 
             var methods: [DexMethodInfo] = []
             if classDataOffset > 0, classDataOffset < reader.count {
@@ -247,6 +264,7 @@ struct DexFile {
                 DexClassInfo(
                     name: name,
                     superName: superName,
+                    interfaces: interfaces,
                     accessFlags: accessFlags,
                     methods: methods
                 )

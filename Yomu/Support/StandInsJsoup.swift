@@ -23,7 +23,6 @@ final class HtmlNode {
         self.tag = tag
         textValue = text
     }
-
     var documentBase: String {
         var node: HtmlNode? = self
         while let current = node {
@@ -39,6 +38,20 @@ final class HtmlNode {
 
     var elementChildren: [HtmlNode] {
         children.filter { $0.textValue == nil }
+    }
+
+    /// A copy of this node and everything under it, for `Element.clone()`.
+    func copied() -> HtmlNode {
+        let node = HtmlNode(tag: tag, text: textValue)
+        node.attributes = attributes
+        node.isData = isData
+        node.baseUri = baseUri
+        node.children = children.map { child in
+            let copy = child.copied()
+            copy.parent = node
+            return copy
+        }
+        return node
     }
 
     /// The text of this node and everything under it, whitespace collapsed.
@@ -265,6 +278,16 @@ enum HtmlParser {
 
 // MARK: - Selectors
 
+/// A jsoup Evaluator an extension built itself: only the tag test, which is
+/// what a `Evaluator.Tag` asks.
+final class NativeEvaluator {
+    let tag: String
+
+    init(tag: String) {
+        self.tag = tag
+    }
+}
+
 enum CssSelector {
     struct Step {
         let compound: String
@@ -351,6 +374,14 @@ enum CssSelector {
 
     static func first(_ root: HtmlNode, _ selector: String) -> HtmlNode? {
         select(root, selector).first
+    }
+
+    /// Whether this element itself — not its children — is picked by the selector.
+    static func matches(_ node: HtmlNode, _ selector: String) -> Bool {
+        let groups = groups(selector)
+        return groups.contains { group in
+            matches(node: node, steps: group, index: group.count - 1)
+        }
     }
 
     private static func walk(_ node: HtmlNode, _ body: (HtmlNode) -> Void) {
@@ -494,16 +525,25 @@ enum CssSelector {
             if let range = attribute.range(of: symbol) {
                 let name = String(attribute[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
                 var value = String(attribute[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if value.hasPrefix("\"") , value.hasSuffix("\"") , value.count >= 2 {
+                // A trailing `i` asks for a case-insensitive match, as jsoup reads it.
+                var insensitive = false
+                if value.hasSuffix(" i") || value.hasSuffix(" I") {
+                    insensitive = true
+                    value = String(value.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                }
+                if value.count >= 2,
+                   (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
                     value = String(value.dropFirst().dropLast())
                 }
                 guard let actual = node.attribute(name) else { return symbol == "!=" }
+                let lhs = insensitive ? actual.lowercased() : actual
+                let rhs = insensitive ? value.lowercased() : value
                 switch symbol {
-                case "=": return actual == value
-                case "!=": return actual != value
-                case "^=": return actual.hasPrefix(value)
-                case "$=": return actual.hasSuffix(value)
-                case "*=": return actual.contains(value)
+                case "=": return lhs == rhs
+                case "!=": return lhs != rhs
+                case "^=": return lhs.hasPrefix(rhs)
+                case "$=": return lhs.hasSuffix(rhs)
+                case "*=": return lhs.contains(rhs)
                 default:
                     // jsoup reads ~= as a regular expression, not CSS's word match.
                     // Extensions rely on that to find e.g. "scroll" inside a script blob.
@@ -553,6 +593,15 @@ enum CssSelector {
         case "eq":
             guard let argument, let index = Int(argument) else { return false }
             return node.parent?.elementChildren.enumerated().contains { $0.offset == index && $0.element === node } ?? false
+        case "matches", "matchesown", "matcheswholetext", "matcheswholeowntext":
+            guard let argument else { return false }
+            let own = name.hasSuffix("owntext") || name == "matchesown"
+            let text = own ? node.ownText : node.text
+            guard let expression = try? NSRegularExpression(pattern: argument) else { return false }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            guard let match = expression.firstMatch(in: text, range: range) else { return false }
+            if name.hasPrefix("matcheswhole") { return match.range == range }
+            return true
         default:
             return true
         }
@@ -605,6 +654,13 @@ extension VirtualMachine {
             }
             return .void
         }
+        register("org.jsoup.select.Evaluator$Tag.<init>(Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else {
+                throw InterpreterError.nullReference("Evaluator.Tag.<init>")
+            }
+            vm.foreign[vm.handle(args, 0)] = NativeEvaluator(tag: vm.text(args, 1))
+            return .void
+        }
 
         for owner in ["org.jsoup.nodes.Element", "org.jsoup.nodes.Document"] {
             register("\(owner).attr(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
@@ -643,6 +699,23 @@ extension VirtualMachine {
                 guard let parent = node.parent, parent.tag != "#document" else { return .object(0) }
                 return .object(vm.allocateForeign("org.jsoup.nodes.Element", parent))
             }
+            register("\(owner).clone()Lorg/jsoup/nodes/Element;") { vm, args in
+                let node = try vm.node(args, 0, "Element.clone")
+                return .object(vm.allocateForeign("org.jsoup.nodes.Element", node.copied()))
+            }
+            register("\(owner).closest(Ljava/lang/String;)Lorg/jsoup/nodes/Element;") { vm, args in
+                let node = try vm.node(args, 0, "Element.closest")
+                let selector = vm.text(args, 1)
+                // The nearest ancestor, this element first, that the selector picks.
+                var current: HtmlNode? = node
+                while let candidate = current {
+                    if candidate.textValue == nil, CssSelector.matches(candidate, selector) {
+                        return .object(vm.allocateForeign("org.jsoup.nodes.Element", candidate))
+                    }
+                    current = candidate.parent
+                }
+                return .object(0)
+            }
             register("\(owner).html()Ljava/lang/String;") { vm, args in
                 .object(vm.stringHandle(try vm.node(args, 0, "Element.html").innerHTML))
             }
@@ -655,6 +728,11 @@ extension VirtualMachine {
             register("\(owner).className()Ljava/lang/String;") { vm, args in
                 let node = try vm.node(args, 0, "Element.className")
                 return .object(vm.stringHandle(node.attribute("class") ?? ""))
+            }
+            register("\(owner).classNames()Ljava/util/Set;") { vm, args in
+                let node = try vm.node(args, 0, "Element.classNames")
+                let classes = (node.attribute("class") ?? "").split(separator: " ").map { vm.stringHandle(String($0)) }
+                return .object(vm.listHandle(classes, className: "java.util.LinkedHashSet"))
             }
             register("\(owner).hasClass(Ljava/lang/String;)Z") { vm, args in
                 let node = try vm.node(args, 0, "Element.hasClass")
@@ -674,6 +752,18 @@ extension VirtualMachine {
             }
             register("\(owner).childrenSize()I") { vm, args in
                 .int(Int32(try vm.node(args, 0, "Element.childrenSize").elementChildren.count))
+            }
+            register("\(owner).textNodes()Ljava/util/List;") { vm, args in
+                let node = try vm.node(args, 0, "Element.textNodes")
+                let texts = node.children
+                    .filter { $0.textValue != nil }
+                    .map { vm.allocateForeign("org.jsoup.nodes.TextNode", $0) }
+                return .object(vm.listHandle(texts))
+            }
+            register("\(owner).is(Lorg/jsoup/select/Evaluator;)Z") { vm, args in
+                let node = try vm.node(args, 0, "Element.is")
+                guard let evaluator = vm.payload(at: vm.handle(args, 1), as: NativeEvaluator.self) else { return .int(0) }
+                return .int(node.tag.lowercased() == evaluator.tag.lowercased() ? 1 : 0)
             }
             register("\(owner).child(I)Lorg/jsoup/nodes/Element;") { vm, args in
                 let children = try vm.node(args, 0, "Element.child").elementChildren
@@ -957,6 +1047,51 @@ extension VirtualMachine {
         }
         register("org.jsoup.parser.Parser.unescapeEntities(Ljava/lang/String;Z)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(HtmlParser.decodeEntities(vm.text(args, 0))))
+        }
+        register("org.jsoup.nodes.Entities.unescape(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(HtmlParser.decodeEntities(vm.text(args, 0))))
+        }
+        register("org.jsoup.select.Elements.remove()Lorg/jsoup/select/Elements;") { vm, args in
+            let list = try vm.list(args, 0, "Elements.remove")
+            for item in list.items {
+                if let node = vm.payload(at: item, as: HtmlNode.self), let parent = node.parent {
+                    parent.children.removeAll { $0 === node }
+                }
+            }
+            return .object(vm.handle(args, 0))
+        }
+        for owner in ["org.jsoup.nodes.TextNode", "org.jsoup.nodes.Element", "org.jsoup.nodes.Node"] {
+            register("\(owner).nextElementSibling()Lorg/jsoup/nodes/Element;") { vm, args in
+                guard let node = vm.payload(at: vm.handle(args, 0), as: HtmlNode.self),
+                      let parent = node.parent,
+                      let index = parent.children.firstIndex(where: { $0 === node })
+                else { return .object(0) }
+                for sibling in parent.children[(index + 1)...] where sibling.textValue == nil {
+                    return .object(vm.allocateForeign("org.jsoup.nodes.Element", sibling))
+                }
+                return .object(0)
+            }
+            register("\(owner).previousElementSibling()Lorg/jsoup/nodes/Element;") { vm, args in
+                guard let node = vm.payload(at: vm.handle(args, 0), as: HtmlNode.self),
+                      let parent = node.parent,
+                      let index = parent.children.firstIndex(where: { $0 === node })
+                else { return .object(0) }
+                for sibling in parent.children[..<index].reversed() where sibling.textValue == nil {
+                    return .object(vm.allocateForeign("org.jsoup.nodes.Element", sibling))
+                }
+                return .object(0)
+            }
+        }
+            register("org.jsoup.nodes.Element.select(Lorg/jsoup/select/Evaluator;)Lorg/jsoup/select/Elements;") { vm, args in
+            let node = try vm.node(args, 0, "Element.select")
+            guard let evaluator = vm.payload(at: vm.handle(args, 1), as: NativeEvaluator.self) else {
+                return .object(vm.listHandle([], className: "org.jsoup.select.Elements"))
+            }
+            let matches = CssSelector.select(node, evaluator.tag)
+            return .object(vm.listHandle(
+                matches.map { vm.allocateForeign("org.jsoup.nodes.Element", $0) },
+                className: "org.jsoup.select.Elements"
+            ))
         }
         for owner in ["org.jsoup.nodes.Element", "org.jsoup.nodes.Document"] {
             register("\(owner).wholeText()Ljava/lang/String;") { vm, args in
