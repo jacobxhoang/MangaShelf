@@ -15,11 +15,11 @@ history, backup, categories and migration.
 | Chapter list: sort, filter, read marks | Newest/oldest, all/unread/downloaded, mark read, mark previous read | `Views/MangaDetailView.swift` |
 | Reader: paged LTR/RTL, webtoon, double page, zoom | All four, with tap zones, double-tap zoom and preloading | `Views/ReaderView.swift` |
 | Reader: next chapter at the end | Yes, in the same reader; says when it was the last | `Views/ReaderView.swift` |
-| Reader: keep screen on, page numbers | Both, under More → Reader | `Views/MoreView.swift` |
+| Reader: keep screen on, page numbers | Both, plus the background colour, under More → Reader | `Views/MoreView.swift` |
 | Library: sort, filter, categories | Title/recently read/date added; unread/offline; category chips; multi-select to remove or file | `Views/LibraryView.swift`, `Views/CategoriesView.swift` |
 | Updates: check the library for new chapters | Yes, with per-title counts, unread counts and auto-download | `Store/AppStore.swift`, `Views/LibraryView.swift` |
 | History | Yes, newest first, with the page reached | `Views/HistoryView.swift` |
-| Downloads for offline reading | Chapters and whole unread lists | `Sources/DownloadStore.swift`, `Views/DownloadsView.swift` |
+| Downloads for offline reading | Chapters and whole unread lists; remove read chapters or everything | `Sources/DownloadStore.swift`, `Views/DownloadsView.swift` |
 | Backup and restore | One JSON file with the library, progress, marks, settings, history, categories | `Views/BackupView.swift` |
 | Migrate a title to another source | Yes; read marks and place come back by chapter number | `Views/MigrateView.swift` |
 | Extensions: install, update, remove | Repositories, updates per extension, update all | `Views/ExtensionsView.swift`, `Views/RepositoryView.swift` |
