@@ -1,0 +1,515 @@
+//
+//  LibraryView.swift
+//  Yomu
+//
+
+import SwiftUI
+
+struct LibraryView: View {
+    @Environment(AppStore.self) private var store
+
+    @State private var query = ""
+    @State private var section: LibrarySection = .shelf
+    @State private var reading: ReadingRequest?
+    @State private var selectedCategory: String?
+    @State private var showsCategories = false
+    /// Titles picked in selection mode, by manga id.
+    @State private var selection: Set<String> = []
+    @State private var isSelecting = false
+    @State private var filingSelection: Set<String>?
+
+    /// Title names are compared the way Finder does, which is slow on a long shelf: the list is
+    /// sorted when the library or the order changes, not on every redraw.
+    @State private var sorted: [LibraryEntry] = []
+
+    private func resort() {
+        let order = store.settings.librarySort
+        sorted = store.library.sorted { left, right in
+            switch order {
+            case .title:
+                return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
+            case .recentlyRead:
+                let leftDate = store.readingProgress(for: left.manga)?.updated ?? left.dateAdded
+                let rightDate = store.readingProgress(for: right.manga)?.updated ?? right.dateAdded
+                return leftDate > rightDate
+            case .dateAdded:
+                return left.dateAdded > right.dateAdded
+            }
+        }
+    }
+
+    private var entries: [LibraryEntry] {
+        // Before the first sort has run (the first frame), the library is shown as it stands.
+        let base = sorted.isEmpty ? store.library : sorted
+
+        // One pass over the downloads, not one per title, when the offline filter is on.
+        let offline = store.settings.libraryFilter == .offline
+            ? Set(store.downloads.entries.map(\.mangaID))
+            : []
+
+        let filtered = base.filter { entry in
+            if let selectedCategory, !entry.categoryIDs.contains(selectedCategory) { return false }
+
+            switch store.settings.libraryFilter {
+            case .all:
+                return true
+            case .unread:
+                return (entry.unreadCount ?? 0) > 0
+            case .offline:
+                return offline.contains(entry.manga.id)
+            }
+        }
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return filtered }
+
+        return filtered.filter { entry in
+            let manga = entry.manga
+            return manga.title.localizedCaseInsensitiveContains(trimmed)
+                || manga.author.localizedCaseInsensitiveContains(trimmed)
+                || manga.artist.localizedCaseInsensitiveContains(trimmed)
+                || manga.genres.contains { $0.localizedCaseInsensitiveContains(trimmed) }
+        }
+    }
+
+    /// The titles with something new, newest chapter first.
+    private var updatedEntries: [LibraryEntry] {
+        store.library
+            .filter { !store.newChapters(for: $0.manga).isEmpty }
+            .sorted { left, right in
+                let leftDate = store.newChapters(for: left.manga).first?.dateUpload ?? .distantPast
+                let rightDate = store.newChapters(for: right.manga).first?.dateUpload ?? .distantPast
+                return leftDate > rightDate
+            }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Section", selection: $section) {
+                    Text("Library").tag(LibrarySection.shelf)
+                    Text(updatesLabel).tag(LibrarySection.updates)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, Space.edge)
+                .padding(.top, Space.snug)
+
+                if section == .shelf {
+                    CategoryBar(selection: $selectedCategory) {
+                        showsCategories = true
+                    }
+
+                    shelf
+                } else {
+                    updates
+                }
+            }
+            .navigationTitle(isSelecting ? "\(selection.count) selected" : "Library")
+            .searchable(text: $query, prompt: "Search library")
+            .toolbar {
+                if isSelecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") {
+                            isSelecting = false
+                            selection = []
+                        }
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(selection.count == entries.count ? "Clear" : "Select all") {
+                            if selection.count == entries.count {
+                                selection = []
+                            } else {
+                                selection = Set(entries.map(\.id))
+                            }
+                        }
+                    }
+
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button {
+                            filingSelection = selection
+                        } label: {
+                            Label("Categories", systemImage: "square.stack")
+                        }
+                        .disabled(selection.isEmpty)
+
+                        Spacer()
+
+                        Button(role: .destructive) {
+                            removeSelection()
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                        .disabled(selection.isEmpty)
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task {
+                                await store.checkForUpdates()
+                                if store.newChapterCount > 0 { section = .updates }
+                            }
+                        } label: {
+                            if store.isCheckingUpdates {
+                                ProgressView()
+                            } else {
+                                Label("Check for new chapters", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                        }
+                        .disabled(store.isCheckingUpdates || store.library.isEmpty)
+                    }
+
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Sort", selection: librarySort) {
+                                ForEach(LibrarySort.allCases) { sort in
+                                    Text(sort.title).tag(sort)
+                                }
+                            }
+
+                            Picker("Show", selection: libraryFilter) {
+                                ForEach(LibraryFilter.allCases) { filter in
+                                    Text(filter.title).tag(filter)
+                                }
+                            }
+
+                            Divider()
+
+                            Button("Select titles", systemImage: "checkmark.circle") {
+                                isSelecting = true
+                                selection = []
+                            }
+                            .disabled(section == .updates)
+                        } label: {
+                            Label(
+                                "Sort and filter",
+                                systemImage: store.settings.libraryFilter == .all
+                                    ? "line.3.horizontal.decrease.circle"
+                                    : "line.3.horizontal.decrease.circle.fill"
+                            )
+                        }
+                        .disabled(section == .updates)
+                    }
+                }
+            }
+            .navigationDestination(for: Manga.self) { manga in
+                MangaDetailView(manga: manga)
+            }
+            .task { resort() }
+            .onChange(of: store.library) { resort() }
+            .onChange(of: store.settings.librarySort) { resort() }
+            .onChange(of: store.selectedTab) { _, tab in
+                // Back on the shelf: the order may follow what was read last.
+                if tab == .library { resort() }
+            }
+            .navigationDestination(isPresented: $showsCategories) {
+                CategoriesView()
+            }
+            .onChange(of: store.categories) { _, categories in
+                // A category that has been deleted should not stay the shelf being shown.
+                if let selectedCategory, !categories.contains(where: { $0.id == selectedCategory }) {
+                    self.selectedCategory = nil
+                }
+            }
+            .fullScreenCover(item: $reading) { request in
+                ReaderView(manga: request.manga, chapter: request.chapter)
+            }
+            .sheet(item: Binding(
+                get: { filingSelection.map(SelectionBox.init) },
+                set: { newValue in filingSelection = newValue?.ids }
+            )) { box in
+                CategoryPickerView(mangas: selectedMangas(ids: box.ids))
+            }
+        }
+    }
+
+    private var selectedMangas: [Manga] {
+        store.library.map(\.manga).filter { selection.contains($0.id) }
+    }
+
+    private func selectedMangas(ids: Set<String>) -> [Manga] {
+        store.library.map(\.manga).filter { ids.contains($0.id) }
+    }
+
+    private func removeSelection() {
+        for manga in selectedMangas {
+            store.removeFromLibrary(manga)
+        }
+        selection = []
+        isSelecting = false
+    }
+
+    private func toggleSelection(_ id: String) {
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
+        }
+    }
+
+    private var updatesLabel: String {
+        let count = store.newChapterCount
+        return count == 0 ? "Updates" : "Updates \(count)"
+    }
+
+    private var librarySort: Binding<LibrarySort> {
+        Binding(
+            get: { store.settings.librarySort },
+            set: { value in
+                store.settings.librarySort = value
+                store.save()
+            }
+        )
+    }
+
+    private var libraryFilter: Binding<LibraryFilter> {
+        Binding(
+            get: { store.settings.libraryFilter },
+            set: { value in
+                store.settings.libraryFilter = value
+                store.save()
+            }
+        )
+    }
+
+    // MARK: - Shelf
+
+    @ViewBuilder
+    private var shelf: some View {
+        if store.library.isEmpty {
+            emptyState
+        } else if entries.isEmpty {
+            filteredEmptyState
+        } else {
+            MangaGrid {
+                ForEach(entries) { entry in
+                    if isSelecting {
+                        Button {
+                            toggleSelection(entry.manga.id)
+                        } label: {
+                            LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
+                        }
+                        .buttonStyle(PressedButtonStyle())
+                    } else {
+                        NavigationLink(value: entry.manga) {
+                            LibraryCell(entry: entry, isSelected: false)
+                        }
+                        .buttonStyle(PressedButtonStyle())
+                        .contextMenu {
+                            Button("Select titles", systemImage: "checkmark.circle") {
+                                isSelecting = true
+                                selection = [entry.manga.id]
+                            }
+                            Button("Remove from library", systemImage: "trash", role: .destructive) {
+                                store.removeFromLibrary(entry.manga)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A filter or a search that leaves nothing: say which, and offer the way back.
+    private var filteredEmptyState: some View {
+        ContentUnavailableView {
+            Label(
+                store.settings.libraryFilter == .all
+                    ? (selectedCategory == nil ? "Nothing matches" : "This category is empty")
+                    : "Nothing here",
+                systemImage: "line.3.horizontal.decrease.circle"
+            )
+        } description: {
+            if let selectedCategory,
+               let category = store.categories.first(where: { $0.id == selectedCategory }) {
+                Text("No title is filed under “\(category.name)” with this filter. Pick titles and file them from the Categories action.")
+            } else if store.settings.libraryFilter == .all {
+                Text("No title matches that search.")
+            } else {
+                Text("No title matches \(store.settings.libraryFilter.title.lowercased()).")
+            }
+        } actions: {
+            if store.settings.libraryFilter != .all {
+                Button("Show all titles") {
+                    store.settings.libraryFilter = .all
+                    store.save()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label("Your library is empty", systemImage: "books.vertical")
+        } description: {
+            Text("Add titles from Browse, or import a folder of images.")
+        } actions: {
+            Button("Browse sources") {
+                store.selectedTab = .browse
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    // MARK: - Updates
+
+    @ViewBuilder
+    private var updates: some View {
+        if store.isCheckingUpdates && store.newChapterCount == 0 {
+            VStack(spacing: Space.snug) {
+                ProgressView()
+                Text("Checking \(store.updateProgress) of \(store.updateTotal)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if updatedEntries.isEmpty {
+            ContentUnavailableView {
+                Label("No new chapters", systemImage: "checkmark.circle")
+            } description: {
+                Text(lastCheckText)
+            } actions: {
+                Button("Check now") {
+                    Task { await store.checkForUpdates() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isCheckingUpdates)
+            }
+        } else {
+            List {
+                if store.isCheckingUpdates {
+                    Section {
+                        HStack(spacing: Space.snug) {
+                            ProgressView()
+                            Text("Checking \(store.updateProgress) of \(store.updateTotal)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                ForEach(updatedEntries) { entry in
+                    Section {
+                        ForEach(store.newChapters(for: entry.manga)) { chapter in
+                            Button {
+                                open(chapter, in: entry.manga)
+                            } label: {
+                                updateRow(chapter, manga: entry.manga)
+                            }
+                            .buttonStyle(PressedButtonStyle())
+                        }
+                    } header: {
+                        Text(entry.manga.title)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+    }
+
+    private func updateRow(_ chapter: Chapter, manga: Manga) -> some View {
+        HStack(spacing: Space.snug) {
+            MangaCover(manga: manga, source: store.source(id: manga.sourceID))
+                .frame(width: 36)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chapter.name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text(chapter.dateUpload.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 0)
+
+            if let scanlator = chapter.scanlator, !scanlator.isEmpty {
+                Text(scanlator)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(chapter.name), \(manga.title)")
+    }
+
+    private var lastCheckText: String {
+        guard let last = store.lastUpdateCheck else {
+            return "Check the library for chapters added since you last looked."
+        }
+        return "Last checked \(last.formatted(date: .abbreviated, time: .shortened))."
+    }
+
+    private func open(_ chapter: Chapter, in manga: Manga) {
+        store.clearUpdate(chapter, for: manga)
+        reading = ReadingRequest(manga: manga, chapter: chapter)
+    }
+}
+
+private enum LibrarySection {
+    case shelf
+    case updates
+}
+
+/// A set of picked titles, for the sheet that files them.
+private struct SelectionBox: Identifiable {
+    let ids: Set<String>
+
+    var id: String { ids.sorted().joined(separator: "|") }
+}
+
+/// A chapter to open in the reader, with the title it belongs to.
+private struct ReadingRequest: Identifiable {
+    let manga: Manga
+    let chapter: Chapter
+
+    var id: String { chapter.id }
+}
+
+private struct LibraryCell: View {
+    let entry: LibraryEntry
+    var isSelected: Bool = false
+
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        MangaGridCell(
+            manga: entry.manga,
+            source: store.source(id: entry.manga.sourceID),
+            subtitle: subtitle
+        )
+        .overlay(alignment: .topTrailing) {
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.accentColor)
+                    .padding(6)
+                    .accessibilityLabel("Selected")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private var subtitle: String? {
+        let newChapters = store.newChapters(for: entry.manga).count
+        if let progress = store.readingProgress(for: entry.manga), progress.totalPages > 0 {
+            let page = "Page \(progress.pageIndex + 1) of \(progress.totalPages)"
+            return newChapters > 0 ? "\(newChapters) new · \(page)" : page
+        }
+        if newChapters > 0 {
+            return newChapters == 1 ? "1 new chapter" : "\(newChapters) new chapters"
+        }
+        return entry.manga.status.title
+    }
+}

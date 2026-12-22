@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds an unsigned IPA of MangaShelf with the Nobu runtime inside: the Java VM's static
+# Builds an unsigned IPA of Yomu with the Nobu runtime inside: the Java VM's static
 # libraries linked into the app (the xcconfig says which), and Runtime/ copied into the app
 # bundle (java-home.aar, unpacked on first launch, and the extension host's JARs in app/).
 # Based on Nobuyomi's .github/scripts/build_unsigned_ipa.sh (Shojoian/Nobu, MPL-2.0).
@@ -9,19 +9,19 @@
 # Needs RUNTIME_XCCONFIG (links the static libraries) and RUNTIME_DIR (what goes in Runtime/).
 set -euo pipefail
 
-PROJECT="${PROJECT:-MangaShelf.xcodeproj}"
-SCHEME="${SCHEME:-MangaShelf}"
+PROJECT="${PROJECT:-Yomu.xcodeproj}"
+SCHEME="${SCHEME:-Yomu}"
 CONFIGURATION="${CONFIGURATION:-Release}"
 OUTPUT_DIR="${1:-build/ipa}"
 RUNTIME_XCCONFIG="${RUNTIME_XCCONFIG:?the xcconfig that links the runtime}"
 RUNTIME_DIR="${RUNTIME_DIR:?the Runtime folder: java-home.aar and app/*.jar}"
-APP_NAME="MangaShelf"
+APP_NAME="Yomu"
 IPA_PATH="$OUTPUT_DIR/${APP_NAME}-unsigned.ipa"
 ARCHIVE_PATH="$OUTPUT_DIR/${SCHEME}.xcarchive"
 STAGING_DIR="$OUTPUT_DIR/staging"
 
 if [[ ! -f "$PROJECT/project.pbxproj" ]]; then
-  echo "Run this script from the MangaShelf repository root." >&2
+  echo "Run this script from the app's repository root." >&2
   exit 1
 fi
 
@@ -54,7 +54,7 @@ fi
 cp -R "$APP_PATH" "$STAGING_DIR/Payload/${APP_NAME}.app"
 PACKAGED_APP="$STAGING_DIR/Payload/${APP_NAME}.app"
 
-# MangaShelf.app/Runtime: java-home.aar (unpacked on first launch) and the host's JARs in app/.
+# Yomu.app/Runtime: java-home.aar (unpacked on first launch) and the host's JARs in app/.
 # The VM finds its natives with dlsym, so they must stay exported.
 mkdir -p "$PACKAGED_APP/Runtime"
 cp -R "$RUNTIME_DIR/." "$PACKAGED_APP/Runtime/"

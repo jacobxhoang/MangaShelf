@@ -1,4 +1,4 @@
-# Where MangaShelf stands against Mihon
+# Where Yomu stands against Mihon
 
 What the app does, what it deliberately does not, and where each piece lives. Written after
 the parity pass that added a title's details, global search, source filters, library updates,
@@ -6,7 +6,7 @@ history, backup, categories and migration.
 
 ## Reading
 
-| Mihon | MangaShelf | Where |
+| Mihon | Yomu | Where |
 | --- | --- | --- |
 | Browse a source: popular, latest | Both, with a Popular / Latest switch | `Views/BrowseView.swift` |
 | Search inside a source | Yes, with the source's own filters | `Views/FilterSheet.swift`, `Models/SourceFilter.swift` |

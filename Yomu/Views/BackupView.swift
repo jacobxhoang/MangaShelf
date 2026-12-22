@@ -1,0 +1,183 @@
+//
+//  BackupView.swift
+//  Yomu
+//
+//  The library and everything around it as one file, and back again.
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct BackupView: View {
+    @Environment(AppStore.self) private var store
+
+    @State private var document = BackupDocument(data: Data())
+    @State private var isExporting = false
+    @State private var isImporting = false
+    @State private var pendingRestore: Data?
+    @State private var errorMessage: String?
+    @State private var note: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Text("A backup holds your library, reading progress and read marks, and settings.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Button {
+                    export()
+                } label: {
+                    Label("Export backup", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+
+            Section {
+                Button {
+                    isImporting = true
+                } label: {
+                    LabeledContent {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    } label: {
+                        Label("Restore from a backup", systemImage: "square.and.arrow.down")
+                    }
+                }
+                .foregroundStyle(.primary)
+            } footer: {
+                Text(caption)
+            }
+
+            if let note {
+                Section {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Backup")
+        .navigationBarTitleDisplayMode(.inline)
+        .fileExporter(
+            isPresented: $isExporting,
+            document: document,
+            contentType: .json,
+            defaultFilename: filename
+        ) { result in
+            switch result {
+            case .success:
+                store.markBackedUp()
+                note = "Backup saved."
+                errorMessage = nil
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+                if let data = try? Data(contentsOf: url) {
+                    pendingRestore = data
+                } else {
+                    errorMessage = "That file could not be read."
+                }
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
+        }
+        .confirmationDialog(
+            "Replace what is here with the backup?",
+            isPresented: Binding(
+                get: { pendingRestore != nil },
+                set: { newValue in if !newValue { pendingRestore = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Restore backup", role: .destructive) {
+                restore()
+            }
+            Button("Cancel", role: .cancel) { pendingRestore = nil }
+        } message: {
+            Text("The library, reading progress and settings in the file replace the ones here. Downloads and extensions stay.")
+        }
+        .alert(
+            "Backup",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { newValue in if !newValue { errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private var caption: String {
+        guard let last = store.lastBackup else {
+            return "No backup has been made yet."
+        }
+        return "Last backup \(last.formatted(date: .abbreviated, time: .shortened))."
+    }
+
+    private var filename: String {
+        "Yomu " + Date().formatted(date: .numeric, time: .omitted)
+            .replacingOccurrences(of: "/", with: "-")
+    }
+
+    private func export() {
+        do {
+            document = BackupDocument(data: try store.backupData())
+            isExporting = true
+        } catch {
+            errorMessage = "The backup could not be written: \(error.localizedDescription)"
+        }
+    }
+
+    private func restore() {
+        guard let data = pendingRestore else { return }
+        pendingRestore = nil
+
+        do {
+            try store.restore(from: data)
+            note = "Backup restored."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+/// The backup file as the exporter sees it: plain JSON.
+struct BackupDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}

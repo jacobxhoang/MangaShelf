@@ -25,7 +25,7 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
   ships `Runtime/java-home.aar` (an Apple Archive of ~12,000 files, unpacked on first launch)
   plus `Runtime/app/*.jar`.
 
-## What MangaShelf does now
+## What Yomu does now
 
 - **The host is wired**: `Sources/NobuRuntimeSource.swift` turns the host's answers (`Dto.kt`)
   into the app's sources, and every call goes through `ExtensionRuntime.shared.call`. A source
@@ -45,7 +45,7 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
 1. **Build pipeline** — done: `.github/workflows/nobu-runtime.yml` builds the JVM (`jvm`) and
    the host JARs (`host`) with Nobuyomi's recipe, pinned to a reviewed commit (source:
    `.github/ios/`, `ExtensionHost/` from Nobu, MPL-2.0, notice kept).
-2. **Port the runtime** — done: copied from Nobu into `MangaShelf/ExtensionRuntime/` (with a
+2. **Port the runtime** — done: copied from Nobu into `Yomu/ExtensionRuntime/` (with a
    small logging shim in place of Nobu's app logger): `ExtensionRuntime.swift`, `NobuJVM.c/.h`,
    `NobuHostServices.c/.h`, `NobuImageServices.c`, `JNI/jni.h`, `HostWebViews.swift`,
    `HostTls.swift`, `CloudflareSolver.swift`, `CloudflarePrompt.swift`, `HostPageScripts.swift`,
@@ -58,7 +58,7 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
    `host-jars`, packs `lib/` into `Runtime/java-home.aar`, writes the xcconfig that links
    `static/*.a` (`-force_load`, `-export_dynamic`, `STRIP_STYLE=non-global`,
    `DEAD_CODE_STRIPPING=NO`), runs `.github/ios/build-ipa.sh` and uploads
-   `MangaShelf-unsigned.ipa`. Push this repo to GitHub, run the **Nobu runtime** workflow by
+   `Yomu-unsigned.ipa`. Push this repo to GitHub, run the **Nobu runtime** workflow by
    hand (workflow_dispatch), then install the IPA from the run's artifacts (TrollStore or
    your own signing). The simulator build (Run) stays without the runtime.
 5. **Scrap** — remove the Dalvik interpreter and stand-ins (`Support/`), the interpreter
