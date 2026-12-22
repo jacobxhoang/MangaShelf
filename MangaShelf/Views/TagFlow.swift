@@ -82,7 +82,7 @@ struct TagChip: View {
     var body: some View {
         if let action {
             Button(action: action) { label }
-                .buttonStyle(.plain)
+                .buttonStyle(PressedButtonStyle())
                 .accessibilityLabel("Search \(title)")
         } else {
             label

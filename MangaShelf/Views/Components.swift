@@ -66,3 +66,89 @@ struct MangaGridCell: View {
         }
     }
 }
+
+/// A button with no chrome that still dims and eases in while pressed: a plain button gives no
+/// feedback at all, and a tap should answer within the moment it lands.
+struct PressedButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.65 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Cover-shaped placeholders while a catalogue loads: the space a cover will take is held from
+/// the start, so nothing jumps when the titles arrive.
+struct CoverPlaceholders: View {
+    var count = 9
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dimmed = false
+
+    var body: some View {
+        MangaGrid {
+            ForEach(0..<count, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.secondary.opacity(0.12))
+                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            }
+        }
+        .opacity(dimmed ? 0.5 : 1)
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+            value: dimmed
+        )
+        .onAppear {
+            if !reduceMotion { dimmed = true }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Chapter-shaped placeholder rows while a title's chapter list loads.
+struct ChapterPlaceholders: View {
+    var count = 6
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dimmed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(Color.secondary.opacity(0.12))
+                        .frame(width: 30, height: 30)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Capsule()
+                            .fill(Color.secondary.opacity(0.12))
+                            .frame(width: 180, height: 12)
+                        Capsule()
+                            .fill(Color.secondary.opacity(0.1))
+                            .frame(width: 110, height: 10)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 12)
+
+                if index < count - 1 {
+                    Divider()
+                }
+            }
+        }
+        .opacity(dimmed ? 0.5 : 1)
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+            value: dimmed
+        )
+        .onAppear {
+            if !reduceMotion { dimmed = true }
+        }
+        .accessibilityHidden(true)
+    }
+}

@@ -290,12 +290,12 @@ struct LibraryView: View {
                         } label: {
                             LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedButtonStyle())
                     } else {
                         NavigationLink(value: entry.manga) {
                             LibraryCell(entry: entry, isSelected: false)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressedButtonStyle())
                         .contextMenu {
                             Button("Select titles", systemImage: "checkmark.circle") {
                                 isSelecting = true
@@ -398,7 +398,7 @@ struct LibraryView: View {
                             } label: {
                                 updateRow(chapter, manga: entry.manga)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedButtonStyle())
                         }
                     } header: {
                         Text(entry.manga.title)

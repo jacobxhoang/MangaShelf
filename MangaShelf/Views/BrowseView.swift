@@ -367,39 +367,36 @@ struct SourceBrowserView: View {
     @ViewBuilder
     private var mangaGrid: some View {
         if mangas.isEmpty {
-            emptyState
+            if isLoading {
+                CoverPlaceholders()
+            } else {
+                emptyState
+            }
         } else {
             MangaGrid {
                 ForEach(mangas) { manga in
                     NavigationLink(value: manga) {
                         MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedButtonStyle())
                 }
             }
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            if isLoading {
-                ProgressView()
-            } else {
-                ContentUnavailableView {
-                    Label("Nothing here yet", systemImage: "tray")
-                } description: {
-                    Text(sourceID == store.localSource.id
-                         ? "Import a folder of images or a .cbz archive from the Files app."
-                         : "No titles match this search.")
-                } actions: {
-                    if sourceID == store.localSource.id {
-                        Button("Import files") { isImporting = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
+        ContentUnavailableView {
+            Label("Nothing here yet", systemImage: "tray")
+        } description: {
+            Text(sourceID == store.localSource.id
+                 ? "Import a folder of images or a .cbz archive from the Files app."
+                 : "No titles match this search.")
+        } actions: {
+            if sourceID == store.localSource.id {
+                Button("Import files") { isImporting = true }
+                    .buttonStyle(.borderedProminent)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 320)
     }
 
     private func load() async {
@@ -500,18 +497,16 @@ struct SubSourceBrowserView: View {
     var body: some View {
         Group {
             if mangas.isEmpty {
-                VStack {
-                    if isLoading {
-                        ProgressView()
-                    } else {
-                        ContentUnavailableView {
-                            Label("Nothing found", systemImage: "magnifyingglass")
-                        } description: {
-                            Text("This source returned no titles for that search.")
-                        }
+                if isLoading {
+                    CoverPlaceholders()
+                } else {
+                    ContentUnavailableView {
+                        Label("Nothing found", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("This source returned no titles for that search.")
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 0) {
                     if supportsLatest {
@@ -530,7 +525,7 @@ struct SubSourceBrowserView: View {
                             NavigationLink(value: manga) {
                                 MangaGridCell(manga: manga, source: source, subtitle: manga.status.title)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressedButtonStyle())
                         }
                     }
                     // A reload keeps the titles on screen and says it is working.

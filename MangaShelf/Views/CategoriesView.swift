@@ -48,7 +48,7 @@ struct CategoryBar: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressedButtonStyle())
                 .accessibilityLabel("Manage categories")
             }
             .padding(.horizontal, Space.edge)
@@ -80,7 +80,7 @@ struct CategoryBar: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressedButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(count) titles")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])

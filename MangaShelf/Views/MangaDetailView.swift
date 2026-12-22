@@ -201,7 +201,7 @@ struct MangaDetailView: View {
                     Task { await loadDetails() }
                 }
                 .font(.footnote.weight(.semibold))
-                .buttonStyle(.plain)
+                .buttonStyle(PressedButtonStyle())
                 .foregroundStyle(.tint)
             }
         }
@@ -224,7 +224,7 @@ struct MangaDetailView: View {
                     }
                 }
                 .font(.footnote.weight(.semibold))
-                .buttonStyle(.plain)
+                .buttonStyle(PressedButtonStyle())
                 .foregroundStyle(.tint)
             }
         }
@@ -433,9 +433,9 @@ struct MangaDetailView: View {
 
                 Spacer()
 
-                if isLoading {
+                if isLoading && !chapters.isEmpty {
                     ProgressView()
-                } else {
+                } else if !isLoading {
                     chapterSettings
                 }
             }
@@ -485,45 +485,51 @@ struct MangaDetailView: View {
                     .padding(.vertical, 10)
             }
 
-            // Rows are built as they scroll into view: a long-running title's list stays quick.
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(visible) { chapter in
-                    Button {
-                        reading = chapter
-                    } label: {
-                        chapterRow(chapter)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        if store.isRead(chapter) {
-                            Button("Mark unread", systemImage: "circle") {
-                                store.markUnread(chapter)
+            if isLoading && chapters.isEmpty {
+                // Placeholder rows hold the chapter list's place while the source answers.
+                ChapterPlaceholders(count: 6)
+                    .padding(.top, Space.tight)
+            } else {
+                // Rows are built as they scroll into view: a long-running title's list stays quick.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(visible) { chapter in
+                        Button {
+                            reading = chapter
+                        } label: {
+                            chapterRow(chapter)
+                        }
+                        .buttonStyle(PressedButtonStyle())
+                        .contextMenu {
+                            if store.isRead(chapter) {
+                                Button("Mark unread", systemImage: "circle") {
+                                    store.markUnread(chapter)
+                                }
+                            } else {
+                                Button("Mark read", systemImage: "checkmark.circle") {
+                                    store.markRead(chapter, manga: manga)
+                                }
                             }
-                        } else {
-                            Button("Mark read", systemImage: "checkmark.circle") {
-                                store.markRead(chapter, manga: manga)
+
+                            if store.downloads.state(of: chapter) == .downloaded {
+                                Button("Remove download", systemImage: "trash", role: .destructive) {
+                                    store.downloads.remove(key: chapter.id)
+                                }
+                            } else if store.downloads.canDownload(chapter) {
+                                Button("Download chapter", systemImage: "arrow.down.circle") {
+                                    store.downloads.enqueue(chapter, manga: manga)
+                                }
                             }
+
+                            let earlier = earlierChapters(than: chapter)
+                            Button("Mark previous as read", systemImage: "checkmark.circle") {
+                                store.markAllRead(earlier, manga: manga)
+                            }
+                            .disabled(earlier.isEmpty)
                         }
 
-                        if store.downloads.state(of: chapter) == .downloaded {
-                            Button("Remove download", systemImage: "trash", role: .destructive) {
-                                store.downloads.remove(key: chapter.id)
-                            }
-                        } else if store.downloads.canDownload(chapter) {
-                            Button("Download chapter", systemImage: "arrow.down.circle") {
-                                store.downloads.enqueue(chapter, manga: manga)
-                            }
+                        if chapter.id != visible.last?.id {
+                            Divider()
                         }
-
-                        let earlier = earlierChapters(than: chapter)
-                        Button("Mark previous as read", systemImage: "checkmark.circle") {
-                            store.markAllRead(earlier, manga: manga)
-                        }
-                        .disabled(earlier.isEmpty)
-                    }
-
-                    if chapter.id != visible.last?.id {
-                        Divider()
                     }
                 }
             }

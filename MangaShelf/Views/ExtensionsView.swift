@@ -128,7 +128,7 @@ struct ExtensionsView: View {
                             size: store.extensionStore.sizeDescription(for: item)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedButtonStyle())
                     .contextMenu {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             store.extensionStore.remove(item)

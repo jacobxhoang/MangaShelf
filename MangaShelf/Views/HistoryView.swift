@@ -61,7 +61,7 @@ struct HistoryView: View {
                 } label: {
                     row(entry)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressedButtonStyle())
                 .swipeActions(edge: .trailing) {
                     Button("Remove", systemImage: "trash", role: .destructive) {
                         store.removeFromHistory(entry)
