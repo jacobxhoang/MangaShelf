@@ -118,6 +118,11 @@ struct ReaderView: View {
         }
     }
 
+    /// What sits on the page rather than on a bar: it has to contrast with the background.
+    private var ink: Color {
+        store.settings.readerBackground == .white ? .black : .white
+    }
+
     /// The last spread of the chapter is on screen.
     private var isAtEnd: Bool {
         guard !pages.isEmpty else { return false }
@@ -134,14 +139,14 @@ struct ReaderView: View {
             if isLoading {
                 ProgressView()
                     .controlSize(.large)
-                    .tint(.white)
+                    .tint(ink)
             }
 
             if let errorMessage {
                 VStack(spacing: 14) {
                     Text(errorMessage)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ink)
                     Button("Close") { close() }
                         .buttonStyle(.borderedProminent)
                 }
@@ -266,7 +271,7 @@ struct ReaderView: View {
             if let next = nextChapter {
                 Text("Chapter \(Int(chapter.number)) is done")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
 
                 Button {
                     open(next)
@@ -282,7 +287,7 @@ struct ReaderView: View {
                      ? "End of chapter"
                      : "This was the last chapter")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity)
