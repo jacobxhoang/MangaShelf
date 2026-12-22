@@ -19,6 +19,8 @@ struct RepositoryExtension: Identifiable, Hashable {
     let versionCode: Int
     let sourceCount: Int
     let apkURL: URL?
+    /// The extension's icon on the repository, when it publishes one.
+    let iconURL: URL?
 }
 
 enum RepositoryError: LocalizedError {
@@ -119,13 +121,25 @@ final class ExtensionRepositories {
         guard let url = Bundle.main.url(forResource: "keiyoushi-index", withExtension: "pb"),
               let data = try? Data(contentsOf: url)
         else { return nil }
-        return try? protobufIndex(data: data)
+        // The icons sit beside the repository's indexes: the built-in repository's folder.
+        let base = URL(string: defaultAddress)?.deletingLastPathComponent()
+        return try? protobufIndex(data: data, baseURL: base)
     }
 
     // MARK: - Reading
 
     func extensions(for repository: Repository) -> [RepositoryExtension] {
         entries[repository.id] ?? []
+    }
+
+    /// The icon a repository shows for an extension, for the lists that show what is installed.
+    func iconURL(for packageName: String) -> URL? {
+        for repository in repositories {
+            if let entry = entries[repository.id]?.first(where: { $0.packageName == packageName }) {
+                return entry.iconURL
+            }
+        }
+        return nil
     }
 
     func error(for repository: Repository) -> String? {
@@ -208,7 +222,7 @@ final class ExtensionRepositories {
         // Repositories publish either index.min.json or index.pb — a gzipped
         // protobuf catalogue. Pick the reader by what actually arrived.
         if Gzip.isGzip(data) || isProtobuf(data) {
-            return try protobufIndex(data: data)
+            return try protobufIndex(data: data, baseURL: url.deletingLastPathComponent())
         }
 
         return try jsonIndex(data: data, baseURL: url)
@@ -250,7 +264,9 @@ final class ExtensionRepositories {
                     version: entry.version ?? "",
                     versionCode: entry.code ?? entry.versionCode ?? 0,
                     sourceCount: entry.sources?.count ?? 0,
-                    apkURL: URL(string: entry.apk, relativeTo: base)?.absoluteURL
+                    apkURL: URL(string: entry.apk, relativeTo: base)?.absoluteURL,
+                    // Classic repositories keep each icon beside their indexes, one per package.
+                    iconURL: URL(string: "icon/\(entry.pkg).png", relativeTo: base)?.absoluteURL
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -284,8 +300,9 @@ final class ExtensionRepositories {
         return wireType == 2 && first & 0x80 == 0
     }
 
-    /// Reads an index.pb — a gzipped protobuf catalogue — into its entries.
-    static func protobufIndex(data: Data) throws -> [RepositoryExtension] {
+    /// Reads an index.pb — a gzipped protobuf catalogue — into its entries. An icon or package
+    /// the catalogue names by a path alone is resolved against `baseURL`, the repository folder.
+    static func protobufIndex(data: Data, baseURL: URL? = nil) throws -> [RepositoryExtension] {
         let payload = Gzip.isGzip(data) ? try Gzip.decompress(data) : data
 
         let top: [ProtobufField]
@@ -310,6 +327,15 @@ final class ExtensionRepositories {
                     fields.first { $0.number == number }?.string
                 }
 
+                /// An address the catalogue gives: a full URL as it is, a path beside the
+                /// repository folder when that is known.
+                func resolved(_ value: String?) -> URL? {
+                    guard let value, !value.isEmpty else { return nil }
+                    if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+                    guard let baseURL else { return nil }
+                    return URL(string: value, relativeTo: baseURL)?.absoluteURL
+                }
+
                 guard let packageName = text(CatalogueField.package) else { return nil }
 
                 let name = text(CatalogueField.name) ?? packageName
@@ -319,6 +345,13 @@ final class ExtensionRepositories {
                 let apk = host.first { $0.number == HostField.apk }?.string
                     ?? host.first { $0.number == HostField.jar }?.string
 
+                // The catalogue's own icon, when it names one; otherwise the one repositories
+                // keep beside their indexes.
+                let namedIcon = resolved(host.first { $0.number == HostField.icon }?.string)
+                let conventional = baseURL.flatMap {
+                    URL(string: "icon/\(packageName).png", relativeTo: $0)?.absoluteURL
+                }
+
                 return RepositoryExtension(
                     packageName: packageName,
                     name: name,
@@ -326,7 +359,8 @@ final class ExtensionRepositories {
                     version: text(CatalogueField.version) ?? "",
                     versionCode: fields.first { $0.number == CatalogueField.versionCode }?.integer ?? 0,
                     sourceCount: fields.filter { $0.number == CatalogueField.sources }.count,
-                    apkURL: apk.flatMap { URL(string: $0) }
+                    apkURL: resolved(apk),
+                    iconURL: namedIcon ?? conventional
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

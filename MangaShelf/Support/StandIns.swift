@@ -295,7 +295,8 @@ extension VirtualMachine {
         }
         register("java.lang.StringBuilder.append(Ljava/lang/String;)Ljava/lang/StringBuilder;") { vm, args in
             let builder = try vm.builder(args, 0, "StringBuilder.append")
-            builder.text += vm.string(at: vm.handle(args, 1)) ?? "null"
+            // A handle that isn't a string still answers its own text rather than "null".
+            builder.text += vm.stringValue(of: vm.handle(args, 1))
             return .object(vm.handle(args, 0))
         }
         register("java.lang.StringBuilder.append(Ljava/lang/Object;)Ljava/lang/StringBuilder;") { vm, args in

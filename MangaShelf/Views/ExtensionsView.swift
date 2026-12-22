@@ -80,6 +80,7 @@ struct ExtensionsView: View {
                         ForEach(store.hostInstalled) { item in
                             HostExtensionRow(
                                 item: item,
+                                iconURL: store.extensionRepositories.iconURL(for: item.packageName),
                                 update: store.update(for: item),
                                 isUpdating: updatingPackage == item.packageName
                             ) {
@@ -312,18 +313,14 @@ private struct ExtensionRow: View {
 /// An extension the Nobu host installed: its own code runs on the embedded JVM.
 private struct HostExtensionRow: View {
     let item: NobuInstalled
+    var iconURL: URL?
     var update: (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)?
     var isUpdating: Bool
     var onUpdate: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: "shippingbox")
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 38, height: 38)
-                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            ExtensionIcon(url: iconURL)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)

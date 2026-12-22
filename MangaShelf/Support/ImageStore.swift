@@ -57,6 +57,11 @@ final class ImageStore: @unchecked Sendable {
         return image
     }
 
+    /// A repository's extension icon, for the lists: small, and kept like a cover.
+    func extensionIcon(for url: URL) async -> UIImage? {
+        await remoteImage(url, maxWidth: 120)
+    }
+
     // MARK: - Pages
 
     func pageImage(for page: PageRef, manga: Manga, chapter: Chapter) async -> UIImage {

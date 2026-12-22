@@ -176,20 +176,17 @@ struct RepositoryView: View {
                 .flatMap { store.extensionStore.iconData(for: $0) }
             : nil
 
-        Group {
-            if let data, let image = UIImage(data: data) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "shippingbox")
-                    .font(.footnote)
-                    .foregroundStyle(.tint)
-            }
+        if let data, let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 34, height: 34)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            // The icon the repository publishes, for an entry that isn't installed here yet.
+            ExtensionIcon(url: entry.iconURL, size: 34)
         }
-        .frame(width: 34, height: 34)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func install(_ entry: RepositoryExtension) {

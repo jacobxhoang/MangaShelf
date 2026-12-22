@@ -67,6 +67,39 @@ struct MangaGridCell: View {
     }
 }
 
+/// A repository's extension icon: the picture the repository publishes when it has one, and the
+/// package box when it doesn't (or while it loads).
+struct ExtensionIcon: View {
+    let url: URL?
+    var size: CGFloat = 38
+
+    @State private var image: UIImage?
+
+    private var corner: CGFloat { size >= 34 ? 9 : 8 }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "shippingbox")
+                    .font(size >= 34 ? .title3 : .footnote)
+                    .foregroundStyle(.tint)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: url) {
+            guard let url, image == nil else { return }
+            image = await ImageStore.shared.extensionIcon(for: url)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A button with no chrome that still dims and eases in while pressed: a plain button gives no
 /// feedback at all, and a tap should answer within the moment it lands.
 struct PressedButtonStyle: ButtonStyle {
