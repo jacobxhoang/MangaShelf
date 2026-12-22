@@ -65,3 +65,12 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
    runtime source, and the mock views around them, once the JVM path runs the survey's 12
    extensions like Nobu would.
 6. **JavaScript/TypeScript extensions** (later) — Nobu's `ModuleRuntime/` in JavaScriptCore.
+
+## Tests
+
+`.github/workflows/nobu-runtime.yml` also runs the app's unit tests on every push to `main`
+(job `tests`, on a simulator the runner already has; the app deploys to iOS 26, so it takes
+the newest iOS runtime). The tests pin the rules the parity work rests on: merging a details
+answer without losing what is known, which chapters count as new, an older settings or library
+file still loading, a filter list read from a source, and a backup written and read back.
+
