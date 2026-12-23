@@ -12,6 +12,15 @@ private struct ReaderSpread: Identifiable {
     let pages: [PageRef]
 }
 
+/// One chapter in the webtoon scroll: the chapter and its pages, so the chapter after it
+/// can sit below its last page under a divider naming it.
+private struct WebtoonSection: Identifiable {
+    var chapter: Chapter
+    var pages: [PageRef]
+
+    var id: String { chapter.id }
+}
+
 struct ReaderView: View {
     let manga: Manga
 
@@ -27,6 +36,16 @@ struct ReaderView: View {
     @State private var currentPageID: String?
     @State private var mode: ReadingMode = .pagedLTR
     @State private var doublePage = false
+    /// In webtoon mode, carry on into the next chapter's pages below this one.
+    @State private var webtoonNextChapter = true
+    /// The chapters shown in the webtoon scroll: the one being read first, then any next
+    /// chapter's pages added below it.
+    @State private var webtoonFeed: [WebtoonSection] = []
+    /// Bumped whenever the feed starts over, so a next chapter still loading does not land
+    /// in a newer chapter's feed.
+    @State private var webtoonFeedGeneration = 0
+    @State private var loadingNextChapterID: String?
+    @State private var failedNextChapterID: String?
     @State private var showChrome = true
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -109,12 +128,15 @@ struct ReaderView: View {
         return index
     }
 
-    /// The chapter after this one by number, when the reader knows the title's chapters.
-    private var nextChapter: Chapter? {
+    /// The chapter after the one given by number, when the reader knows the title's chapters.
+    private func nextChapter(after current: Chapter) -> Chapter? {
         chapters
-            .filter { $0.number > chapter.number + 0.0001 }
+            .filter { $0.number > current.number + 0.0001 }
             .min { $0.number < $1.number }
     }
+
+    /// The chapter after the one being read.
+    private var nextChapter: Chapter? { nextChapter(after: chapter) }
 
     /// The colour behind the page, as the reader settings ask for it.
     private var readerBackground: Color {
@@ -199,10 +221,21 @@ struct ReaderView: View {
         .onChange(of: currentPageID) { _, _ in
             handlePageChange()
         }
-        .onChange(of: mode) { _, _ in
+        .onChange(of: mode) { _, newMode in
             normalizePosition()
+            resetWebtoonFeed()
             preloadUpcoming()
             saveProgress()
+            if newMode == .webtoon {
+                requestNextWebtoonIfNearEnd()
+            }
+        }
+        .onChange(of: webtoonNextChapter) { _, isOn in
+            if isOn {
+                requestNextWebtoonIfNearEnd()
+            } else {
+                resetWebtoonFeed()
+            }
         }
         .onChange(of: doublePage) { _, isOn in
             normalizePosition()
@@ -246,15 +279,22 @@ struct ReaderView: View {
         case .webtoon:
             ScrollView(.vertical) {
                 LazyVStack(spacing: 4) {
-                    ForEach(pages) { page in
-                        WebtoonPageView(manga: manga, chapter: chapter, page: page) {
-                            toggleChrome()
+                    ForEach(Array(webtoonSections.enumerated()), id: \.element.id) { position, section in
+                        if position > 0 {
+                            webtoonDivider(for: section.chapter)
                         }
-                        .id(page.id)
-                        // Scrolling brings a page near: the ones after it start loading now.
-                        .onAppear {
-                            if let index = pages.firstIndex(where: { $0.id == page.id }) {
-                                preloadUpcoming(after: index)
+                        ForEach(section.pages) { page in
+                            WebtoonPageView(
+                                manga: manga,
+                                chapter: section.chapter,
+                                page: page
+                            ) {
+                                toggleChrome()
+                            }
+                            .id(page.id)
+                            // Scrolling brings a page near: the ones after it start loading now.
+                            .onAppear {
+                                webtoonPageAppeared(page, in: section)
                             }
                         }
                     }
@@ -270,8 +310,7 @@ struct ReaderView: View {
             // what comes next is asked for while the finger is still moving.
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.05) { ids in
                 Task { @MainActor in
-                    guard let furthest = pages.lastIndex(where: { ids.contains($0.id) }) else { return }
-                    preloadUpcoming(after: furthest)
+                    webtoonVisiblePagesChanged(ids)
                 }
             }
 
@@ -420,6 +459,7 @@ struct ReaderView: View {
                     }
                     Divider()
                     Toggle("Double page", isOn: $doublePage)
+                    Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
                     Divider()
                     downloadAction
                     Divider()
@@ -571,6 +611,8 @@ struct ReaderView: View {
 
     private func handlePageChange() {
         guard !pages.isEmpty else { return }
+        advanceWebtoonChapterIfNeeded()
+        guard !pages.isEmpty else { return }
         store.updateProgress(
             manga: manga,
             chapter: chapter,
@@ -579,6 +621,188 @@ struct ReaderView: View {
         )
         store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         preloadUpcoming()
+        requestNextWebtoonIfNearEnd()
+    }
+
+    // MARK: - Webtoon: on into the next chapter
+
+    /// What the webtoon scroll shows: the chapter being read first, then any next chapter's
+    /// pages added below it.
+    private var webtoonSections: [WebtoonSection] {
+        if !webtoonFeed.isEmpty { return webtoonFeed }
+        guard !pages.isEmpty else { return [] }
+        return [WebtoonSection(chapter: chapter, pages: pages)]
+    }
+
+    /// Starts the webtoon scroll over for the chapter open now: its pages alone, with the
+    /// next chapter to be added below when the switch allows it.
+    private func resetWebtoonFeed() {
+        webtoonFeedGeneration += 1
+        loadingNextChapterID = nil
+        failedNextChapterID = nil
+        if mode == .webtoon, !pages.isEmpty {
+            webtoonFeed = [WebtoonSection(chapter: chapter, pages: pages)]
+        } else {
+            webtoonFeed = []
+        }
+    }
+
+    /// Names the chapter whose pages follow the last page of the one before.
+    private func webtoonDivider(for next: Chapter) -> some View {
+        HStack(spacing: Space.snug) {
+            Rectangle()
+                .fill(ink.opacity(0.22))
+                .frame(height: 1)
+
+            VStack(spacing: 2) {
+                Text("Chapter \(next.numberText)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ink)
+                if !next.name.isEmpty, next.name != "Chapter \(next.numberText)" {
+                    Text(next.name)
+                        .font(.caption)
+                        .foregroundStyle(ink.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .multilineTextAlignment(.center)
+
+            Rectangle()
+                .fill(ink.opacity(0.22))
+                .frame(height: 1)
+        }
+        .padding(.horizontal, Space.edge)
+        .padding(.vertical, Space.snug)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(next.name.isEmpty ? "Chapter \(next.numberText)" : "Chapter \(next.numberText), \(next.name)")
+    }
+
+    private func webtoonPageAppeared(_ page: PageRef, in section: WebtoonSection) {
+        if section.chapter.id == chapter.id {
+            guard let index = pages.firstIndex(where: { $0.id == page.id }) else { return }
+            preloadUpcoming(after: index)
+            if index >= max(pages.count - 3, 0) {
+                loadNextWebtoonSectionIfNeeded()
+            }
+            return
+        }
+        // The end of the last chapter in the feed comes into view: get the chapter after
+        // it ready too, even before the scroll settles into the one being read.
+        guard webtoonFeed.last?.chapter.id == section.chapter.id,
+              let index = section.pages.firstIndex(where: { $0.id == page.id }),
+              index >= max(section.pages.count - 3, 0)
+        else { return }
+        loadNextWebtoonSectionIfNeeded(after: section.chapter)
+    }
+
+    /// The pages on screen changed: preload ahead in the chapter being read, get the next
+    /// chapter's pages ready near its end, and mark a chapter read once the scroll has
+    /// passed its last page into the next one.
+    private func webtoonVisiblePagesChanged(_ ids: [String]) {
+        guard mode == .webtoon, !ids.isEmpty else { return }
+
+        if let furthest = pages.lastIndex(where: { ids.contains($0.id) }) {
+            preloadUpcoming(after: furthest)
+            if furthest >= max(pages.count - 3, 0) {
+                loadNextWebtoonSectionIfNeeded()
+            }
+        }
+        if let lastSection = webtoonFeed.last,
+           let visible = lastSection.pages.lastIndex(where: { ids.contains($0.id) }),
+           visible >= max(lastSection.pages.count - 3, 0) {
+            loadNextWebtoonSectionIfNeeded(after: lastSection.chapter)
+        }
+
+        guard webtoonNextChapter, !webtoonFeed.isEmpty, !pages.isEmpty, let last = pages.last,
+              !ids.contains(last.id),
+              let activeIndex = webtoonFeed.firstIndex(where: { $0.chapter.id == chapter.id })
+        else { return }
+
+        let later = webtoonFeed.indices.filter { index in
+            index > activeIndex && webtoonFeed[index].pages.contains { ids.contains($0.id) }
+        }
+        guard let passed = later.max() else { return }
+
+        if !store.isRead(chapter) {
+            store.markRead(chapter, manga: manga)
+        }
+        for section in webtoonFeed[(activeIndex + 1)..<passed] where !store.isRead(section.chapter) {
+            store.markRead(section.chapter, manga: manga)
+        }
+    }
+
+    /// Adds the next chapter's pages below the one being read, once the scroll is close to
+    /// its end, when the menu's switch is on and a next chapter exists.
+    private func loadNextWebtoonSectionIfNeeded(after target: Chapter? = nil) {
+        guard mode == .webtoon, webtoonNextChapter, !pages.isEmpty else { return }
+        let from = target ?? chapter
+        guard let next = nextChapter(after: from) else { return }
+        guard !webtoonFeed.contains(where: { $0.chapter.id == next.id }) else { return }
+        guard loadingNextChapterID != next.id, failedNextChapterID != next.id else { return }
+        if let last = webtoonFeed.last, last.chapter.id != from.id { return }
+
+        let generation = webtoonFeedGeneration
+        let manga = self.manga
+        loadingNextChapterID = next.id
+        Task { @MainActor in
+            let loaded: [PageRef]
+            if let downloaded = store.downloads.pages(for: next) {
+                loaded = downloaded
+            } else if let source = store.source(id: manga.sourceID),
+                      let list = try? await source.pages(for: next, in: manga), !list.isEmpty {
+                loaded = list
+            } else {
+                loaded = []
+            }
+
+            if loadingNextChapterID == next.id { loadingNextChapterID = nil }
+            guard generation == webtoonFeedGeneration,
+                  mode == .webtoon, webtoonNextChapter,
+                  webtoonFeed.last?.chapter.id == from.id,
+                  nextChapter(after: from)?.id == next.id,
+                  !webtoonFeed.contains(where: { $0.chapter.id == next.id })
+            else { return }
+            guard !loaded.isEmpty else {
+                failedNextChapterID = next.id
+                return
+            }
+
+            if webtoonFeed.isEmpty {
+                webtoonFeed = [WebtoonSection(chapter: chapter, pages: pages)]
+            }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                webtoonFeed.append(WebtoonSection(chapter: next, pages: loaded))
+            }
+        }
+    }
+
+    private func requestNextWebtoonIfNearEnd() {
+        guard mode == .webtoon, webtoonNextChapter, !pages.isEmpty else { return }
+        if currentSpreadIndex >= max(spreads.count - 3, 0) {
+            loadNextWebtoonSectionIfNeeded()
+        }
+    }
+
+    /// When the scroll has moved into the next chapter's pages, that chapter becomes the one
+    /// being read and the chapter left behind is marked read. The feed itself is left as it
+    /// is, so the pages on screen do not move.
+    private func advanceWebtoonChapterIfNeeded() {
+        guard mode == .webtoon, !webtoonFeed.isEmpty, let id = currentPageID else { return }
+        guard let index = webtoonFeed.firstIndex(where: { section in
+            section.pages.contains { $0.id == id }
+        }) else { return }
+        let section = webtoonFeed[index]
+        guard section.chapter.id != chapter.id else { return }
+
+        for earlier in webtoonFeed[..<index] where !store.isRead(earlier.chapter) {
+            store.markRead(earlier.chapter, manga: manga)
+        }
+        if index > 0, !store.isRead(chapter) {
+            store.markRead(chapter, manga: manga)
+        }
+        chapter = section.chapter
+        pages = section.pages
     }
 
     /// Pages kept in hand ahead of the one on screen in webtoon mode: enough to keep
@@ -627,6 +851,7 @@ struct ReaderView: View {
     private func rememberMode() {
         store.settings.readingMode = mode
         store.settings.doublePage = doublePage
+        store.settings.webtoonNextChapter = webtoonNextChapter
         store.save()
     }
 
@@ -654,6 +879,7 @@ struct ReaderView: View {
         isLoading = true
         // A page left zoomed must not leave the next chapter's paging disabled.
         isZoomed = false
+        resetWebtoonFeed()
         chapter = next
     }
 
@@ -674,6 +900,7 @@ struct ReaderView: View {
         if !didLoadOnce {
             mode = store.settings.readingMode
             doublePage = store.settings.doublePage
+            webtoonNextChapter = store.settings.webtoonNextChapter
             didLoadOnce = true
         }
 
@@ -704,6 +931,7 @@ struct ReaderView: View {
             currentPageID = pages.first?.id
         }
 
+        resetWebtoonFeed()
         isLoading = false
         preloadUpcoming()
 
@@ -716,6 +944,7 @@ struct ReaderView: View {
         async let chaptersLoaded: Void = loadChapters()
         await loadAspects()
         await chaptersLoaded
+        requestNextWebtoonIfNearEnd()
     }
 
     /// The title's chapters, so the last page can offer the way on.
@@ -748,6 +977,7 @@ struct ReaderView: View {
             chapters = list
             store.chaptersCache.update(mangaID: manga.id, chapters: list)
         }
+        requestNextWebtoonIfNearEnd()
     }
 
     /// Works out how wide each page is, so a wide page can stand on its own. Pages load a

@@ -151,6 +151,7 @@ struct SettingsDecodingTests {
         #expect(settings.librarySort == .title)
         #expect(settings.libraryFilter == .all)
         #expect(settings.readerBackground == .black)
+        #expect(settings.webtoonNextChapter == true)
     }
 
     @Test func settingsSurviveARoundTrip() throws {

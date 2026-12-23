@@ -376,6 +376,8 @@ struct Settings: Codable, Hashable {
     var showPageNumber: Bool = true
     /// Two pages side by side in the paged modes.
     var doublePage: Bool = false
+    /// In webtoon mode, carry on into the next chapter's pages below the one being read.
+    var webtoonNextChapter: Bool = true
     /// Address of the Suwayomi server running the Mihon extensions.
     var serverURL: String = ""
     /// How a title's chapter list is sorted and filtered; both are remembered the way
@@ -396,6 +398,7 @@ struct Settings: Codable, Hashable {
         case readingMode
         case showPageNumber
         case doublePage
+        case webtoonNextChapter
         case serverURL
         case chapterOrder
         case chapterFilter
@@ -411,6 +414,7 @@ struct Settings: Codable, Hashable {
         readingMode = try container.decodeIfPresent(ReadingMode.self, forKey: .readingMode) ?? .pagedLTR
         showPageNumber = try container.decodeIfPresent(Bool.self, forKey: .showPageNumber) ?? true
         doublePage = try container.decodeIfPresent(Bool.self, forKey: .doublePage) ?? false
+        webtoonNextChapter = try container.decodeIfPresent(Bool.self, forKey: .webtoonNextChapter) ?? true
         serverURL = try container.decodeIfPresent(String.self, forKey: .serverURL) ?? ""
         chapterOrder = try container.decodeIfPresent(ChapterOrder.self, forKey: .chapterOrder) ?? .newest
         chapterFilter = try container.decodeIfPresent(ChapterFilter.self, forKey: .chapterFilter) ?? .all
