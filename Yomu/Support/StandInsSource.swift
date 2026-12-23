@@ -94,14 +94,29 @@ final class NativeFilterList {
 }
 
 final class NativeFilter {
-    let name: String
-    var state: UInt32 = 0
-    var children: UInt32 = 0
-    var included = false
-    var excluded = false
+    enum Kind: String {
+        case header
+        case separator
+        case select
+        case text
+        case checkbox
+        case tristate
+        case sort
+        case group
+    }
 
-    init(name: String) {
+    let name: String
+    let kind: Kind
+    /// The filter's value as a JVM handle: a String, boxed Integer/Boolean, Sort.Selection
+    /// or, for a group, the list of its children.
+    var state: UInt32 = 0
+    /// The values a selection or sort offers, or a group's children, as the JVM handle the
+    /// source handed over, so a getter hands the same array or list back.
+    var items: UInt32 = 0
+
+    init(name: String, kind: Kind) {
         self.name = name
+        self.kind = kind
     }
 }
 
@@ -511,7 +526,44 @@ extension VirtualMachine {
 
     private func installFilterStandIns() {
         let owner = "eu.kanade.tachiyomi.source.model.Filter"
-        register("eu.kanade.tachiyomi.source.model.FilterList.<init>([Leu/kanade/tachiyomi/source/model/Filter;)V") { vm, args in
+        let listOwner = "eu.kanade.tachiyomi.source.model.FilterList"
+
+        // Filter<T>(name, state) is the base of every filter. Extension subclasses call the
+        // stand-ins for the concrete kinds below; these answer when a method reference is to
+        // the base class, as Kotlin emits for an inherited `name` or `state`.
+        register("\(owner).<init>(Ljava/lang/String;Ljava/lang/Object;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.<init>") }
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .header)
+            filter.state = vm.handle(args, 2)
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner).getName()Ljava/lang/String;") { vm, args in
+            .object(vm.stringHandle(vm.filter(args, 0)?.name ?? ""))
+        }
+        register("\(owner).getState()Ljava/lang/Object;") { vm, args in
+            .object(vm.filter(args, 0)?.state ?? 0)
+        }
+        register("\(owner).setState(Ljava/lang/Object;)V") { vm, args in
+            vm.filter(args, 0)?.state = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner)$CheckBox.setName(Ljava/lang/String;)V") { _, _ in .void }
+
+        for kind in ["Text", "CheckBox", "TriState", "Select", "Sort", "Header", "Separator", "Group"] {
+            register("\(owner)$\(kind).getName()Ljava/lang/String;") { vm, args in
+                .object(vm.stringHandle(vm.filter(args, 0)?.name ?? ""))
+            }
+            register("\(owner)$\(kind).getState()Ljava/lang/Object;") { vm, args in
+                .object(vm.filter(args, 0)?.state ?? 0)
+            }
+            register("\(owner)$\(kind).setState(Ljava/lang/Object;)V") { vm, args in
+                vm.filter(args, 0)?.state = vm.handle(args, 1)
+                return .void
+            }
+        }
+
+        register("\(listOwner).<init>([Leu/kanade/tachiyomi/source/model/Filter;)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("FilterList.<init>") }
             var items: [UInt32] = []
             if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
@@ -520,170 +572,163 @@ extension VirtualMachine {
             vm.foreign[vm.handle(args, 0)] = NativeList(items)
             return .void
         }
-        register("eu.kanade.tachiyomi.source.model.FilterList.isEmpty()Z") { vm, args in
+        register("\(listOwner).<init>(Ljava/util/List;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("FilterList.<init>") }
+            let items = vm.elements(of: vm.handle(args, 1)) ?? []
+            vm.foreign[vm.handle(args, 0)] = NativeList(items)
+            return .void
+        }
+        register("\(listOwner).isEmpty()Z") { vm, args in
             guard let list = vm.payload(at: vm.handle(args, 0), as: NativeList.self) else { return .int(1) }
             return .int(list.items.isEmpty ? 1 : 0)
         }
-        register("eu.kanade.tachiyomi.source.model.FilterList.iterator()Ljava/util/Iterator;") { vm, args in
+        register("\(listOwner).iterator()Ljava/util/Iterator;") { vm, args in
             let items = vm.payload(at: vm.handle(args, 0), as: NativeList.self)?.items ?? []
             return .object(vm.allocateForeign("java.util.Iterator", NativeIterator(items)))
         }
-        register("eu.kanade.tachiyomi.source.model.FilterList.size()I") { vm, args in
+        register("\(listOwner).size()I") { vm, args in
             .int(Int32(vm.payload(at: vm.handle(args, 0), as: NativeList.self)?.items.count ?? 0))
         }
-        register("eu.kanade.tachiyomi.source.model.FilterList.get(I)Leu/kanade/tachiyomi/source/model/Filter;") { vm, args in
+        register("\(listOwner).get(I)Leu/kanade/tachiyomi/source/model/Filter;") { vm, args in
             let items = vm.payload(at: vm.handle(args, 0), as: NativeList.self)?.items ?? []
             let index = Int(vm.int(args, 1))
             return .object(items.indices.contains(index) ? items[index] : 0)
         }
+        register("\(listOwner).getList()Ljava/util/List;") { vm, args in
+            let items = vm.payload(at: vm.handle(args, 0), as: NativeList.self)?.items ?? []
+            return .object(vm.listHandle(items))
+        }
 
+        // Filter.Text
         register("\(owner)$Text.<init>(Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .text)
             let flags = vm.int(args, 3)
             filter.state = (flags & 2) != 0 ? vm.stringHandle("") : vm.handle(args, 2)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
         register("\(owner)$Text.<init>(Ljava/lang/String;Ljava/lang/String;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .text)
             filter.state = vm.handle(args, 2)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
-        register("\(owner)$Text.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
-        }
-        register("\(owner)$Text.setState(Ljava/lang/Object;)V") { vm, args in
-            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
+        register("\(owner)$Text.<init>(Ljava/lang/String;)V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .text)
+            filter.state = vm.stringHandle("")
+            vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
-        register("\(owner)$Text.getName()Ljava/lang/String;") { vm, args in
-            .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.name ?? ""))
-        }
 
+        // Filter.CheckBox
         register("\(owner)$CheckBox.<init>(Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .checkbox)
             let flags = vm.int(args, 3)
             let value = (flags & 2) != 0 ? false : vm.int(args, 2) != 0
-            filter.state = vm.allocateForeign("java.lang.Boolean", NativeBox(value ? 1 : 0))
+            filter.state = vm.boxedBoolean(value)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
         register("\(owner)$CheckBox.<init>(Ljava/lang/String;Z)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.state = vm.allocateForeign("java.lang.Boolean", NativeBox(vm.int(args, 2) != 0 ? 1 : 0))
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .checkbox)
+            filter.state = vm.boxedBoolean(vm.int(args, 2) != 0)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
-        register("\(owner)$CheckBox.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
-        }
-        register("\(owner)$CheckBox.setState(Ljava/lang/Object;)V") { vm, args in
-            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
-            return .void
-        }
-        register("\(owner)$TriState.setState(Ljava/lang/Object;)V") { vm, args in
-            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
-            return .void
-        }
-        register("\(owner)$CheckBox.setName(Ljava/lang/String;)V") { _, _ in .void }
 
+        // Filter.TriState
         register("\(owner)$TriState.<init>(Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            let state = vm.int(args, 2)
-            filter.included = state == 1
-            filter.excluded = state == 2
-            filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: state)))
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .tristate)
+            let flags = vm.int(args, 3)
+            let state = (flags & 2) != 0 ? Int32(0) : vm.int(args, 2)
+            filter.state = vm.boxedInt(state)
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$TriState.<init>(Ljava/lang/String;I)V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .tristate)
+            filter.state = vm.boxedInt(vm.int(args, 2))
+            vm.foreign[vm.handle(args, 0)] = filter
+            return .void
+        }
+        register("\(owner)$TriState.<init>(Ljava/lang/String;)V") { vm, args in
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .tristate)
+            filter.state = vm.boxedInt(0)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
         register("\(owner)$TriState.isIncluded()Z") { vm, args in
-            .int(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.included == true ? 1 : 0)
+            .int(vm.filterIntState(args, 0) == 1 ? 1 : 0)
         }
         register("\(owner)$TriState.isExcluded()Z") { vm, args in
-            .int(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.excluded == true ? 1 : 0)
+            .int(vm.filterIntState(args, 0) == 2 ? 1 : 0)
         }
-        register("\(owner)$TriState.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
-        }
-        for filter in ["TriState", "Select", "Sort", "Header", "Separator"] {
-            register("\(owner)$\(filter).getName()Ljava/lang/String;") { vm, args in
-                .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.name ?? ""))
-            }
+        register("\(owner)$TriState.isIgnored()Z") { vm, args in
+            .int(vm.filterIntState(args, 0) == 0 ? 1 : 0)
         }
 
-        register("\(owner)$Select.<init>(Ljava/lang/String;[Ljava/lang/Object;I)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
-            filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: vm.int(args, 3))))
-            vm.foreign[vm.handle(args, 0)] = filter
-            return .void
+        // Filter.Select
+        let selectSignatures: [(String, Int)] = [
+            ("(Ljava/lang/String;[Ljava/lang/Object;I)V", 3),
+            ("(Ljava/lang/String;[Ljava/lang/String;I)V", 3),
+            ("(Ljava/lang/String;[Ljava/lang/Object;ILkotlin/jvm/internal/DefaultConstructorMarker;)V", 3),
+            ("(Ljava/lang/String;[Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V", 3),
+            ("(Ljava/lang/String;[Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V", 3),
+        ]
+        for (signature, stateIndex) in selectSignatures {
+            register("\(owner)$Select.<init>\(signature)") { vm, args in
+                let filter = NativeFilter(name: vm.text(args, 1), kind: .select)
+                filter.items = vm.handle(args, 2)
+                filter.state = vm.boxedInt(vm.int(args, stateIndex))
+                vm.foreign[vm.handle(args, 0)] = filter
+                return .void
+            }
         }
-        register("\(owner)$Select.<init>(Ljava/lang/String;[Ljava/lang/Object;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
-            let flags = vm.int(args, 4)
-            let selection = (flags & 4) != 0 ? 0 : vm.int(args, 3)
-            filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: selection)))
-            vm.foreign[vm.handle(args, 0)] = filter
-            return .void
-        }
-        register("\(owner)$Select.<init>(Ljava/lang/String;[Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
-            let flags = vm.int(args, 5)
-            let selection = (flags & 4) != 0 ? 0 : vm.int(args, 3)
-            filter.state = vm.allocateForeign("java.lang.Integer", NativeBox(UInt32(bitPattern: selection)))
-            vm.foreign[vm.handle(args, 0)] = filter
-            return .void
-        }
-        register("\(owner)$Select.setState(Ljava/lang/Object;)V") { vm, args in
-            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
-            return .void
-        }
-        register("\(owner)$Header.<init>(Ljava/lang/String;)V") { vm, args in
-            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Header.<init>") }
-            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1))
-            return .void
-        }
-        register("\(owner)$Select.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
+        register("\(owner)$Select.getValues()[Ljava/lang/Object;") { vm, args in
+            let words = vm.filterItemHandles(vm.filter(args, 0)?.items ?? 0)
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[Ljava/lang/Object;", words: words))))
         }
         register("\(owner)$Select.getValues()[Ljava/lang/String;") { vm, args in
-            let items = vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.children ?? 0
-            let words: [UInt32]
-            if case .array(let array)? = vm.object(at: items) {
-                words = array.words
-            } else {
-                words = []
-            }
+            let words = vm.filterItemHandles(vm.filter(args, 0)?.items ?? 0)
             return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[Ljava/lang/String;", words: words))))
         }
+        register("\(owner)$Select.getDisplayValues()Ljava/util/List;") { vm, args in
+            let values = vm.filterItemHandles(vm.filter(args, 0)?.items ?? 0)
+                .map { vm.stringHandle(vm.stringValue(of: $0)) }
+            return .object(vm.listHandle(values))
+        }
 
+        // Filter.Group
         register("\(owner)$Group.<init>(Ljava/lang/String;Ljava/util/List;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .group)
+            filter.items = vm.handle(args, 2)
+            filter.state = vm.handle(args, 2)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
-        register("\(owner)$Group.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.children ?? 0)
-        }
         register("\(owner)$Group.getItems()Ljava/util/List;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.children ?? 0)
+            .object(vm.filter(args, 0)?.items ?? 0)
         }
 
+        register("\(owner)$Header.<init>(Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Header.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1), kind: .header)
+            return .void
+        }
         register("\(owner)$Separator.<init>(Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Separator.<init>") }
             let name = vm.int(args, 2) & 1 != 0 ? "" : vm.text(args, 1)
-            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: name)
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: name, kind: .separator)
             return .void
         }
         register("\(owner)$Separator.<init>(Ljava/lang/String;)V") { vm, args in
-            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1))
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Separator.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: vm.text(args, 1), kind: .separator)
             return .void
         }
         register("\(owner)$Separator.<init>()V") { vm, args in
-            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: "")
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Filter.Separator.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeFilter(name: "", kind: .separator)
             return .void
         }
 
@@ -698,6 +743,12 @@ extension VirtualMachine {
                 ascending: vm.int(args, 2) != 0
             )
             return .void
+        }
+        register("\(owner)$Sort$Selection.copy(IZ)\(selection)") { vm, args in
+            .object(vm.allocateForeign(
+                "eu.kanade.tachiyomi.source.model.Filter$Sort$Selection",
+                NativeSortSelection(index: vm.int(args, 1), ascending: vm.int(args, 2) != 0)
+            ))
         }
         register("\(owner)$Sort$Selection.getIndex()I") { vm, args in
             .int(vm.payload(at: vm.handle(args, 0), as: NativeSortSelection.self)?.index ?? 0)
@@ -717,26 +768,145 @@ extension VirtualMachine {
             return .object(vm.stringHandle(text))
         }
         register("\(owner)$Sort.<init>(Ljava/lang/String;[Ljava/lang/String;\(selection))V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .sort)
+            filter.items = vm.handle(args, 2)
             filter.state = vm.handle(args, 3)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
         register("\(owner)$Sort.<init>(Ljava/lang/String;[Ljava/lang/String;\(selection)ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
-            let filter = NativeFilter(name: vm.text(args, 1))
-            filter.children = vm.handle(args, 2)
+            let filter = NativeFilter(name: vm.text(args, 1), kind: .sort)
+            filter.items = vm.handle(args, 2)
             let flags = vm.int(args, 4)
             filter.state = (flags & 2) != 0 ? 0 : vm.handle(args, 3)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
-        register("\(owner)$Sort.getState()Ljava/lang/Object;") { vm, args in
-            .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
+        register("\(owner)$Sort.getValues()[Ljava/lang/String;") { vm, args in
+            let words = vm.filterItemHandles(vm.filter(args, 0)?.items ?? 0)
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[Ljava/lang/String;", words: words))))
         }
-        register("\(owner)$Sort.setState(Ljava/lang/Object;)V") { vm, args in
-            vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state = vm.handle(args, 1)
-            return .void
+        register("\(owner)$Sort.getDisplayValues()Ljava/util/List;") { vm, args in
+            let values = vm.filterItemHandles(vm.filter(args, 0)?.items ?? 0)
+                .map { vm.stringHandle(vm.stringValue(of: $0)) }
+            return .object(vm.listHandle(values))
+        }
+    }
+
+    // MARK: - Search filters, between a source and the app
+
+    /// A filter object behind a handle.
+    func filter(_ arguments: [UInt32], _ index: Int) -> NativeFilter? {
+        payload(at: handle(arguments, index), as: NativeFilter.self)
+    }
+
+    /// An integer-valued filter's state, whichever filter it is.
+    func filterIntState(_ arguments: [UInt32], _ index: Int) -> Int {
+        guard let filter = filter(arguments, index),
+              let box = payload(at: filter.state, as: NativeBox.self)
+        else { return 0 }
+        return Int(Int32(bitPattern: box.bits))
+    }
+
+    /// The handles a selection or sort offers, or a group's child filters.
+    func filterItemHandles(_ handle: UInt32) -> [UInt32] {
+        elements(of: handle) ?? []
+    }
+
+    /// A source's FilterList as the rows the filter sheet shows, groups included.
+    func filterRows(from handle: UInt32) -> [SourceFilter] {
+        filterItemHandles(handle).compactMap { filterRow(at: $0) }
+    }
+
+    private func filterRow(at handle: UInt32) -> SourceFilter? {
+        guard let filter = payload(at: handle, as: NativeFilter.self) else { return nil }
+        let name = filter.name
+
+        switch filter.kind {
+        case .header:
+            return SourceFilter(type: "header", name: name)
+        case .separator:
+            return SourceFilter(type: "separator", name: name)
+        case .text:
+            return SourceFilter(type: "text", name: name, text: string(at: filter.state) ?? "")
+        case .checkbox:
+            return SourceFilter(
+                type: "checkbox",
+                name: name,
+                checked: payload(at: filter.state, as: NativeBox.self)?.bits != 0
+            )
+        case .tristate:
+            return SourceFilter(type: "tristate", name: name, index: filterBoxedInt(filter.state))
+        case .select:
+            let values = filterItemHandles(filter.items).map { stringValue(of: $0) }
+            return SourceFilter(
+                type: "select",
+                name: name,
+                values: values,
+                index: filterBoxedInt(filter.state) ?? 0
+            )
+        case .sort:
+            let values = filterItemHandles(filter.items).map { stringValue(of: $0) }
+            let selection = payload(at: filter.state, as: NativeSortSelection.self)
+            return SourceFilter(
+                type: "sort",
+                name: name,
+                values: values,
+                index: selection.map { Int($0.index) },
+                checked: selection?.ascending
+            )
+        case .group:
+            return SourceFilter(
+                type: "group",
+                name: name,
+                children: filterItemHandles(filter.items).compactMap { filterRow(at: $0) }
+            )
+        }
+    }
+
+    private func filterBoxedInt(_ handle: UInt32) -> Int? {
+        guard let box = payload(at: handle, as: NativeBox.self) else { return nil }
+        return Int(Int32(bitPattern: box.bits))
+    }
+
+    /// Puts the sheet's chosen values into a fresh FilterList's own filter objects, paired by
+    /// position and name, the way Mihon applies a filter list back to a source.
+    func applySourceFilters(_ chosen: [SourceFilter], to handle: UInt32) {
+        applyFilterRows(chosen, to: filterItemHandles(handle))
+    }
+
+    private func applyFilterRows(_ chosen: [SourceFilter], to handles: [UInt32]) {
+        for (row, handle) in zip(chosen, handles) {
+            guard let filter = payload(at: handle, as: NativeFilter.self),
+                  row.name == filter.name else { continue }
+
+            switch filter.kind {
+            case .header, .separator:
+                break
+            case .text:
+                if let text = row.text { filter.state = stringHandle(text) }
+            case .checkbox:
+                if let checked = row.checked { filter.state = boxedBoolean(checked) }
+            case .tristate:
+                if let index = row.index, (0...2).contains(index) {
+                    filter.state = boxedInt(Int32(index))
+                }
+            case .select:
+                let count = filterItemHandles(filter.items).count
+                if let index = row.index, index >= 0, index < count {
+                    filter.state = boxedInt(Int32(index))
+                }
+            case .sort:
+                let count = filterItemHandles(filter.items).count
+                if let index = row.index, index >= 0, index < count {
+                    filter.state = allocateForeign(
+                        "eu.kanade.tachiyomi.source.model.Filter$Sort$Selection",
+                        NativeSortSelection(index: Int32(index), ascending: row.checked ?? false)
+                    )
+                }
+            case .group:
+                applyFilterRows(row.children, to: filterItemHandles(filter.items))
+            }
         }
     }
 

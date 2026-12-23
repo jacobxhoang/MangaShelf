@@ -214,6 +214,125 @@ struct SourceFilterTests {
         let filters = try JSONDecoder().decode([SourceFilter].self, from: json)
         #expect(!filters.hasEditableFilters)
     }
+
+    @Test func filtersRoundTripThroughTheInterpreter() throws {
+        let vm = VirtualMachine(dex: try DexFile(data: InterpreterSelfTest.makeDEX()))
+        let owner = "eu.kanade.tachiyomi.source.model.Filter"
+        let selection = "L" + owner.replacingOccurrences(of: ".", with: "/") + "$Sort$Selection;"
+
+        let header = vm.allocateForeign("\(owner)$Header", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;)V",
+            on: header,
+            arguments: [.object(vm.stringHandle("Filters"))]
+        )
+
+        let values = vm.allocate(.array(HeapArray(
+            typeDescriptor: "[Ljava/lang/Object;",
+            words: [vm.stringHandle("A"), vm.stringHandle("B")]
+        )))
+        let select = vm.allocateForeign("\(owner)$Select", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;[Ljava/lang/Object;I)V",
+            on: select,
+            arguments: [.object(vm.stringHandle("Order")), .object(values), .int(1)]
+        )
+
+        let checkbox = vm.allocateForeign("\(owner)$CheckBox", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;Z)V",
+            on: checkbox,
+            arguments: [.object(vm.stringHandle("Completed")), .int(0)]
+        )
+
+        let triState = vm.allocateForeign("\(owner)$TriState", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;I)V",
+            on: triState,
+            arguments: [.object(vm.stringHandle("Genre")), .int(0)]
+        )
+
+        let text = vm.allocateForeign("\(owner)$Text", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;Ljava/lang/String;)V",
+            on: text,
+            arguments: [.object(vm.stringHandle("Author")), .object(vm.stringHandle(""))]
+        )
+        let group = vm.allocateForeign("\(owner)$Group", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;Ljava/util/List;)V",
+            on: group,
+            arguments: [.object(vm.stringHandle("More")), .object(vm.listHandle([text]))]
+        )
+
+        let sortSelection = vm.allocateForeign("\(owner)$Sort$Selection", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(IZ)V",
+            on: sortSelection,
+            arguments: [.int(1), .int(1)]
+        )
+        let sortValues = vm.allocate(.array(HeapArray(
+            typeDescriptor: "[Ljava/lang/String;",
+            words: [vm.stringHandle("Newest"), vm.stringHandle("Oldest")]
+        )))
+        let sort = vm.allocateForeign("\(owner)$Sort", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "(Ljava/lang/String;[Ljava/lang/String;\(selection))V",
+            on: sort,
+            arguments: [
+                .object(vm.stringHandle("Sort")),
+                .object(sortValues),
+                .object(sortSelection),
+            ]
+        )
+
+        let filterArray = vm.allocate(.array(HeapArray(
+            typeDescriptor: "[Leu/kanade/tachiyomi/source/model/Filter;",
+            words: [header, select, checkbox, triState, group, sort]
+        )))
+        let list = vm.allocateForeign("eu.kanade.tachiyomi.source.model.FilterList", NSNull())
+        _ = try vm.call(
+            method: "<init>",
+            descriptor: "([Leu/kanade/tachiyomi/source/model/Filter;)V",
+            on: list,
+            arguments: [.object(filterArray)]
+        )
+
+        let rows = vm.filterRows(from: list)
+        #expect(rows.count == 6)
+        #expect(rows[1].values == ["A", "B"])
+        #expect(rows[1].index == 1)
+        #expect(rows[2].checked == false)
+        #expect(rows[3].index == 0)
+        #expect(rows[4].children.first?.name == "Author")
+        #expect(rows[5].index == 1)
+        #expect(rows[5].checked == true)
+
+        var chosen = rows
+        chosen[1].index = 0
+        chosen[2].checked = true
+        chosen[3].index = 2
+        chosen[4].children[0].text = "Someone"
+        chosen[5].index = 0
+        chosen[5].checked = false
+        vm.applySourceFilters(chosen, to: list)
+
+        let updated = vm.filterRows(from: list)
+        #expect(updated[1].index == 0)
+        #expect(updated[2].checked == true)
+        #expect(updated[3].index == 2)
+        #expect(updated[4].children.first?.text == "Someone")
+        #expect(updated[5].index == 0)
+        #expect(updated[5].checked == false)
+    }
 }
 
 struct ChapterNumberTests {

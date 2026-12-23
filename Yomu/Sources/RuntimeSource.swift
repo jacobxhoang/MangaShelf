@@ -42,8 +42,15 @@ final class RuntimeSource: MangaSource {
     }
 
     func search(_ query: String) async throws -> [Manga] {
+        try await search(query, filters: [])
+    }
+
+    func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
         try await perform { vm, source in
-            let filters = Self.filtersHandle(vm: vm, source: source)
+            let filterList = Self.filtersHandle(vm: vm, source: source)
+            if !filters.isEmpty {
+                vm.applySourceFilters(filters, to: filterList)
+            }
             let outcome = try vm.call(
                 method: "getSearchManga",
                 descriptor: "(ILjava/lang/String;Leu/kanade/tachiyomi/source/model/FilterList;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
@@ -51,11 +58,18 @@ final class RuntimeSource: MangaSource {
                 arguments: [
                     .int(1),
                     .object(vm.stringHandle(query)),
-                    .object(filters),
+                    .object(filterList),
                     .object(0),
                 ]
             )
             return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+        }
+    }
+
+    /// The source's own search filters, for the sheet above its results.
+    func filters() async throws -> [SourceFilter] {
+        try await perform { vm, source in
+            vm.filterRows(from: Self.filtersHandle(vm: vm, source: source))
         }
     }
 
