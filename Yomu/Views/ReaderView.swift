@@ -146,26 +146,30 @@ struct ReaderView: View {
             if isLoading {
                 ProgressView()
                     .controlSize(.large)
-                    .tint(ink)
+                    .padding(22)
+                    .glassEffect(.regular, in: .circle)
             }
 
             if let errorMessage {
                 VStack(spacing: 14) {
                     Text(errorMessage)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(ink)
+                        .foregroundStyle(.primary)
 
                     HStack(spacing: Space.snug) {
                         Button("Try again") {
                             Task { await retry() }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.glass)
 
                         Button("Close") { close() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                 }
                 .padding(24)
+                .frame(maxWidth: 340)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .padding(Space.edge)
             }
 
             if showChrome && !isLoading {
@@ -313,7 +317,7 @@ struct ReaderView: View {
             .overlay(alignment: .bottom) {
                 if isAtEnd && !isLoading {
                     chapterEnd
-                        .padding(.bottom, showChrome ? 96 : Space.section)
+                        .padding(.bottom, showChrome ? 124 : Space.section)
                         .transition(.opacity)
                 }
             }
@@ -321,115 +325,131 @@ struct ReaderView: View {
     }
 
     /// The way on from the last page: the next chapter, or word that this was the last one.
+    /// Floating glass pills over the page, the prominent one the way on.
+    @ViewBuilder
     private var chapterEnd: some View {
-        VStack(spacing: Space.snug) {
-            if let next = nextChapter {
-                Text("Chapter \(chapter.numberText) is done")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        let next = nextChapter
+        GlassEffectContainer(spacing: 10) {
+            VStack(spacing: 10) {
+                Text(statusText(next: next))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .glassEffect(.regular, in: .capsule)
 
-                Button {
-                    open(next)
-                } label: {
-                    Label("Read chapter \(next.numberText)", systemImage: "arrow.right")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, Space.edge)
-                        .padding(.vertical, 10)
+                if let next {
+                    Button {
+                        open(next)
+                    } label: {
+                        Label("Read chapter \(next.numberText)", systemImage: "arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            } else {
-                Text(chapters.isEmpty
-                     ? "End of chapter"
-                     : "This was the last chapter")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
 
-            if !chapters.isEmpty {
-                Button("All chapters") {
-                    showsChapters = true
+                if !chapters.isEmpty {
+                    Button("All chapters") {
+                        showsChapters = true
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.glass)
                 }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .buttonStyle(PressedButtonStyle())
             }
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
         .padding(.horizontal, Space.edge)
+    }
+
+    private func statusText(next: Chapter?) -> String {
+        if next != nil {
+            return "Chapter \(chapter.numberText) is done"
+        }
+        return chapters.isEmpty ? "End of chapter" : "This was the last chapter"
     }
 
     // MARK: - Chrome
 
+    /// The reader's controls float in Liquid Glass over the page: a pill with the title
+    /// between the close, chapter list and options buttons at the top, and the page slider
+    /// in a capsule at the bottom.
     private var chrome: some View {
-        VStack {
+        VStack(spacing: 0) {
             topBar
-            Spacer()
+            Spacer(minLength: 0)
             bottomBar
         }
+        .padding(.horizontal, Space.edge)
+        .padding(.top, Space.tight)
+        .padding(.bottom, Space.tight)
         .transition(.opacity)
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                close()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Close the reader")
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                glassIconButton("chevron.left", label: "Close the reader") {
+                    close()
+                }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(manga.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(chapter.name)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
-            }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(manga.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(chapter.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .frame(minHeight: 44)
+                .glassEffect(.regular, in: .capsule)
 
-            Spacer(minLength: 8)
+                glassIconButton("list.bullet", label: "Chapters") {
+                    showsChapters = true
+                }
 
-            Button {
-                showsChapters = true
-            } label: {
-                Image(systemName: "list.bullet")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Chapters")
-
-            Menu {
-                Picker("Reading mode", selection: $mode) {
-                    ForEach(ReadingMode.allCases) { option in
-                        Label(option.title, systemImage: option.symbol).tag(option)
+                Menu {
+                    Picker("Reading mode", selection: $mode) {
+                        ForEach(ReadingMode.allCases) { option in
+                            Label(option.title, systemImage: option.symbol).tag(option)
+                        }
                     }
+                    Divider()
+                    Toggle("Double page", isOn: $doublePage)
+                    Divider()
+                    downloadAction
+                    Divider()
+                    Button("Use as default", systemImage: "pin") {
+                        rememberMode()
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
-                Divider()
-                Toggle("Double page", isOn: $doublePage)
-                Divider()
-                downloadAction
-                Divider()
-                Button("Use as default", systemImage: "pin") {
-                    rememberMode()
-                }
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                .accessibilityLabel("Reading mode and page layout")
             }
-            .accessibilityLabel("Reading mode and page layout")
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, Space.edge)
-        .padding(.vertical, Space.tight)
-        .background(.black.opacity(0.55))
+        .frame(maxWidth: 560)
+    }
+
+    private func glassIconButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.title3.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(label)
     }
 
     /// Keeps the chapter on the device, or takes it off, from the reading screen itself.
@@ -447,40 +467,43 @@ struct ReaderView: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 8) {
-            if store.settings.showPageNumber {
-                HStack(spacing: 12) {
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                if store.settings.showPageNumber {
                     Text("\(currentIndex + 1)")
                         .monospacedDigit()
-                    Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                        .foregroundStyle(.primary)
+                }
+
+                Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                    .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
+
+                if store.settings.showPageNumber {
                     Text("\(pages.count)")
                         .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
-                .font(.caption)
-                .foregroundStyle(.white)
-            } else {
-                Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
-                    .tint(.white)
-                    .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
             }
+            .font(.caption.weight(.medium))
 
-            HStack(spacing: 6) {
-                Image(systemName: mode.symbol)
-                Text(mode.title)
-                if doublePage && mode.isPaged {
-                    Text("· Double page")
-                }
-                Spacer()
+            HStack(spacing: Space.inline) {
+                Label(
+                    doublePage && mode.isPaged ? "\(mode.title) · Double page" : mode.title,
+                    systemImage: mode.symbol
+                )
+                Spacer(minLength: Space.tight)
                 Text("Tap the edges to turn pages")
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .font(.caption2)
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(.primary)
         }
-        .padding(.horizontal, Space.edge)
-        .padding(.top, Space.tight)
-        .padding(.bottom, Space.inline)
-        .background(.black.opacity(0.55))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 560)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private var pageBinding: Binding<Double> {
