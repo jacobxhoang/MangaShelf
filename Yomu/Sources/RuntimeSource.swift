@@ -12,8 +12,9 @@ import Foundation
 final class RuntimeSource: MangaSource {
     let id: String
     let name: String
-    let summary: String
+    let summary = ""
     let symbol = "shippingbox"
+    let packageName: String
 
     private let packageURL: URL
     private let sourceClass: String
@@ -21,7 +22,7 @@ final class RuntimeSource: MangaSource {
     init(item: InstalledExtension, packageURL: URL) {
         id = "runtime:\(item.packageName)"
         name = item.displayName
-        summary = "Mihon extension, run on device"
+        packageName = item.packageName
         self.packageURL = packageURL
         self.sourceClass = item.sourceClasses.first ?? "keiyoushi.source.Generated"
     }

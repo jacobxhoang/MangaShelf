@@ -188,6 +188,7 @@ final class NobuRuntimeSource: MangaSource {
     /// What the host calls `source`: its own id for the source.
     var sourceID: String { info.id }
     var packageName: String { info.packageName }
+    var language: String { info.lang }
     /// Whether the extension has a latest list worth a switch in Browse.
     var supportsLatest: Bool { info.supportsLatest }
 
@@ -195,7 +196,7 @@ final class NobuRuntimeSource: MangaSource {
         self.info = info
         id = "nobu:\(info.id)"
         name = info.name
-        summary = info.novel == true ? "Novel extension on the Nobu runtime" : "Mihon extension on the Nobu runtime"
+        summary = ""
     }
 
     // MARK: - MangaSource

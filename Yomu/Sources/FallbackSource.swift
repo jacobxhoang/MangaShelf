@@ -22,6 +22,8 @@ final class FallbackSource: MangaSource {
     var name: String { primary.name }
     var summary: String { primary.summary }
     var symbol: String { primary.symbol }
+    var language: String { primary.language }
+    var packageName: String { primary.packageName }
 
     func popular() async throws -> [Manga] {
         try await first(

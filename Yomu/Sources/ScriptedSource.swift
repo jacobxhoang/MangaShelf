@@ -42,7 +42,7 @@ final class ScriptedSource: MangaSource, Identifiable {
         id = "js:\(descriptor.id)"
         name = descriptor.name
         language = descriptor.language
-        summary = "JavaScript source · " + (descriptor.language.isEmpty ? "all languages" : descriptor.language)
+        summary = "JavaScript source"
         self.runtime = runtime
         self.fileURL = fileURL
     }

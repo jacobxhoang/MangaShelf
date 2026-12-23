@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct SourceRoute: Hashable {
@@ -133,6 +134,11 @@ struct BrowseView: View {
                     }
                 }
             }
+            .task {
+                // The catalogue's icons and languages come with the bundled index: read it off
+                // the main thread when Browse first opens, so each source shows its own image.
+                await store.extensionRepositories.loadBuiltIn()
+            }
             .fileImporter(
                 isPresented: $isImportingScript,
                 allowedContentTypes: scriptTypes,
@@ -184,22 +190,32 @@ private struct SourceRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: item.symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .frame(width: 36, height: 36)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            SourceIcon(item: item)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.body.weight(.medium))
-                Text(item.summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                     .lineLimit(2)
+                if !item.summary.isEmpty {
+                    Text(item.summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
 
             Spacer(minLength: 8)
+
+            if let languageBadge {
+                Text(languageBadge)
+                    .font(.caption2.weight(.semibold))
+                    .monospaced()
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityLabel("Language \(languageBadge)")
+            }
 
             if item.itemCount > 0 {
                 Text("\(item.itemCount)")
@@ -209,6 +225,53 @@ private struct SourceRow: View {
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private var languageBadge: String? {
+        let trimmed = item.language.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.uppercased()
+    }
+}
+
+/// A source's own icon: from the imported package when there is one, else from the repository
+/// index, and its symbol when it has no picture.
+private struct SourceIcon: View {
+    let item: SourceSummary
+
+    @Environment(AppStore.self) private var store
+
+    private var installedExtension: InstalledExtension? {
+        guard !item.packageName.isEmpty else { return nil }
+        return store.extensionStore.extensions.first { $0.packageName == item.packageName }
+    }
+
+    private var remoteIconURL: URL? {
+        guard !item.packageName.isEmpty else { return nil }
+        return store.extensionRepositories.iconURL(for: item.packageName)
+    }
+
+    var body: some View {
+        Group {
+            if let installed = installedExtension,
+               let image = store.extensionStore.iconImage(for: installed) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 38, height: 38)
+                    .background(Color.secondary.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            } else if let url = remoteIconURL {
+                ExtensionIcon(url: url, size: 38)
+            } else {
+                Image(systemName: item.symbol)
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .frame(width: 38, height: 38)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

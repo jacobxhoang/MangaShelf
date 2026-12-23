@@ -12,6 +12,10 @@ protocol MangaSource {
     var name: String { get }
     var summary: String { get }
     var symbol: String { get }
+    /// The source's language code, when it has one ("en", "ja", "all").
+    var language: String { get }
+    /// The extension package a source belongs to, when it comes from one.
+    var packageName: String { get }
 
     func popular() async throws -> [Manga]
     /// The source's newest titles, the second half of Browse in Mihon; its popular list when
@@ -42,6 +46,8 @@ protocol MangaSource {
 }
 
 extension MangaSource {
+    var language: String { "" }
+    var packageName: String { "" }
     func coverURL(for manga: Manga) -> URL? { nil }
     /// A source with no latest list of its own shows its popular one.
     func latest() async throws -> [Manga] { try await popular() }
@@ -77,13 +83,18 @@ struct SourceSummary: Identifiable, Hashable {
     let name: String
     let summary: String
     let symbol: String
+    let language: String
+    let packageName: String
     let itemCount: Int
 
-    init(source: MangaSource, itemCount: Int) {
+    init(source: MangaSource, itemCount: Int, language: String? = nil) {
         self.id = source.id
         self.name = source.name
         self.summary = source.summary
         self.symbol = source.symbol
+        let override = language?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.language = override.isEmpty ? source.language : override
+        self.packageName = source.packageName
         self.itemCount = itemCount
     }
 }

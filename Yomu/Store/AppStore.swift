@@ -398,8 +398,8 @@ final class AppStore {
     }
 
     var sourceSummaries: [SourceSummary] {
-        var items: [SourceSummary] = scriptedSources.map { SourceSummary(source: $0, itemCount: 0) }
-        items.append(contentsOf: runtimeSources.map { SourceSummary(source: $0, itemCount: 0) })
+        var items: [SourceSummary] = scriptedSources.map { summary(for: $0) }
+        items.append(contentsOf: runtimeSources.map { summary(for: $0) })
 
         // Only offered once an address is saved, so it never looks broken.
         let address = settings.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -407,6 +407,17 @@ final class AppStore {
             items.append(SourceSummary(source: suwayomiSource, itemCount: 0))
         }
         return items
+    }
+
+    /// A source as Browse lists it. An extension that doesn't say its language itself gets the
+    /// one the repository lists for its package.
+    private func summary(for source: any MangaSource) -> SourceSummary {
+        var language = source.language
+        if language.isEmpty, !source.packageName.isEmpty,
+           let entry = extensionRepositories.entry(for: source.packageName)?.entry {
+            language = entry.language
+        }
+        return SourceSummary(source: source, itemCount: 0, language: language)
     }
 
     // MARK: - On-device sources
