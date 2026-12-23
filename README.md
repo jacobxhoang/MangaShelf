@@ -134,13 +134,12 @@ Built and working today:
 - Library browsing, sorting, filtering, categories, updates and list/grid layout
 - Paged and webtoon reader with double page, zoom, continuous next-chapter scroll and tap layouts
 - On-device extension runtime, repository installs, updates and JavaScript sources
-- Offline downloads, global search, reading history, statistics and backups
+- Offline downloads, global search with recent searches, reading history, statistics and backups
 
 Planned next:
 
 - MyAnimeList and AniList progress tracking
 - Scheduled automatic backups with backup history
-- Recent search history
 
 ---
 

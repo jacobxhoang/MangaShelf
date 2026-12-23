@@ -123,10 +123,14 @@ struct GlobalSearchView: View {
     var body: some View {
         Group {
             if !didSearch {
-                ContentUnavailableView {
-                    Label("Search every source", systemImage: "magnifyingglass")
-                } description: {
-                    Text("Type a title and press Search: the query goes to every extension and server at once.")
+                if store.recentSearches.isEmpty {
+                    ContentUnavailableView {
+                        Label("Search every source", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Type a title and press Search: the query goes to every extension and server at once.")
+                    }
+                } else {
+                    recentSearchesList
                 }
             } else if groups.isEmpty && !isSearching {
                 ContentUnavailableView {
@@ -163,6 +167,42 @@ struct GlobalSearchView: View {
         .task {
             if targets.isEmpty { targets = await allTargets() }
         }
+    }
+
+    private var recentSearchesList: some View {
+        List {
+            Section {
+                ForEach(store.recentSearches, id: \.self) { search in
+                    Button {
+                        pick(search)
+                    } label: {
+                        HStack(spacing: Space.snug) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .foregroundStyle(.secondary)
+                            Text(search)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressedButtonStyle())
+                    .swipeActions(edge: .trailing) {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            store.removeRecentSearch(search)
+                        }
+                    }
+                    .contextMenu {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            store.removeRecentSearch(search)
+                        }
+                    }
+                }
+            } header: {
+                Text("Recent searches")
+            }
+        }
+        .listStyle(.insetGrouped)
     }
 
     private var results: some View {
@@ -217,15 +257,21 @@ struct GlobalSearchView: View {
 
     /// One source per runtime worker at a time, results shown as each one answers, in source order.
     /// A newer search cancels the one before it, and a cancelled answer never lands.
-    private func startSearch() {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func startSearch(_ text: String? = nil) {
+        let trimmed = (text ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if query != trimmed { query = trimmed }
+        store.recordSearch(trimmed)
         searchTask?.cancel()
         searchGeneration += 1
         let generation = searchGeneration
         searchTask = Task {
             await run(query: trimmed, generation: generation)
         }
+    }
+
+    private func pick(_ search: String) {
+        startSearch(search)
     }
 
     private func run(query trimmed: String, generation: Int) async {

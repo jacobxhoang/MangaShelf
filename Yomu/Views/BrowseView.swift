@@ -346,6 +346,32 @@ struct SourceBrowserView: View {
         .navigationTitle(source?.name ?? "Source")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: subSources.isEmpty ? "Search source" : "Search extensions")
+        .searchSuggestions {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ForEach(store.recentSearches, id: \.self) { search in
+                    HStack(spacing: Space.snug) {
+                        Button {
+                            query = search
+                        } label: {
+                            Label(search, systemImage: "clock.arrow.circlepath")
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.removeRecentSearch(search)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(search)")
+                    }
+                }
+            }
+        }
         .navigationDestination(for: Manga.self) { manga in
             MangaDetailView(manga: manga)
         }
@@ -494,11 +520,13 @@ struct SourceBrowserView: View {
 
         guard subSources.isEmpty else { return }
 
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { store.recordSearch(trimmed) }
+
         isLoading = true
         defer { isLoading = false }
 
         do {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             // Filters narrow a search, so with any applied the source is searched even for an
             // empty query instead of showing its popular list.
             let result: [Manga]
@@ -589,6 +617,32 @@ struct SubSourceBrowserView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search \(title)")
+        .searchSuggestions {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ForEach(store.recentSearches, id: \.self) { search in
+                    HStack(spacing: Space.snug) {
+                        Button {
+                            query = search
+                        } label: {
+                            Label(search, systemImage: "clock.arrow.circlepath")
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            store.removeRecentSearch(search)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(search)")
+                    }
+                }
+            }
+        }
         .task(id: "\(query)|\(mode.rawValue)") {
             // Typing shouldn't ask the server on every keystroke: wait for a pause first.
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -663,12 +717,14 @@ struct SubSourceBrowserView: View {
             return
         }
 
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { store.recordSearch(trimmed) }
+
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
         do {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             let result: [Manga]
             if !trimmed.isEmpty {
                 result = try await source.search(trimmed, in: subSourceID)

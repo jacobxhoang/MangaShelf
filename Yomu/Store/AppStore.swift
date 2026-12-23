@@ -133,6 +133,7 @@ final class AppStore {
             updates = state.updates ?? [:]
             lastUpdateCheck = state.lastUpdateCheck
             history = state.history ?? []
+            recentSearches = state.recentSearches ?? []
             lastBackup = state.lastBackup
             categories = state.categories ?? []
             readingTime.restore(state.readingTime ?? [:])
@@ -822,6 +823,34 @@ final class AppStore {
         save()
     }
 
+    // MARK: - Recent searches
+
+    /// The last searches made in Browse, newest first, offered when a search field is tapped.
+    private(set) var recentSearches: [String] = []
+    private static let recentSearchLimit = 20
+
+    /// Keeps a search at the top of the list, replacing an older copy of the same text.
+    func recordSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        recentSearches.removeAll {
+            $0.compare(trimmed, options: .caseInsensitive) == .orderedSame
+        }
+        recentSearches.insert(trimmed, at: 0)
+        if recentSearches.count > Self.recentSearchLimit {
+            recentSearches.removeLast(recentSearches.count - Self.recentSearchLimit)
+        }
+        save()
+    }
+
+    func removeRecentSearch(_ query: String) {
+        recentSearches.removeAll {
+            $0.compare(query, options: .caseInsensitive) == .orderedSame
+        }
+        save()
+    }
+
     // MARK: - Reading progress
 
     func readingProgress(for manga: Manga) -> ReadingProgress? {
@@ -1008,6 +1037,7 @@ final class AppStore {
         var updates: [String: [Chapter]]? = nil
         var lastUpdateCheck: Date? = nil
         var history: [HistoryEntry]? = nil
+        var recentSearches: [String]? = nil
         var lastBackup: Date? = nil
         var categories: [LibraryCategory]? = nil
         var readingTime: [String: Double]? = nil
@@ -1032,6 +1062,7 @@ final class AppStore {
             updates: updates.isEmpty ? nil : updates,
             lastUpdateCheck: lastUpdateCheck,
             history: history.isEmpty ? nil : history,
+            recentSearches: recentSearches.isEmpty ? nil : recentSearches,
             lastBackup: lastBackup,
             categories: categories.isEmpty ? nil : categories,
             readingTime: readingTime.days.isEmpty ? nil : readingTime.days
