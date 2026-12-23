@@ -220,7 +220,20 @@ jobs:
       - name: Build host JARs
         id: build
         working-directory: nobu/ExtensionHost
-        run: ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log
+        run: |
+          set -uo pipefail
+          # A dependency fetch can fail on a busy network; one retry keeps a push from going red
+          # for that alone, and pipefail surfaces the real Gradle failure if it still fails.
+          for attempt in 1 2; do
+            if ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 1 ]; then
+              echo "::warning title=host::Gradle build failed; retrying once"
+              sleep 5
+            fi
+          done
+          exit 1
 
       - name: Report failure
         if: failure()
