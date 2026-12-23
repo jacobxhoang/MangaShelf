@@ -28,6 +28,9 @@ final class AppStore {
 
     /// How long the reader was open, by the day: Mihon's statistics adds it up as time read.
     let readingTime: ReadingTime
+    /// The chapters and details a title last came back with: a title opens with its chapter
+    /// count and list at once while the source is asked again.
+    let chaptersCache: ChapterCache
 
     /// Sources that run entirely on this device, as JavaScript files.
     private(set) var scriptedSources: [ScriptedSource] = []
@@ -69,6 +72,9 @@ final class AppStore {
         )
         readingTime = ReadingTime(
             root: directory.appendingPathComponent("ReadingTime", isDirectory: true)
+        )
+        chaptersCache = ChapterCache(
+            root: directory.appendingPathComponent("Chapters", isDirectory: true)
         )
 
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -580,7 +586,8 @@ final class AppStore {
                 source: source,
                 number: entry.knownChapterNumber,
                 date: entry.knownChapterDate,
-                read: readChapters
+                read: readChapters,
+                cache: chaptersCache
             )
         }
         updateTotal = jobs.count
@@ -647,6 +654,8 @@ final class AppStore {
         let date: Date?
         /// The chapters already read, for the title's unread count.
         let read: Set<String>
+        /// Where the list goes so opening the title shows it without asking again.
+        let cache: ChapterCache
     }
 
     /// Asks the source once and answers with what is new, the newest chapter of all, and how
@@ -656,6 +665,9 @@ final class AppStore {
     ) async -> (String, [Chapter], Chapter?, Int) {
         guard let list = try? await job.source.chapters(for: job.manga) else {
             return (job.id, [], nil, 0)
+        }
+        if !list.isEmpty {
+            job.cache.update(mangaID: job.id, chapters: list)
         }
 
         let newest = list.max { $0.number < $1.number }

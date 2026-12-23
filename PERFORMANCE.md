@@ -64,7 +64,10 @@ Each page is one image, and for extension sources one call through the host:
   reads a repository's index again only when it is ten minutes old; a refresh added or pulled
   down replaces it at once. The bundled catalogue is put in place first, without fetching it
   again on the way to adding an extension.
-- **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw.
+- **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw. The chapters
+  and details a title last came back with are kept in `ChapterCache` and shown at once on the
+  next open while the source is asked again; the details and chapters calls are applied as each
+  arrives instead of waiting for both, and update checks fill the same cache.
 - **Library** (`LibraryView`): the sort runs when the library or its order changes, not on
   every redraw; the category counts are one pass; the offline filter reads downloads once.
 - **Searches** (`SourceBrowserView`, `SubSourceBrowserView`, `TagSearchView`): 320 ms after

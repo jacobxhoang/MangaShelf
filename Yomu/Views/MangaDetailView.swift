@@ -117,7 +117,10 @@ struct MangaDetailView: View {
             }
         }
         .task {
-            if chapters.isEmpty { await load() }
+            if chapters.isEmpty {
+                await showCached()
+                await load()
+            }
         }
         .navigationDestination(item: $tagSearch) { search in
             TagSearchView(
@@ -590,9 +593,20 @@ struct MangaDetailView: View {
     // MARK: - Loading
 
     private func reload() async {
-        chapters = []
         loadError = nil
         await load()
+    }
+
+    /// Shows what was last read for this title at once — its chapter count and list, its
+    /// author and tags — while the source is asked for them again.
+    private func showCached() async {
+        guard let cached = await store.chaptersCache.entry(for: manga.id) else { return }
+        if chapters.isEmpty, !cached.chapters.isEmpty {
+            chapters = cached.chapters
+        }
+        if details == nil, let saved = cached.details {
+            details = saved
+        }
     }
 
     /// The chapters that have been kept offline, rebuilt from the downloads so
@@ -610,7 +624,8 @@ struct MangaDetailView: View {
     }
 
     /// The title's record and its chapters, asked for at the same time the way Mihon asks for
-    /// them when a title opens: one of them alone can be missing when the other is there.
+    /// them when a title opens: each answer is used as soon as it arrives, so the chapter list
+    /// and count never wait for a details call the site may answer much later.
     private func load() async {
         guard let source = store.source(id: manga.sourceID) else {
             isLoading = false
@@ -619,47 +634,43 @@ struct MangaDetailView: View {
 
         isLoading = true
 
-        let detailsTask = Task { () -> Result<Manga, any Error> in
-            do { return .success(try await source.details(for: manga)) } catch { return .failure(error) }
-        }
-        let chaptersTask = Task { () -> Result<[Chapter], any Error> in
-            do { return .success(try await source.chapters(for: manga)) } catch { return .failure(error) }
-        }
-
-        let detailsResult = await detailsTask.value
-        let chaptersResult = await chaptersTask.value
-
-        switch detailsResult {
-        case .success(let fresh):
-            let merged = shown.merging(fresh)
-            details = merged
-            detailsError = nil
-            store.updateStoredManga(merged)
-        case .failure(let error):
-            detailsError = error.localizedDescription
-        }
-
-        switch chaptersResult {
-        case .success(let list):
-            chapters = list
-            loadError = nil
-            // A title moved from another source gets its read marks and place back now that
-            // its chapter list is here.
-            store.applyMigratedState(list, manga: shown)
-        case .failure(let error):
-            let saved = downloadedChapters
-            if !saved.isEmpty {
-                // Offline: the chapters that are kept here are still readable.
-                chapters = saved
-                loadError = nil
-            } else {
-                chapters = []
-                // Say what went wrong instead of showing a silent empty list.
-                loadError = error.localizedDescription
+        let detailsTask = Task { @MainActor in
+            do {
+                let fresh = try await source.details(for: manga)
+                let merged = shown.merging(fresh)
+                details = merged
+                detailsError = nil
+                store.updateStoredManga(merged)
+                store.chaptersCache.update(mangaID: manga.id, details: merged)
+            } catch {
+                detailsError = error.localizedDescription
             }
         }
+        let chaptersTask = Task { @MainActor in
+            do {
+                let list = try await source.chapters(for: manga)
+                chapters = list
+                loadError = nil
+                // A title moved from another source gets its read marks and place back now that
+                // its chapter list is here.
+                store.applyMigratedState(list, manga: shown)
+                store.chaptersCache.update(mangaID: manga.id, chapters: list, details: details ?? shown)
+            } catch {
+                let saved = downloadedChapters
+                if !saved.isEmpty {
+                    // Offline: the chapters that are kept here are still readable.
+                    chapters = saved
+                    loadError = nil
+                } else if chapters.isEmpty {
+                    // Say what went wrong instead of showing a silent empty list.
+                    loadError = error.localizedDescription
+                }
+            }
+            isLoading = false
+        }
 
-        isLoading = false
+        await detailsTask.value
+        await chaptersTask.value
     }
 
     /// Only the title's own record, for the notice's Try again. A second failure says why too.
@@ -672,6 +683,7 @@ struct MangaDetailView: View {
             details = merged
             detailsError = nil
             store.updateStoredManga(merged)
+            store.chaptersCache.update(mangaID: manga.id, details: merged)
         } catch {
             detailsError = error.localizedDescription
         }

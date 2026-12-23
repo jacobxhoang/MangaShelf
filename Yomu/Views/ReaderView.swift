@@ -722,23 +722,31 @@ struct ReaderView: View {
     private func loadChapters() async {
         guard chapters.isEmpty else { return }
 
+        // What was kept from before shows the way on at once; the source is asked after.
+        if let cached = await store.chaptersCache.entry(for: manga.id), !cached.chapters.isEmpty {
+            chapters = cached.chapters
+        }
+
         // Offline, the downloaded chapters are the ones that can be opened anyway.
-        let downloaded = store.downloads.entries(for: manga.id)
-        if !downloaded.isEmpty {
-            chapters = downloaded.map { entry in
-                Chapter(
-                    mangaID: manga.id,
-                    url: entry.chapterURL,
-                    name: entry.chapterName,
-                    number: entry.chapterNumber,
-                    dateUpload: entry.dateUpload
-                )
+        if chapters.isEmpty {
+            let downloaded = store.downloads.entries(for: manga.id)
+            if !downloaded.isEmpty {
+                chapters = downloaded.map { entry in
+                    Chapter(
+                        mangaID: manga.id,
+                        url: entry.chapterURL,
+                        name: entry.chapterName,
+                        number: entry.chapterNumber,
+                        dateUpload: entry.dateUpload
+                    )
+                }
             }
         }
 
         guard let source = store.source(id: manga.sourceID) else { return }
         if let list = try? await source.chapters(for: manga), !list.isEmpty {
             chapters = list
+            store.chaptersCache.update(mangaID: manga.id, chapters: list)
         }
     }
 
