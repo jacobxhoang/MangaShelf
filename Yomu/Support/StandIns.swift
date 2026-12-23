@@ -514,8 +514,9 @@ extension VirtualMachine {
             .object(vm.handle(args, 0))
         }
         register("java.lang.String.hashCode()I") { vm, args in
+            guard let units = vm.utf16(at: vm.handle(args, 0)) else { return .int(0) }
             var hash: Int32 = 0
-            for unit in vm.text(args, 0).utf16 {
+            for unit in units {
                 hash = 31 &* hash &+ Int32(unit)
             }
             return .int(hash)
@@ -533,15 +534,19 @@ extension VirtualMachine {
             .object(vm.stringHandle(vm.text(args, 0).trimmingCharacters(in: .whitespacesAndNewlines)))
         }
         register("java.lang.String.substring(I)Ljava/lang/String;") { vm, args in
-            let characters = Array(vm.text(args, 0))
+            guard let characters = vm.utf16(at: vm.handle(args, 0)) else {
+                return .object(vm.stringHandle(""))
+            }
             let start = min(max(Int(vm.int(args, 1)), 0), characters.count)
-            return .object(vm.stringHandle(String(characters[start...])))
+            return .object(vm.stringHandle(String(decoding: characters[start...], as: UTF16.self)))
         }
         register("java.lang.String.substring(II)Ljava/lang/String;") { vm, args in
-            let characters = Array(vm.text(args, 0))
+            guard let characters = vm.utf16(at: vm.handle(args, 0)) else {
+                return .object(vm.stringHandle(""))
+            }
             let start = min(max(Int(vm.int(args, 1)), 0), characters.count)
             let end = min(max(Int(vm.int(args, 2)), start), characters.count)
-            return .object(vm.stringHandle(String(characters[start..<end])))
+            return .object(vm.stringHandle(String(decoding: characters[start..<end], as: UTF16.self)))
         }
         register("java.lang.String.startsWith(Ljava/lang/String;)Z") { vm, args in
             .int(vm.text(args, 0).hasPrefix(vm.text(args, 1)) ? 1 : 0)
@@ -559,7 +564,7 @@ extension VirtualMachine {
             return .int(Int32(text.distance(from: text.startIndex, to: range.lowerBound)))
         }
         register("java.lang.String.charAt(I)C") { vm, args in
-            let units = Array(vm.text(args, 0).utf16)
+            guard let units = vm.utf16(at: vm.handle(args, 0)) else { return .int(0) }
             let index = Int(vm.int(args, 1))
             guard index >= 0, index < units.count else { return .int(0) }
             return .int(Int32(units[index]))

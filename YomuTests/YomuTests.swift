@@ -528,3 +528,13 @@ struct JsoupSelectorTests {
         #expect(CssSelector.first(document, "div.row span.top-2\\.5") == nil)
     }
 }
+
+/// The interpreter's own program: arithmetic, strings, arrays and objects, run in
+/// the Dalvik bytecode it decodes itself.
+struct InterpreterTests {
+    @Test func theSelfTestProgramPasses() {
+        let checks = InterpreterSelfTest.run()
+        #expect(!checks.isEmpty)
+        #expect(checks.allSatisfy(\.passed))
+    }
+}

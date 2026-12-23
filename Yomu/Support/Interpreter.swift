@@ -195,6 +195,9 @@ final class VirtualMachine {
 
     private var heap: [HeapObject] = []
     private var stringHandles: [String: UInt32] = [:]
+    /// The UTF-16 units of the strings the extension's code has counted or
+    /// indexed, kept by their string handle.
+    private var utf16Units: [UInt32: [UInt16]] = [:]
     private var classHandles: [String: UInt32] = [:]
     private var staticFields: [Int: UInt64] = [:]
     private var natives: [String: Native] = [:]
@@ -703,6 +706,7 @@ final class VirtualMachine {
     func replace(_ handle: UInt32, with object: HeapObject) {
         guard handle != 0, Int(handle) <= heap.count else { return }
         heap[Int(handle) - 1] = object
+        utf16Units[handle] = nil
     }
 
     func object(at handle: UInt32) -> HeapObject? {
@@ -713,6 +717,17 @@ final class VirtualMachine {
     func string(at handle: UInt32) -> String? {
         if case .string(let text)? = object(at: handle) { return text }
         return nil
+    }
+
+    /// The UTF-16 units of a string, the way Java counts and indexes them:
+    /// built once for a string handle and kept, so an extension that scans a
+    /// page a character at a time is not rebuilding it for every character.
+    func utf16(at handle: UInt32) -> [UInt16]? {
+        if let cached = utf16Units[handle] { return cached }
+        guard let text = string(at: handle) else { return nil }
+        let units = Array(text.utf16)
+        utf16Units[handle] = units
+        return units
     }
 
     /// A string object, for arguments handed to `run`.
@@ -1883,10 +1898,10 @@ final class VirtualMachine {
         }
 
         natives["java.lang.String.length()I"] = { vm, args in
-            guard let text = vm.string(at: args.first ?? 0) else {
+            guard let units = vm.utf16(at: args.first ?? 0) else {
                 throw InterpreterError.nullReference("java.lang.String.length")
             }
-            return .int(Int32(text.utf16.count))
+            return .int(Int32(units.count))
         }
 
         natives["java.lang.String.isEmpty()Z"] = { vm, args in

@@ -73,6 +73,16 @@ Each page is one image, and for extension sources one call through the host:
 - **Imports** (`AppStore.importLocal`): folder and archive copies run on a background task with
   a spinner where the import button was; security-scoped access is taken on the main thread.
 
+## Extensions
+
+- **Strings** (`VirtualMachine.utf16`): a string's UTF-16 units are built once for its handle
+  and kept, so `length()`, `charAt(I)` and `substring` read them instead of rebuilding the
+  whole string for every character. A source that scans a page a character at a time is
+  linear: Armageddon's list went from 40 s to 0.5 s, Asura Toons from 16 s to 0.6 s.
+- **Calls** (`VirtualMachine.callable`, `operations`): a method is looked up once per class
+  and member, and an instruction is decoded once per place in the code, so loops and repeated
+  calls cost no decoding or lookup.
+
 ## UI rules that go with the above
 
 - Taps answer within the moment: plain buttons use `PressedButtonStyle` (dim and ease, no
