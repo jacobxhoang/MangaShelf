@@ -290,6 +290,12 @@ final class RuntimeSource: MangaSource {
         vm.webChallenge = { url, userAgent in
             WebChallenge.shared.solve(url: url, userAgent: userAgent)
         }
+        // An extension that loads its site's own script in a web view gets a page the app
+        // really runs: the script executes and the Java objects the extension gave it hear
+        // what it sends back.
+        vm.makeLivePage = {
+            HostLivePage.open()
+        }
         var source = try vm.instantiate(className: className)
         // Newer packages hand their sources out from a factory: the class the
         // package names makes them, and the first one is the source asked for.

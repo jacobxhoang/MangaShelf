@@ -33,6 +33,10 @@ final class NativeWebView {
     var chromeClient: UInt32 = 0
     var settings = NativeWebSettings()
     var destroyed = false
+    /// The Java objects the page may call, by the name it calls them by.
+    var interfaces: [String: UInt32] = [:]
+    /// The page as the app really runs it, when it can.
+    var page: LiveWebPage?
 
     init(userAgent: String) {
         self.userAgent = userAgent
@@ -92,6 +96,25 @@ extension VirtualMachine {
             try vm.webView(args, 0, "WebView.setWebViewClient").client = vm.handle(args, 1)
             return .void
         }
+        // A Java object the page may call: `bridge.postMessage(...)` in the site's own script.
+        // The object is kept by the name the page uses, and the page is given a shim for it.
+        for descriptor in [
+            "addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V",
+            "addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V",
+        ] {
+            register("android.webkit.WebView.\(descriptor)") { vm, args in
+                let view = try vm.webView(args, 0, "WebView.addJavascriptInterface")
+                let name = vm.text(args, 2)
+                guard !name.isEmpty else { return .void }
+                view.interfaces[name] = vm.handle(args, 1)
+                return .void
+            }
+        }
+        register("android.webkit.WebView.removeJavascriptInterface(Ljava/lang/String;)V") { vm, args in
+            let view = try vm.webView(args, 0, "WebView.removeJavascriptInterface")
+            view.interfaces[vm.text(args, 1)] = nil
+            return .void
+        }
         register("android.webkit.WebView.setWebChromeClient(Landroid/webkit/WebChromeClient;)V") { vm, args in
             try vm.webView(args, 0, "WebView.setWebChromeClient").chromeClient = vm.handle(args, 1)
             return .void
@@ -120,13 +143,18 @@ extension VirtualMachine {
             let view = try vm.webView(args, 0, "WebView.evaluateJavascript")
             let script = vm.text(args, 1)
             let callback = vm.handle(args, 2)
-            let answer = vm.webViewScript(view, script: script)
+            // A live page answers with its own JavaScript engine; a page the app only fetched
+            // answers the few reads an extension checks it with.
+            let answer = view.page?.evaluate(script) ?? vm.webViewScript(view, script: script)
+            vm.pumpPageEvents(view, handle: vm.handle(args, 0))
             if callback != 0 {
+                let text = answer as? String
+                let literal = text ?? vm.jsonLiteral(answer)
                 _ = try? vm.call(
                     method: "onReceiveValue",
                     descriptor: "(Ljava/lang/Object;)V",
                     on: callback,
-                    arguments: [.object(vm.stringHandle(vm.jsonLiteral(answer)))]
+                    arguments: [.object(vm.stringHandle(literal))]
                 )
             }
             return .void
@@ -205,13 +233,28 @@ extension VirtualMachine {
         }
     }
 
-    /// Loads a page the way the WebView would: for real, through the app's
-    /// browser view, then reports it to the view's client.
+    /// Loads a page the way the WebView would: for real through the app's browser view, so the
+    /// site's scripts run — and, when the extension gave the page Java objects to call, they hear
+    /// what it sends them before the call returns, which is how a source that signs its requests
+    /// with the site's own script gets its keys.
     func loadWebView(_ handle: UInt32, address: String) {
         guard let view = payload(at: handle, as: NativeWebView.self) else { return }
         view.url = address
         view.html = ""
         let userAgent = view.settings.userAgentString ?? view.userAgent
+
+        if let makePage = makeLivePage, let page = makePage() {
+            view.page = page
+            page.loadAddress(address, userAgent: userAgent, interfaces: Array(view.interfaces.keys))
+            page.settle(timeout: Self.pageTimeout)
+            view.html = page.html()
+            view.title = page.title()
+            notifyWebClient(view, handle: handle, started: true)
+            pumpPageEvents(view, handle: handle)
+            notifyWebClient(view, handle: handle, started: false)
+            return
+        }
+
         if let solve = webChallenge, let outcome = solve(address, userAgent) {
             view.html = outcome.html
             view.title = outcome.title
@@ -224,12 +267,53 @@ extension VirtualMachine {
         notifyWebClient(view, handle: handle, started: false)
     }
 
-    /// Shows HTML the extension handed over instead of a page from the web.
+    /// Shows HTML the extension handed over instead of a page from the web. A page built this
+    /// way is where a source's own signing script runs.
     func showWebView(_ handle: UInt32, html: String) {
         guard let view = payload(at: handle, as: NativeWebView.self) else { return }
         view.html = html
+
+        if let makePage = makeLivePage, let page = makePage() {
+            view.page = page
+            page.loadHTML(
+                html,
+                base: view.url,
+                userAgent: view.settings.userAgentString ?? view.userAgent,
+                interfaces: Array(view.interfaces.keys)
+            )
+            page.settle(timeout: Self.pageTimeout)
+            notifyWebClient(view, handle: handle, started: true)
+            pumpPageEvents(view, handle: handle)
+            notifyWebClient(view, handle: handle, started: false)
+            return
+        }
+
         notifyWebClient(view, handle: handle, started: true)
         notifyWebClient(view, handle: handle, started: false)
+    }
+
+    /// How long a page is given to run the script the extension put in it.
+    private static let pageTimeout: TimeInterval = 12
+
+    /// Sends the page's messages to the Java objects that asked to hear them, running the
+    /// extension's own code for each call as the page's thread would.
+    func pumpPageEvents(_ view: NativeWebView, handle: UInt32) {
+        guard let page = view.page else { return }
+        for event in page.drainEvents() {
+            guard let target = view.interfaces[event.interface], target != 0 else { continue }
+            let text = stringHandle(event.argumentsText(event.arguments))
+            for descriptor in ["(Ljava/lang/String;)V", "(Ljava/lang/Object;)V"] {
+                if responds(to: event.method, descriptor: descriptor, on: target) {
+                    _ = try? call(
+                        method: event.method,
+                        descriptor: descriptor,
+                        on: target,
+                        arguments: [.object(text)]
+                    )
+                    break
+                }
+            }
+        }
     }
 
     func notifyWebClient(_ view: NativeWebView, handle: UInt32, started: Bool) {

@@ -231,6 +231,11 @@ final class VirtualMachine {
     /// guarded, with the address and the user agent to open it as.
     var webChallenge: ((String, String) -> WebChallengeResult?)?
 
+    /// Makes a page the app runs for real, for an extension that loads its site's own
+    /// JavaScript in a web view: the page's scripts execute, and the Java objects it was
+    /// given hear what it sends them.
+    var makeLivePage: (() -> LiveWebPage?)?
+
     /// The user agent the app's requests and its web view both wear.
     var webUserAgent: String?
 

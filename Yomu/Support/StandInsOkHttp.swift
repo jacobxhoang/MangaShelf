@@ -10,14 +10,14 @@ import Foundation
 
 /// What a request without a User-Agent of its own is sent as.
 ///
-/// An app agent rather than a browser one: a site's HTML reads fine as either, but the APIs
-/// extensions talk to answer a browser user agent with a browser check (MangaDex's edge
-/// challenge, for one) instead of JSON. The web views keep the browser agent — that is what a
-/// challenge expects — and the pages they open do the browser work.
-let defaultUserAgent = "Yomu/1.3 (Mihon extension host)"
-
-/// The browser user agent a web view wears, for the sites that check for one.
+/// A browser agent, which is what a site's pages expect — and what the bot checks in front of
+/// many of them look for. An API that refuses a browser agent (MangaDex's edge challenge answers
+/// one with a redirect and a 403) is sent the app's own agent instead: `perform` asks again with
+/// it and remembers the host, so the rest of the session goes straight through.
 let browserUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+/// The app's own agent, for the hosts that want a client rather than a browser.
+let defaultUserAgent = "Yomu/1.3 (Mihon extension host)"
 
 // MARK: - Payloads
 
