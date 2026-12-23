@@ -56,8 +56,7 @@ nonisolated enum SourceSearch {
         }
     }
 
-    /// A source's targets: the source itself, or each of its extensions when it holds several
-    /// (a Suwayomi server's installed extensions).
+    /// A source's targets: the source itself, or each of its extensions when it holds several.
     static func targets(for source: any MangaSource) async -> [SearchTarget] {
         let subs = (try? await source.subSources()) ?? []
 

@@ -120,7 +120,7 @@ struct BrowseView: View {
                     } header: {
                         Text("Sources")
                     } footer: {
-                        Text("Extensions you install run on the app's own runtime. A Suwayomi server under More is a second way to reach them: it installs the extensions and serves their pages.")
+                        Text("Extensions you install run on the app's own runtime.")
                     }
                 }
             }
@@ -475,7 +475,7 @@ struct SourceBrowserView: View {
         }
         errorMessage = nil
 
-        // A source that holds other sources (Suwayomi) is asked once for them.
+        // A source that holds other sources is asked once for them.
         if !didLoadSubSources {
             didLoadSubSources = true
 

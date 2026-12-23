@@ -20,7 +20,6 @@ final class AppStore {
     /// until then, instead of waiting for the disk before drawing anything.
     private(set) var isLoaded = false
 
-    let suwayomiSource = SuwayomiSource()
     private let scriptLibrary: ScriptLibrary
     let extensionStore: ExtensionStore
     let extensionRepositories: ExtensionRepositories
@@ -138,8 +137,6 @@ final class AppStore {
             categories = state.categories ?? []
             readingTime.restore(state.readingTime ?? [:])
         }
-
-        suwayomiSource.serverAddress = settings.serverURL
 
         if state != nil {
             // Installs from before the sample titles were taken out drop them once.
@@ -372,7 +369,6 @@ final class AppStore {
     var sources: [any MangaSource] {
         var items: [any MangaSource] = scriptedSources.map { $0 as any MangaSource }
         items.append(contentsOf: runtimeSources.map { $0 as any MangaSource })
-        items.append(suwayomiSource)
         return items
     }
 
@@ -393,19 +389,12 @@ final class AppStore {
     func source(id: String) -> (any MangaSource)? {
         if let scripted = scriptedSources.first(where: { $0.id == id }) { return scripted }
         if let runtime = runtimeSources.first(where: { $0.id == id }) { return runtime }
-        if id == suwayomiSource.id { return suwayomiSource }
         return nil
     }
 
     var sourceSummaries: [SourceSummary] {
         var items: [SourceSummary] = scriptedSources.map { summary(for: $0) }
         items.append(contentsOf: runtimeSources.map { summary(for: $0) })
-
-        // Only offered once an address is saved, so it never looks broken.
-        let address = settings.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !address.isEmpty, suwayomiSource.isConfigured {
-            items.append(SourceSummary(source: suwayomiSource, itemCount: 0))
-        }
         return items
     }
 
@@ -1001,7 +990,6 @@ final class AppStore {
         removeBooks(from: "demo")
         removeBooks(from: "local")
         lastBackup = Date()
-        suwayomiSource.serverAddress = settings.serverURL
         save()
     }
 
@@ -1034,8 +1022,6 @@ final class AppStore {
     /// saves progress, and a mode change saves the settings — so only the newest state is
     /// written: the reader never waits on the disk.
     func save() {
-        suwayomiSource.serverAddress = settings.serverURL
-
         let state = PersistedState(
             library: library,
             progress: progress,

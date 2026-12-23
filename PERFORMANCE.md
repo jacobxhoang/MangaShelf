@@ -45,8 +45,8 @@ Each page is one image, and for extension sources one call through the host:
 - **Decoded to size** (`ImageStore.prepared`): ImageIO makes the thumbnail directly at the
   display width (2000 px for pages, 640 px for covers) instead of decoding the full scan and
   shrinking it; this runs away from the main thread.
-- **Kept on disk** (`RemoteImages`): extension pages are stored beside Suwayomi's, so turning
-  back to a page costs no network; the folder is trimmed to 512 MB, oldest first.
+- **Kept on disk** (`RemoteImages`): extension pages are stored in the cache, so turning back
+  to a page costs no network. The folder is trimmed to 512 MB, oldest first.
 - **Ahead of the reader** (`ReaderView.preloadUpcoming`): six pages ahead in webtoon mode and
   three spreads ahead in paged mode are loadable at any time — asked for as the pages on
   screen move (`.onAppear`, `onScrollTargetVisibilityChange`), not only when the scroll
@@ -77,11 +77,6 @@ Each page is one image, and for extension sources one call through the host:
   typing stops (an emptied field searches at once), an answer a newer search replaced is
   dropped, and a reload shows a thin bar over the list that is already there.
 - **A source's filters** are asked for after its titles are on screen, not before.
-
-## Network
-
-- **One client per Suwayomi address** (`SuwayomiSource`): its URLSession, connections and
-  cookies carry from call to call instead of a fresh session per request.
 
 ## Extensions
 

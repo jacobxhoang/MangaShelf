@@ -144,7 +144,6 @@ struct SettingsDecodingTests {
         #expect(settings.readingMode == .webtoon)
         #expect(settings.showPageNumber == false)
         #expect(settings.doublePage == true)
-        #expect(settings.serverURL == "http://box:4567")
         #expect(settings.chapterOrder == .newest)
         #expect(settings.chapterFilter == .all)
         #expect(settings.keepScreenOn == true)

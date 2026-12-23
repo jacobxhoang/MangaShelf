@@ -11,9 +11,6 @@ struct MoreView: View {
     @State private var showResetDialog = false
     @State private var showsClearHistoryDialog = false
     @State private var showsClearCacheDialog = false
-    @State private var isTesting = false
-    @State private var serverResult: String?
-    @State private var serverSucceeded = true
     @State private var cacheSize = "—"
 
     var body: some View {
@@ -42,57 +39,15 @@ struct MoreView: View {
                 }
 
                 Section {
-                    TextField("http://192.168.1.20:4567", text: $store.settings.serverURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit { testConnection() }
-                        .onChange(of: store.settings.serverURL) { _, _ in
-                            serverResult = nil
-                        }
-
-                    Button {
-                        testConnection()
-                    } label: {
-                        HStack {
-                            Text("Test connection")
-                            Spacer()
-                            if isTesting {
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(isTesting || trimmedAddress.isEmpty)
-
-                    if let serverResult {
-                        Label {
-                            Text(serverResult)
-                        } icon: {
-                            Image(systemName: serverSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(serverSucceeded ? .green : .orange)
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityElement(children: .combine)
-                    }
-                } header: {
-                    Text("Suwayomi server")
-                } footer: {
-                    Text("A Suwayomi server is another way to read Mihon extensions: it runs them on its own Android runtime and serves their pages. Extensions can also run on this device — get them from Extensions, or import a package.")
-                }
-
-                Section {
-                    LabeledContent("On-device sources", value: "\(store.scriptedSources.count)")
-                    if !store.scriptErrors.isEmpty {
-                        Text(store.scriptErrors.joined(separator: "\n"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(
+                        store.scriptErrors.isEmpty
+                            ? "Sources written in JavaScript run inside the app on JavaScriptCore, with no server. Add a .js file from Files with the + button on Browse."
+                            : store.scriptErrors.joined(separator: "\n")
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 } header: {
                     Text("Script sources")
-                } footer: {
-                    Text("Sources written in JavaScript run inside the app on JavaScriptCore, with no server. Add a .js file from Files with the + button on Browse.")
                 }
 
                 Section {
@@ -252,39 +207,8 @@ struct MoreView: View {
         }
     }
 
-    private var trimmedAddress: String {
-        store.settings.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// What the pictures on disk take up; read once when the screen appears.
+    /// What the pictures on disk take up, read once when the screen appears.
     private static func formatted(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    private func testConnection() {
-        guard !isTesting, !trimmedAddress.isEmpty else { return }
-        let address = trimmedAddress
-        isTesting = true
-        serverResult = nil
-
-        Task {
-            var message: String
-            var succeeded = false
-            do {
-                let about = try await store.suwayomiSource.about()
-                message = "Connected to \(about)."
-                succeeded = true
-            } catch {
-                message = error.localizedDescription
-            }
-            // A check for an address that has since been edited says nothing about the new one.
-            guard trimmedAddress == address else {
-                isTesting = false
-                return
-            }
-            serverResult = message
-            serverSucceeded = succeeded
-            isTesting = false
-        }
     }
 }

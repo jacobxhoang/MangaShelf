@@ -37,7 +37,7 @@ protocol MangaSource {
     /// A cover that already exists on disk, if the source has one.
     func coverURL(for manga: Manga) -> URL?
 
-    /// A source that holds other sources — a Suwayomi server and its extensions.
+    /// A source that holds other sources.
     func subSources() async throws -> [SubSource]
     func popular(in subSource: String) async throws -> [Manga]
     /// The newest titles of one of a server's extensions, when it has a latest list.
@@ -68,7 +68,7 @@ extension MangaSource {
     func search(_ query: String, in subSource: String) async throws -> [Manga] { [] }
 }
 
-/// One extension inside a source that holds several (a Mihon extension on Suwayomi).
+/// One extension inside a source that holds several.
 struct SubSource: Identifiable, Hashable {
     let id: String
     let name: String

@@ -33,12 +33,12 @@ struct Manga: Codable, Hashable, Identifiable {
     var genres: [String]
     var status: Status
     var coverSeed: Int
-    /// Set when the source serves its covers over the network (Suwayomi).
+    /// Set when the source serves its covers over the network.
     var thumbnailURL: URL? = nil
     /// The extension's own notes on the title, as JS object text, kept so a
     /// later call (chapters, pages) hands the title back the way it came.
     var memo: String? = nil
-    /// The extension inside a source that holds several (a Mihon extension on Suwayomi),
+    /// The extension inside a source that holds several,
     /// so its tags can be searched in the extension they came from.
     var subSourceID: String? = nil
 
@@ -166,7 +166,7 @@ struct PageRef: Identifiable, Hashable {
         case generated(seed: Int)
         /// An image already on disk, such as a downloaded page.
         case file(URL)
-        /// An image served over the network, from a Suwayomi server.
+        /// An image served over the network.
         case remote(URL)
         /// A page an extension downloads itself on the Nobu host: its client, headers, cookies
         /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls.
@@ -382,7 +382,7 @@ enum LibraryDisplayMode: String, Codable, CaseIterable, Identifiable {
 // MARK: - Status mapping
 
 extension Manga.Status {
-    /// Mihon and Suwayomi spell statuses in upper case enum names.
+    /// Mihon extensions spell statuses in upper case enum names.
     static func from(_ raw: String?) -> Manga.Status {
         switch raw?.uppercased() {
         case "ONGOING": return .ongoing
@@ -402,8 +402,6 @@ struct Settings: Codable, Hashable {
     var doublePage: Bool = false
     /// In webtoon mode, carry on into the next chapter's pages below the one being read.
     var webtoonNextChapter: Bool = true
-    /// Address of the Suwayomi server running the Mihon extensions.
-    var serverURL: String = ""
     /// How a title's chapter list is sorted and filtered; both are remembered the way
     /// Mihon remembers its chapter settings.
     var chapterOrder: ChapterOrder = .newest
@@ -425,7 +423,6 @@ struct Settings: Codable, Hashable {
         case showPageNumber
         case doublePage
         case webtoonNextChapter
-        case serverURL
         case chapterOrder
         case chapterFilter
         case keepScreenOn
@@ -442,7 +439,6 @@ struct Settings: Codable, Hashable {
         showPageNumber = try container.decodeIfPresent(Bool.self, forKey: .showPageNumber) ?? true
         doublePage = try container.decodeIfPresent(Bool.self, forKey: .doublePage) ?? false
         webtoonNextChapter = try container.decodeIfPresent(Bool.self, forKey: .webtoonNextChapter) ?? true
-        serverURL = try container.decodeIfPresent(String.self, forKey: .serverURL) ?? ""
         chapterOrder = try container.decodeIfPresent(ChapterOrder.self, forKey: .chapterOrder) ?? .newest
         chapterFilter = try container.decodeIfPresent(ChapterFilter.self, forKey: .chapterFilter) ?? .all
         keepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true

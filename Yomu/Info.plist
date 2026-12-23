@@ -26,7 +26,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Yomu connects to your Suwayomi server on the local network to load Mihon extensions and their pages.</string>
+	<string>Yomu connects to sources on your local network when one asks for it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

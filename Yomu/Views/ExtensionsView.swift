@@ -161,7 +161,7 @@ struct ExtensionsView: View {
             if !ExtensionRuntime.shared.isBundled {
                 Section {
                     LabeledContent("Runtime", value: "On device")
-                    Text("The interpreter runs an extension’s own code on this device: it builds requests with OkHttp’s classes, makes them with URLSession, reads the HTML with jsoup’s selectors and decodes JSON with kotlinx.serialization’s shapes. A source’s popular list, search, details, chapters and pages all come from it; Suwayomi remains the way to read a source the interpreter cannot run yet.")
+                    Text("The interpreter runs an extension’s own code on this device: it builds requests with OkHttp’s classes, makes them with URLSession, reads the HTML with jsoup’s selectors and decodes JSON with kotlinx.serialization’s shapes. A source’s popular list, search, details, chapters and pages all come from it.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

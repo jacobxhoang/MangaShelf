@@ -2,8 +2,8 @@
 //  ImageStore.swift
 //  Yomu
 //
-//  Covers and pages: drawn on device, read from disk, or downloaded from a
-//  Suwayomi server or an extension and cached.
+//  Covers and pages: drawn on device, read from disk, or downloaded from an
+//  extension and cached.
 //
 
 import CryptoKit

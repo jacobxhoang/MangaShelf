@@ -24,16 +24,12 @@ history, backup, categories and migration.
 | Migrate a title to another source | Yes; read marks and place come back by chapter number | `Views/MigrateView.swift` |
 | Extensions: install, update, remove | Repositories, updates per extension, update all | `Views/ExtensionsView.swift`, `Views/RepositoryView.swift` |
 | Extension sources themselves | The extension's own Kotlin on an embedded JVM (Nobu host) | `Sources/NobuRuntimeSource.swift`, `ExtensionRuntime/` |
-| Suwayomi server | Browsing, search, latest, chapters, pages | `Sources/SuwayomiSource.swift` |
 
 ## Deliberate gaps
 
 - **Tracking** (MAL, AniList, Kitsu, Shikimori, Bangumi). These need OAuth apps registered with
   each service and a client secret kept server-side; there is nowhere here to hold that, and
   signing in cannot be tested from this device. Not started rather than half-built.
-- **Suwayomi search filters.** The server path browses, searches and lists chapters, but its
-  filter list is not read or sent. The host path has the full filter sheet; the server would
-  need a second GraphQL shape for the filter union, and cannot be checked without a server.
 - **Reading a novel source as text.** Novel extensions run (the host reports them), but the
   reader is a page reader; a text chapter has no pages to show.
 - **Anime sources.** The app is a manga reader; anime extensions are listed as installed but
