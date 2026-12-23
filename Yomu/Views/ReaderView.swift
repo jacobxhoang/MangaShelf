@@ -43,6 +43,10 @@ struct ReaderView: View {
     /// The title's chapter list, opened to move to another chapter without leaving the page.
     @State private var showsChapters = false
 
+    /// When the chapter came on screen. The time until it leaves, or the app goes behind another,
+    /// is added to the reading statistics.
+    @State private var readingSince = Date()
+
     init(manga: Manga, chapter: Chapter) {
         self.manga = manga
         _chapter = State(initialValue: chapter)
@@ -178,10 +182,15 @@ struct ReaderView: View {
                     }
             }
         )
-        .task(id: chapter.id) { await load() }
+        .task(id: chapter.id) {
+            // The chapter being left is added to the reading statistics before the next one loads.
+            recordReadingTime()
+            await load()
+        }
         .onAppear {
             // Reading should not let the screen go dark mid-page.
             UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn
+            readingSince = Date()
         }
         .onChange(of: currentPageID) { _, _ in
             handlePageChange()
@@ -200,11 +209,15 @@ struct ReaderView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
+                recordReadingTime()
                 saveProgress()
                 store.flush()
+            } else {
+                readingSince = Date()
             }
         }
         .onDisappear {
+            recordReadingTime()
             UIApplication.shared.isIdleTimerDisabled = false
             preload?.cancel()
             saveProgress()
@@ -568,6 +581,14 @@ struct ReaderView: View {
         preload = Task(priority: .utility) {
             await ImageStore.shared.prefetch(pages: upcoming, manga: manga, chapter: chapter)
         }
+    }
+
+    /// Adds the time the chapter has been on screen for to the reading statistics, as the reader
+    /// leaves or the app goes behind another one. Time spent in another app does not count.
+    private func recordReadingTime() {
+        let now = Date()
+        store.readingTime.record(now.timeIntervalSince(readingSince))
+        readingSince = now
     }
 
     private func saveProgress() {

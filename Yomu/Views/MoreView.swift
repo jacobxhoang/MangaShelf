@@ -135,6 +135,11 @@ struct MoreView: View {
                     } label: {
                         LabeledContent("History", value: "\(store.history.count)")
                     }
+                    NavigationLink {
+                        StatisticsView()
+                    } label: {
+                        Label("Statistics", systemImage: "chart.bar")
+                    }
                     Button("Clear reading progress", role: .destructive) {
                         showResetDialog = true
                     }

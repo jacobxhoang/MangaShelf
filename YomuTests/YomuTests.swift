@@ -602,3 +602,40 @@ struct InterpreterTests {
         #expect(failed.isEmpty)
     }
 }
+
+/// The numbers Mihon's Statistics adds up: the time read, and the chapters read per title.
+struct StatisticsTests {
+    @Test func aDayKeyStandsForThatDay() throws {
+        let date = try #require(ReadingTime.date(from: "2026-03-09"))
+        #expect(ReadingTime.dayKey(date) == "2026-03-09")
+        #expect(ReadingTime.date(from: "not-a-day") == nil)
+    }
+
+    @Test func aLengthOfTimeReadsAsMihonWritesIt() {
+        #expect(ReadingTime.formatted(0) == "0 s")
+        #expect(ReadingTime.formatted(59) == "59 s")
+        #expect(ReadingTime.formatted(60) == "1 min")
+        #expect(ReadingTime.formatted(3599) == "59 min")
+        #expect(ReadingTime.formatted(3600) == "1 h")
+        #expect(ReadingTime.formatted(3660) == "1 h 1 min")
+        #expect(ReadingTime.formatted(7380) == "2 h 3 min")
+    }
+
+    @Test func aReadChapterNamesItsTitle() {
+        #expect(StatisticsView.mangaID(of: "nobu:1|/chapter/one") == "nobu:1")
+        #expect(StatisticsView.mangaID(of: "one") == nil)
+        #expect(StatisticsView.mangaID(of: "|/chapter") == nil)
+    }
+
+    @Test func readChaptersCountPerTitle() {
+        let read: Set<String> = [
+            "a|/one", "a|/two", "b|/one", "no-title", "c|/one",
+        ]
+        let counts = StatisticsView.chaptersByTitle(read)
+
+        #expect(counts["a"] == 2)
+        #expect(counts["b"] == 1)
+        #expect(counts["c"] == 1)
+        #expect(counts.count == 3)
+    }
+}

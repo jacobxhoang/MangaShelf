@@ -25,6 +25,9 @@ final class AppStore {
     let extensionRepositories: ExtensionRepositories
     let downloads: DownloadStore
 
+    /// How long the reader was open, by the day: Mihon's statistics adds it up as time read.
+    let readingTime: ReadingTime
+
     /// Sources that run entirely on this device, as JavaScript files.
     private(set) var scriptedSources: [ScriptedSource] = []
     private(set) var scriptErrors: [String] = []
@@ -61,6 +64,9 @@ final class AppStore {
         )
         downloads = DownloadStore(
             root: directory.appendingPathComponent("Downloads", isDirectory: true)
+        )
+        readingTime = ReadingTime(
+            root: directory.appendingPathComponent("ReadingTime", isDirectory: true)
         )
 
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -695,6 +701,8 @@ final class AppStore {
         var settings = Settings()
         var history: [HistoryEntry] = []
         var categories: [LibraryCategory] = []
+        /// Optional so a backup written before reading time existed still restores.
+        var readingTime: [String: Double]? = nil
     }
 
     enum BackupError: LocalizedError {
@@ -728,7 +736,8 @@ final class AppStore {
                 readChapters: readChapters,
                 settings: settings,
                 history: history,
-                categories: categories
+                categories: categories,
+                readingTime: readingTime.days.isEmpty ? nil : readingTime.days
             )
         )
     }
@@ -754,6 +763,7 @@ final class AppStore {
         settings = backup.settings
         history = backup.history
         categories = backup.categories
+        readingTime.restore(backup.readingTime ?? [:])
         updates = [:]
         lastBackup = Date()
         suwayomiSource.serverAddress = settings.serverURL
@@ -775,6 +785,7 @@ final class AppStore {
         var history: [HistoryEntry]? = nil
         var lastBackup: Date? = nil
         var categories: [LibraryCategory]? = nil
+        var readingTime: [String: Double]? = nil
     }
 
     private let saveQueue = DispatchQueue(label: "Yomu.save", qos: .utility)
@@ -798,7 +809,8 @@ final class AppStore {
             lastUpdateCheck: lastUpdateCheck,
             history: history.isEmpty ? nil : history,
             lastBackup: lastBackup,
-            categories: categories.isEmpty ? nil : categories
+            categories: categories.isEmpty ? nil : categories,
+            readingTime: readingTime.days.isEmpty ? nil : readingTime.days
         )
 
         saveLock.lock()
@@ -851,6 +863,7 @@ final class AppStore {
         history = state.history ?? []
         lastBackup = state.lastBackup
         categories = state.categories ?? []
+        readingTime.restore(state.readingTime ?? [:])
 
         // Installs from before the sample titles were taken out drop them once.
         if !removedSampleBooks {
