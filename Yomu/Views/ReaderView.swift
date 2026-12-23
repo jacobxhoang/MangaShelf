@@ -972,11 +972,15 @@ struct ReaderView: View {
             }
         }
 
-        guard let source = store.source(id: manga.sourceID) else { return }
+        guard let source = store.source(id: manga.sourceID) else {
+            if !chapters.isEmpty { store.recordChapterList(chapters, for: manga) }
+            return
+        }
         if let list = try? await source.chapters(for: manga), !list.isEmpty {
             chapters = list
             store.chaptersCache.update(mangaID: manga.id, chapters: list)
         }
+        if !chapters.isEmpty { store.recordChapterList(chapters, for: manga) }
         requestNextWebtoonIfNearEnd()
     }
 

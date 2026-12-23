@@ -185,6 +185,12 @@ struct LibraryView: View {
                                 }
                             }
 
+                            Picker("Layout", selection: libraryDisplay) {
+                                ForEach(LibraryDisplayMode.allCases) { mode in
+                                    Label(mode.title, systemImage: mode.symbol).tag(mode)
+                                }
+                            }
+
                             Divider()
 
                             Button("Select titles", systemImage: "checkmark.circle") {
@@ -284,6 +290,16 @@ struct LibraryView: View {
         )
     }
 
+    private var libraryDisplay: Binding<LibraryDisplayMode> {
+        Binding(
+            get: { store.settings.libraryDisplay },
+            set: { value in
+                store.settings.libraryDisplay = value
+                store.save()
+            }
+        )
+    }
+
     // MARK: - Shelf
 
     @ViewBuilder
@@ -294,41 +310,78 @@ struct LibraryView: View {
             emptyState
         } else if entries.isEmpty {
             filteredEmptyState
+        } else if store.settings.libraryDisplay == .list {
+            List {
+                ForEach(entries) { entry in
+                    libraryRow(entry)
+                }
+            }
+            .listStyle(.plain)
         } else {
             MangaGrid {
                 ForEach(entries) { entry in
-                    if isSelecting {
-                        Button {
-                            toggleSelection(entry.manga.id)
-                        } label: {
-                            LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
-                        }
-                        .buttonStyle(PressedButtonStyle())
-                    } else {
-                        NavigationLink(value: entry.manga) {
-                            LibraryCell(entry: entry, isSelected: false)
-                        }
-                        .buttonStyle(PressedButtonStyle())
-                        .contextMenu {
-                            // Straight back to the page it was left on, without the title page
-                            // in between: the history holds the chapter that was open.
-                            if let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
-                                Button("Continue reading", systemImage: "book") {
-                                    reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
-                                }
-                            }
-
-                            Button("Select titles", systemImage: "checkmark.circle") {
-                                isSelecting = true
-                                selection = [entry.manga.id]
-                            }
-                            Button("Remove from library", systemImage: "trash", role: .destructive) {
-                                store.removeFromLibrary(entry.manga)
-                            }
-                        }
-                    }
+                    libraryGridCell(entry)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryGridCell(_ entry: LibraryEntry) -> some View {
+        if isSelecting {
+            Button {
+                toggleSelection(entry.manga.id)
+            } label: {
+                LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
+            }
+            .buttonStyle(PressedButtonStyle())
+        } else {
+            NavigationLink(value: entry.manga) {
+                LibraryCell(entry: entry, isSelected: false)
+            }
+            .buttonStyle(PressedButtonStyle())
+            .contextMenu {
+                libraryActions(entry)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryRow(_ entry: LibraryEntry) -> some View {
+        if isSelecting {
+            Button {
+                toggleSelection(entry.manga.id)
+            } label: {
+                LibraryListCell(entry: entry, isSelected: selection.contains(entry.manga.id))
+            }
+            .buttonStyle(PressedButtonStyle())
+        } else {
+            NavigationLink(value: entry.manga) {
+                LibraryListCell(entry: entry, isSelected: false)
+            }
+            .buttonStyle(PressedButtonStyle())
+            .contextMenu {
+                libraryActions(entry)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryActions(_ entry: LibraryEntry) -> some View {
+        // Straight back to the page it was left on, without the title page
+        // in between: the history holds the chapter that was open.
+        if let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
+            Button("Continue reading", systemImage: "book") {
+                reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
+            }
+        }
+
+        Button("Select titles", systemImage: "checkmark.circle") {
+            isSelecting = true
+            selection = [entry.manga.id]
+        }
+        Button("Remove from library", systemImage: "trash", role: .destructive) {
+            store.removeFromLibrary(entry.manga)
         }
     }
 
@@ -532,5 +585,79 @@ private struct LibraryCell: View {
             return newChapters == 1 ? "1 new chapter" : "\(newChapters) new chapters"
         }
         return entry.manga.statusSubtitle
+    }
+}
+
+/// A title in the library's compact list: its cover, name, how many chapters it has and
+/// how many of them are still unread.
+private struct LibraryListCell: View {
+    let entry: LibraryEntry
+    var isSelected: Bool = false
+
+    @Environment(AppStore.self) private var store
+    @State private var cachedChapters: [Chapter] = []
+
+    var body: some View {
+        HStack(spacing: Space.snug) {
+            MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
+                .frame(width: 40)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.manga.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text(countsLine)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+
+            Spacer(minLength: Space.tight)
+
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.accentColor)
+                    .accessibilityLabel("Selected")
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .task(id: "\(entry.manga.id)|\(entry.chapterCount ?? -1)|\(entry.unreadCount ?? -1)") {
+            if let cached = await store.chaptersCache.entry(for: entry.manga.id), !cached.chapters.isEmpty {
+                cachedChapters = cached.chapters
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.manga.title), \(countsLine)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private var chapterCount: Int? {
+        if let stored = entry.chapterCount { return stored }
+        return cachedChapters.isEmpty ? nil : cachedChapters.count
+    }
+
+    private var unreadCount: Int {
+        if !cachedChapters.isEmpty {
+            return cachedChapters.reduce(0) { $0 + (store.isRead($1) ? 0 : 1) }
+        }
+        return entry.unreadCount ?? 0
+    }
+
+    private var countsLine: String {
+        let chapters: String
+        if let count = chapterCount {
+            chapters = count == 1 ? "1 chapter" : "\(count) chapters"
+        } else {
+            chapters = "— chapters"
+        }
+        let unread = unreadCount == 1 ? "1 unread" : "\(unreadCount) unread"
+        return "\(chapters) · \(unread)"
     }
 }

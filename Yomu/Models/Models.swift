@@ -189,6 +189,8 @@ struct LibraryEntry: Codable, Hashable, Identifiable {
     var knownChapterDate: Date? = nil
     /// Chapters not read yet, counted by the last update check.
     var unreadCount: Int? = nil
+    /// How many chapters the title has, from the last time its chapter list was read.
+    var chapterCount: Int? = nil
     /// The categories this title is filed under. Optional so a state file written before
     /// categories existed still loads.
     var categories: [String]? = nil
@@ -355,6 +357,28 @@ enum LibraryFilter: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How the library lays its titles out: the cover grid, or a compact list.
+enum LibraryDisplayMode: String, Codable, CaseIterable, Identifiable {
+    case covers
+    case list
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .covers: return "Covers"
+        case .list: return "List"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .covers: return "square.grid.2x2"
+        case .list: return "list.bullet"
+        }
+    }
+}
+
 // MARK: - Status mapping
 
 extension Manga.Status {
@@ -389,6 +413,8 @@ struct Settings: Codable, Hashable {
     /// How the library is ordered and what it leaves out; both are remembered.
     var librarySort: LibrarySort = .title
     var libraryFilter: LibraryFilter = .all
+    /// The library's cover grid or compact list; remembered between launches.
+    var libraryDisplay: LibraryDisplayMode = .covers
     /// The colour behind a page while reading.
     var readerBackground: ReaderBackground = .black
 
@@ -405,6 +431,7 @@ struct Settings: Codable, Hashable {
         case keepScreenOn
         case librarySort
         case libraryFilter
+        case libraryDisplay
         case readerBackground
     }
 
@@ -421,6 +448,7 @@ struct Settings: Codable, Hashable {
         keepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
         librarySort = try container.decodeIfPresent(LibrarySort.self, forKey: .librarySort) ?? .title
         libraryFilter = try container.decodeIfPresent(LibraryFilter.self, forKey: .libraryFilter) ?? .all
+        libraryDisplay = try container.decodeIfPresent(LibraryDisplayMode.self, forKey: .libraryDisplay) ?? .covers
         readerBackground = try container.decodeIfPresent(ReaderBackground.self, forKey: .readerBackground) ?? .black
     }
 }

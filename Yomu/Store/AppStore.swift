@@ -465,6 +465,18 @@ final class AppStore {
         save()
     }
 
+    /// Notes how many chapters a library title has and how many of them are unread, now that
+    /// its chapter list is in hand: the library's list shows both without asking again.
+    func recordChapterList(_ chapters: [Chapter], for manga: Manga) {
+        guard let index = library.firstIndex(where: { $0.manga.id == manga.id }) else { return }
+        let count = chapters.count
+        let unread = chapters.reduce(0) { $0 + (readChapters.contains($1.id) ? 0 : 1) }
+        guard library[index].chapterCount != count || library[index].unreadCount != unread else { return }
+        library[index].chapterCount = count
+        library[index].unreadCount = unread
+        save()
+    }
+
     // MARK: - Migrating
 
     /// Moves a title to another source: the new entry takes the old one's place in the library,
@@ -592,7 +604,7 @@ final class AppStore {
         }
         updateTotal = jobs.count
 
-        let found = await withTaskGroup(of: (String, [Chapter], Chapter?, Int).self) { group in
+        let found = await withTaskGroup(of: (String, [Chapter], Chapter?, Int, Int?).self) { group in
             var next = 0
             let width = ExtensionRuntime.workerCount
 
@@ -602,7 +614,7 @@ final class AppStore {
                 group.addTask { await Self.inspect(job) }
             }
 
-            var results: [(String, [Chapter], Chapter?, Int)] = []
+            var results: [(String, [Chapter], Chapter?, Int, Int?)] = []
             for await result in group {
                 self.updateProgress += 1
                 results.append(result)
@@ -616,7 +628,7 @@ final class AppStore {
             return results
         }
 
-        for (id, fresh, newest, unread) in found {
+        for (id, fresh, newest, unread, total) in found {
             guard let index = library.firstIndex(where: { $0.id == id }) else { continue }
 
             if let newest {
@@ -628,6 +640,7 @@ final class AppStore {
             }
 
             library[index].unreadCount = unread
+            if let total { library[index].chapterCount = total }
 
             // Newest first, whoever's list order the source used, and never unbounded.
             updates[id] = Array(fresh.sorted { $0.number > $1.number }.prefix(100))
@@ -658,13 +671,13 @@ final class AppStore {
         let cache: ChapterCache
     }
 
-    /// Asks the source once and answers with what is new, the newest chapter of all, and how
-    /// many chapters are still unread.
+    /// Asks the source once and answers with what is new, the newest chapter of all, how
+    /// many chapters are still unread, and how many the title has in all.
     private nonisolated static func inspect(
         _ job: UpdateJob
-    ) async -> (String, [Chapter], Chapter?, Int) {
+    ) async -> (String, [Chapter], Chapter?, Int, Int?) {
         guard let list = try? await job.source.chapters(for: job.manga) else {
-            return (job.id, [], nil, 0)
+            return (job.id, [], nil, 0, nil)
         }
         if !list.isEmpty {
             job.cache.update(mangaID: job.id, chapters: list)
@@ -672,7 +685,7 @@ final class AppStore {
 
         let newest = list.max { $0.number < $1.number }
         let unread = list.reduce(0) { $0 + (job.read.contains($1.id) ? 0 : 1) }
-        return (job.id, fresh(list, lastNumber: job.number, lastDate: job.date), newest, unread)
+        return (job.id, fresh(list, lastNumber: job.number, lastDate: job.date), newest, unread, list.count)
     }
 
     /// A chapter newer than the newest already seen: by number, or by date for the sources that

@@ -259,6 +259,7 @@ struct MangaDetailView: View {
                     store.removeFromLibrary(shown)
                 } else {
                     store.addToLibrary(shown)
+                    if !chapters.isEmpty { store.recordChapterList(chapters, for: shown) }
                 }
             } label: {
                 Image(systemName: store.isInLibrary(shown) ? "checkmark" : "plus")
@@ -603,6 +604,7 @@ struct MangaDetailView: View {
         guard let cached = await store.chaptersCache.entry(for: manga.id) else { return }
         if chapters.isEmpty, !cached.chapters.isEmpty {
             chapters = cached.chapters
+            store.recordChapterList(cached.chapters, for: manga)
         }
         if details == nil, let saved = cached.details {
             details = saved
@@ -655,6 +657,7 @@ struct MangaDetailView: View {
                 // its chapter list is here.
                 store.applyMigratedState(list, manga: shown)
                 store.chaptersCache.update(mangaID: manga.id, chapters: list, details: details ?? shown)
+                store.recordChapterList(list, for: manga)
             } catch {
                 let saved = downloadedChapters
                 if !saved.isEmpty {

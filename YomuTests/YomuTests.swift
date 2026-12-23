@@ -150,6 +150,7 @@ struct SettingsDecodingTests {
         #expect(settings.keepScreenOn == true)
         #expect(settings.librarySort == .title)
         #expect(settings.libraryFilter == .all)
+        #expect(settings.libraryDisplay == .covers)
         #expect(settings.readerBackground == .black)
         #expect(settings.webtoonNextChapter == true)
     }
@@ -160,6 +161,7 @@ struct SettingsDecodingTests {
         settings.chapterFilter = .downloaded
         settings.librarySort = .recentlyRead
         settings.libraryFilter = .unread
+        settings.libraryDisplay = .list
         settings.readerBackground = .dim
 
         let data = try JSONEncoder().encode(settings)
