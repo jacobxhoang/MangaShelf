@@ -244,21 +244,30 @@ struct ExtensionsView: View {
         switch result {
         case .success(let urls):
             guard !urls.isEmpty else { return }
-            // Each package is read and parsed off the main thread: the list stays live
-            // while a large extension is imported, and a failure names the file it came from.
+            // Each package is read, parsed and written off the main thread, and several
+            // picked together are installed side by side: the list stays live while
+            // they are imported, and a failure names the file it came from.
             Task {
                 var failures: [String] = []
 
-                for url in urls {
-                    do {
-                        _ = try await store.extensionStore.install(fileURL: url)
-                    } catch {
-                        failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                await withTaskGroup(of: String?.self) { group in
+                    for url in urls {
+                        group.addTask {
+                            do {
+                                _ = try await store.extensionStore.install(fileURL: url)
+                                return nil
+                            } catch {
+                                return "\(url.lastPathComponent): \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                    for await failure in group {
+                        if let failure { failures.append(failure) }
                     }
                 }
 
                 if !failures.isEmpty {
-                    errorMessage = failures.joined(separator: "\n")
+                    errorMessage = failures.sorted().joined(separator: "\n")
                 }
             }
 
