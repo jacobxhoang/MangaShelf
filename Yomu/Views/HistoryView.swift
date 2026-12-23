@@ -8,6 +8,9 @@
 import SwiftUI
 
 struct HistoryView: View {
+    /// A tab's root screen shows the large title; pushed from More it keeps the compact one.
+    var showsLargeTitle = false
+
     @Environment(AppStore.self) private var store
 
     @State private var reading: HistoryReading?
@@ -26,7 +29,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(showsLargeTitle ? .large : .inline)
         .toolbar {
             if !store.history.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {

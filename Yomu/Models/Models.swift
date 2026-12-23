@@ -477,5 +477,6 @@ struct Settings: Codable, Hashable {
 enum AppTab: Hashable {
     case library
     case browse
+    case history
     case more
 }

@@ -24,6 +24,12 @@ struct RootView: View {
                 BrowseView()
             }
 
+            Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
+                NavigationStack {
+                    HistoryView(showsLargeTitle: true)
+                }
+            }
+
             Tab("More", systemImage: "ellipsis.circle", value: AppTab.more) {
                 MoreView()
             }
