@@ -1909,6 +1909,11 @@ extension VirtualMachine {
             }
             return .void
         }
+        // The annotations a generated descriptor carries — @SerialName, @JsonNames and
+        // the rest — are not modelled: adding them must not stop the class's setup, or
+        // the descriptor field would stay empty and every decoded shape would look bare.
+        register("\(generated).pushAnnotation(Ljava/lang/annotation/Annotation;)V") { _, _ in .void }
+        register("\(generated).pushClassAnnotation(Ljava/lang/annotation/Annotation;)V") { _, _ in .void }
         for owner in [generated, "kotlinx.serialization.descriptors.SerialDescriptor"] {
             register("\(owner).getElementsCount()I") { vm, args in
                 guard let descriptor = vm.descriptor(args, 0) else { return .int(0) }
@@ -1972,11 +1977,20 @@ extension VirtualMachine {
             throw InterpreterError.javaException("MissingFieldException: Field '\(field)' is required for type with serial name '\(serialName)'")
         }
         register("kotlinx.serialization.internal.PluginExceptionsKt.throwMissingFieldException(IILkotlinx/serialization/descriptors/SerialDescriptor;)V") { vm, args in
-            let index = Int(vm.int(args, 0))
-            let names = vm.descriptorNames(vm.handle(args, 2))
-            let field = index >= 0 && index < names.count ? names[index] : "\(index)"
-            let serialName = vm.payload(at: vm.handle(args, 2), as: NativeSerialDescriptor.self)?.name ?? "?"
-            throw InterpreterError.javaException("MissingFieldException: Field '\(field)' is required for type with serial name '\(serialName)'")
+            // Kotlin hands over the bits seen and the mask of all the shape's fields:
+            // the fields the answer left out are the bits in the mask that were not seen.
+            let seen = Int(vm.int(args, 0))
+            let golden = Int(vm.int(args, 1))
+            let descriptor = vm.handle(args, 2)
+            let names = vm.descriptorNames(descriptor)
+            var missing: [String] = []
+            let bits = golden & ~seen
+            for bit in 0..<32 where bits & (1 << bit) != 0 {
+                missing.append(bit < names.count ? names[bit] : "\(bit)")
+            }
+            let fields = missing.isEmpty ? "[]" : "[" + missing.joined(separator: ", ") + "]"
+            let serialName = vm.payload(at: descriptor, as: NativeSerialDescriptor.self)?.name ?? "?"
+            throw InterpreterError.javaException("MissingFieldException: Fields \(fields) are required for type with serial name '\(serialName)', but they were missing")
         }
         for owner in [
             "kotlinx.serialization.SerializationException",
