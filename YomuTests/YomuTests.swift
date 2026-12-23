@@ -535,6 +535,7 @@ struct InterpreterTests {
     @Test func theSelfTestProgramPasses() {
         let checks = InterpreterSelfTest.run()
         #expect(!checks.isEmpty)
-        #expect(checks.allSatisfy(\.passed))
+        let failed = checks.filter { !$0.passed }
+        #expect(failed.isEmpty)
     }
 }
