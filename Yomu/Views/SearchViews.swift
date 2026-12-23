@@ -201,7 +201,7 @@ struct GlobalSearchView: View {
         return items
     }
 
-    /// Four sources at a time, results shown as each one answers, in source order.
+    /// One source per runtime worker at a time, results shown as each one answers, in source order.
     private func run() async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isSearching else { return }
@@ -217,7 +217,7 @@ struct GlobalSearchView: View {
 
         await withTaskGroup(of: (Int, SearchOutcome).self) { group in
             var next = 0
-            let width = 5
+            let width = ExtensionRuntime.workerCount
 
             while next < min(width, all.count) {
                 let index = next
