@@ -247,6 +247,31 @@ final class RuntimeSource: MangaSource {
         }.value
     }
 
+    /// Builds the package's machine and its source ahead of the first call, in the background,
+    /// so opening the extension does not wait for them.
+    nonisolated func warmUp() {
+        let url = packageURL
+        let className = sourceClass
+        let key = url.path + "#" + className
+        Task.detached(priority: .utility) {
+            guard let package = try? Self.package(at: url),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+            else { return }
+            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+            let modified = attributes[.modificationDate] as? Date
+            if let session = try? Self.acquire(
+                key: key,
+                url: url,
+                className: className,
+                package: package,
+                size: size,
+                modified: modified
+            ) {
+                session.lock.unlock()
+            }
+        }
+    }
+
     /// A machine and source for a package, ready for one call. The first call
     /// builds it and its setup runs once; the calls that follow take a machine
     /// kept from before. A machine is not thread-safe, so a call at the same

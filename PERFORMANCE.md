@@ -89,6 +89,19 @@ Each page is one image, and for extension sources one call through the host:
 - **Catalogues** (`ExtensionRepositories.entry(for:)`): the repositories' entries are indexed
   by package name once per change, so the Extensions list and each update check look one
   package up instead of scanning every entry of every repository for every installed row.
+- **The embedded VM** (`AppStore.loadHostCache`, `AppStore.loadHost`): what the host last
+  installed and offered is kept in `host-cache.json` and shown on the first screen while the
+  VM starts. Each extension's sources are asked for one package at a time, side by side on
+  the runtime's workers, and anime extensions are skipped since the app lists manga only.
+  A refresh asked during another waits for it and then reads the host again.
+- **Installs without the index again** (`AppStore.hostInstallParams`, the host patch applied
+  by the Nobu runtime workflow): the app passes the entry's APK and prebuilt JAR addresses,
+  its name and the repository's signing key with the install, so the host no longer downloads
+  and parses the whole 1.8 MB repository index on the JVM for every package installed. The
+  repository's signing key is read from its JSON or protobuf index and kept with it.
+- **Warm machines** (`RuntimeSource.warmUp`): builds without the VM make each installed
+  extension's machine and source in the background after the first screen, so the first time
+  a source is opened it does not wait for them.
 
 ## UI rules that go with the above
 

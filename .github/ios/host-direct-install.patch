@@ -1,0 +1,48 @@
+--- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
++++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
+@@ -56,6 +56,8 @@
+ import nobuyomi.host.LoadedSource
+ import nobuyomi.host.NativeServices
+ import nobuyomi.host.NovelSources
++import nobuyomi.host.Repo
++import nobuyomi.host.RepoExtension
+ import nobuyomi.host.RepoIndex
+ import nobuyomi.host.net.SecureDns
+ import nobuyomi.host.web.HostWebViews
+@@ -146,8 +148,35 @@
+             "repo" -> encode(RepoIndex(network.client, json).load(p.string("url")))
+             "installed" -> encode(ExtensionRegistry.installed())
+             "install" -> {
+-                val repo = RepoIndex(network.client, json).load(p.string("repo"))
+                 val pkg = p.string("package")
++                // The app already holds the entry it is installing from the index it read: with
++                // its addresses and the repository's key passed along, the host skips fetching
++                // and parsing the whole index again just to find them.
++                val direct = p.stringOrNull("apkUrl")?.let { apkUrl ->
++                    val base = RepoIndex.repoBase(p.string("repo"))
++                    Repo(
++                        baseUrl = base,
++                        name = p.stringOrNull("repoName") ?: base,
++                        signingKey = p.stringOrNull("signingKey"),
++                        extensions = listOf(
++                            RepoExtension(
++                                name = p.stringOrNull("name") ?: pkg,
++                                packageName = pkg,
++                                kind = RepoIndex.kindOf(pkg),
++                                versionName = p.stringOrNull("versionName").orEmpty(),
++                                versionCode = p.stringOrNull("versionCode")?.toLongOrNull() ?: 0L,
++                                libVersion = p.stringOrNull("libVersion")?.toDoubleOrNull() ?: 0.0,
++                                nsfw = p.boolean("nsfw"),
++                                torrent = false,
++                                apkUrl = apkUrl,
++                                jarUrl = p.stringOrNull("jarUrl"),
++                                iconUrl = p.stringOrNull("iconUrl"),
++                                sources = emptyList(),
++                            ),
++                        ),
++                    )
++                }
++                val repo = direct ?: RepoIndex(network.client, json).load(p.string("repo"))
+                 val ext = repo.extensions.firstOrNull { it.packageName == pkg }
+                     ?: error("$pkg isn't in ${repo.name}.")
+                 encode(

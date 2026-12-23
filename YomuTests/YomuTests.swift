@@ -439,7 +439,7 @@ struct ExtensionIndexTests {
     @Test func readsTheWrappedShapeKeiyoushiPublishesNow() throws {
         let json = """
         {"name":"Keiyoushi","badgeLabel":"KEI","extensionList":{"extensions":[
-          {"name":"Weeb Central","packageName":"eu.kanade.tachiyomi.extension.en.weebcentral","resources":{"apkUrl":"https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk","iconUrl":"https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/weebcentral/ic_launcher.png"},"extensionLib":"1.6","versionCode":"106028","versionName":"1.6.28","contentWarning":"CONTENT_WARNING_MIXED","sources":[{"id":"1","name":"Weeb Central","language":"en","homeUrl":"https://weebcentral.com"}]},
+          {"name":"Weeb Central","packageName":"eu.kanade.tachiyomi.extension.en.weebcentral","resources":{"apkUrl":"https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk","jarUrl":"https://github.com/keiyoushi/extensions/releases/download/0/weeb.jar","iconUrl":"https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/weebcentral/ic_launcher.png"},"extensionLib":"1.6","versionCode":"106028","versionName":"1.6.28","contentWarning":"CONTENT_WARNING_MIXED","sources":[{"id":"1","name":"Weeb Central","language":"en","homeUrl":"https://weebcentral.com"}]},
           {"name":"AchyManga","packageName":"eu.kanade.tachiyomi.extension.all.achymanga","resources":{"apkUrl":"https://example.com/achy.apk"},"extensionLib":"1.6","versionCode":"106001","versionName":"1.6.1","sources":[{"language":"es"},{"language":"en"}]}
         ]}}
         """
@@ -465,6 +465,7 @@ struct ExtensionIndexTests {
         #expect(weeb.versionCode == 106028)
         #expect(weeb.sourceCount == 1)
         #expect(weeb.apkURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
+        #expect(weeb.jarURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.jar")
         #expect(weeb.iconURL?.absoluteString == "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/en/weebcentral/ic_launcher.png")
     }
 
@@ -493,6 +494,7 @@ struct ExtensionIndexTests {
     @Test func readsTheProtobufCatalogue() throws {
         let host = text(1, "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
             + text(2, "https://cdn.example.com/weeb.png")
+            + text(501, "https://github.com/keiyoushi/extensions/releases/download/0/weeb.jar")
         let entry = text(1, "Weeb Central")
             + text(2, "eu.kanade.tachiyomi.extension.en.weebcentral")
             + field(3, bytes: host)
@@ -515,6 +517,7 @@ struct ExtensionIndexTests {
         #expect(weeb.versionCode == 106028)
         #expect(weeb.sourceCount == 1)
         #expect(weeb.apkURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.apk")
+        #expect(weeb.jarURL?.absoluteString == "https://github.com/keiyoushi/extensions/releases/download/0/weeb.jar")
         #expect(weeb.iconURL?.absoluteString == "https://cdn.example.com/weeb.png")
     }
 

@@ -163,6 +163,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Check out Nobuyomi
         uses: actions/checkout@v7
         with:
@@ -201,6 +205,14 @@ jobs:
           perl -0pi -e 's/(repositories \{\n)(\s*mavenCentral\(\)\n)/$1        maven(rootDir.resolve("vendor\/android-jar"))\n$2/' settings.gradle.kts
           grep -q 'vendor/android-jar' settings.gradle.kts
           sed -n '/dependencyResolutionManagement/,/^}/p' settings.gradle.kts
+
+      - name: Apply the host patches
+        working-directory: nobu/ExtensionHost
+        run: |
+          set -euo pipefail
+          # The app passes the entry's own addresses and the repository's key with an install,
+          # so the host does not download and parse the whole index again on the JVM for it.
+          patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/host-direct-install.patch"
 
       - name: Build host JARs
         id: build

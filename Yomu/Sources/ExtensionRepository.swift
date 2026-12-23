@@ -19,6 +19,9 @@ struct RepositoryExtension: Identifiable, Hashable {
     let versionCode: Int
     let sourceCount: Int
     let apkURL: URL?
+    /// The repository's prebuilt JAR, when it publishes one: the host runs it as it is
+    /// instead of converting the APK's bytecode.
+    let jarURL: URL?
     /// The extension's icon on the repository, when it publishes one.
     let iconURL: URL?
 }
@@ -47,6 +50,9 @@ final class ExtensionRepositories {
 
         let urlString: String
         var addedAt: Date
+        /// The key the repository signs its packages with, as its index names it: the
+        /// extension host checks each package against it.
+        var signingKey: String? = nil
 
         /// The catalogue the app ships with, always listed.
         var isBuiltIn: Bool { urlString == ExtensionRepositories.defaultAddress }
@@ -118,7 +124,11 @@ final class ExtensionRepositories {
 
     /// The built-in catalogue, read on a thread of its own when the app starts: parsing the
     /// whole catalogue on the main thread held up the first screen.
-    private var builtInTask: Task<[RepositoryExtension]?, Never>?
+    private struct BundledIndex {
+        let entries: [RepositoryExtension]
+        let signingKey: String?
+    }
+    private var builtInTask: Task<BundledIndex?, Never>?
 
     /// Puts the shipped catalogue in place: its repository first in the list, with the index it
     /// came with, until a refresh fetches a newer one.
@@ -151,18 +161,24 @@ final class ExtensionRepositories {
     func loadBuiltIn() async {
         guard entries[Self.defaultAddress] == nil, let builtInTask else { return }
         if let bundled = await builtInTask.value {
-            entries[Self.defaultAddress] = bundled
+            entries[Self.defaultAddress] = bundled.entries
+            if let signingKey = bundled.signingKey,
+               let index = repositories.firstIndex(where: { $0.id == Self.defaultAddress }),
+               repositories[index].signingKey != signingKey {
+                repositories[index].signingKey = signingKey
+            }
             packageIndex = nil
         }
     }
 
-    private static func bundledIndex() -> [RepositoryExtension]? {
+    private static func bundledIndex() -> BundledIndex? {
         guard let url = Bundle.main.url(forResource: "keiyoushi-index", withExtension: "pb"),
               let data = try? Data(contentsOf: url)
         else { return nil }
         // The icons sit beside the repository's indexes: the built-in repository's folder.
         let base = URL(string: defaultAddress)?.deletingLastPathComponent()
-        return try? protobufIndex(data: data, baseURL: base)
+        guard let entries = try? protobufIndex(data: data, baseURL: base) else { return nil }
+        return BundledIndex(entries: entries, signingKey: protobufSigningKey(data: data))
     }
 
     // MARK: - Reading
@@ -208,14 +224,20 @@ final class ExtensionRepositories {
         }
 
         let fetched = try await Self.fetchIndex(url: url)
-        let repository = Repository(urlString: address, addedAt: Date())
+        var repository = Repository(urlString: address, addedAt: Date())
+        repository.signingKey = fetched.signingKey
 
-        if !repositories.contains(where: { $0.id == repository.id }) {
+        if let existing = repositories.firstIndex(where: { $0.id == repository.id }) {
+            if fetched.signingKey != nil, repositories[existing].signingKey != fetched.signingKey {
+                repositories[existing].signingKey = fetched.signingKey
+                save()
+            }
+        } else {
             repositories.append(repository)
             save()
         }
 
-        entries[repository.id] = fetched
+        entries[repository.id] = fetched.entries
         errors[repository.id] = nil
         refreshedAt[repository.id] = Date()
         packageIndex = nil
@@ -230,7 +252,14 @@ final class ExtensionRepositories {
         defer { loading.remove(repository.id) }
 
         do {
-            entries[repository.id] = try await Self.fetchIndex(url: url)
+            let fetched = try await Self.fetchIndex(url: url)
+            entries[repository.id] = fetched.entries
+            if let signingKey = fetched.signingKey,
+               let index = repositories.firstIndex(where: { $0.id == repository.id }),
+               repositories[index].signingKey != signingKey {
+                repositories[index].signingKey = signingKey
+                save()
+            }
             errors[repository.id] = nil
             refreshedAt[repository.id] = Date()
             packageIndex = nil
@@ -263,7 +292,14 @@ final class ExtensionRepositories {
 
     // MARK: - The index
 
-    static func fetchIndex(url: URL) async throws -> [RepositoryExtension] {
+    /// An index as a repository publishes it: its extensions, and the key it signs them with
+    /// when it names one.
+    struct RepositoryIndex {
+        let entries: [RepositoryExtension]
+        let signingKey: String?
+    }
+
+    static func fetchIndex(url: URL) async throws -> RepositoryIndex {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         request.setValue(
@@ -287,10 +323,16 @@ final class ExtensionRepositories {
         // Repositories publish index.json or index.min.json, or index.pb — a protobuf
         // catalogue, sometimes gzipped. Pick the reader by what actually arrived.
         if Gzip.isGzip(data) || isProtobuf(data) {
-            return try protobufIndex(data: data, baseURL: url.deletingLastPathComponent())
+            return RepositoryIndex(
+                entries: try protobufIndex(data: data, baseURL: url.deletingLastPathComponent()),
+                signingKey: protobufSigningKey(data: data)
+            )
         }
 
-        return try jsonIndex(data: data, baseURL: url)
+        return RepositoryIndex(
+            entries: try jsonIndex(data: data, baseURL: url),
+            signingKey: jsonSigningKey(data: data)
+        )
     }
 
     // MARK: - JSON index
@@ -334,9 +376,8 @@ final class ExtensionRepositories {
                     ?? Self.language(of: packageName, sources: sourceLanguages)
 
                 let resources = entry["resources"] as? [String: Any]
-                let apk = entry["apk"] as? String
-                    ?? resources?["apkUrl"] as? String
-                    ?? resources?["jarUrl"] as? String
+                let apk = entry["apk"] as? String ?? resources?["apkUrl"] as? String
+                let jar = entry["jar"] as? String ?? resources?["jarUrl"] as? String
                 let icon = entry["icon"] as? String ?? resources?["iconUrl"] as? String
 
                 return RepositoryExtension(
@@ -346,7 +387,8 @@ final class ExtensionRepositories {
                     version: version,
                     versionCode: versionCode,
                     sourceCount: sources.count,
-                    apkURL: resolved(apk, base: base),
+                    apkURL: resolved(apk, base: base) ?? resolved(jar, base: base),
+                    jarURL: resolved(jar, base: base),
                     // A repository that names its icons in the index is followed; the
                     // classic ones keep one beside the index for each package.
                     iconURL: resolved(icon, base: base)
@@ -354,6 +396,14 @@ final class ExtensionRepositories {
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private static func jsonSigningKey(data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let key = root["signingKey"] as? String,
+              !key.isEmpty
+        else { return nil }
+        return key.lowercased()
     }
 
     private static func integer(_ value: Any?) -> Int? {
@@ -387,6 +437,11 @@ final class ExtensionRepositories {
 
     private enum SourceField {
         static let language = 3
+    }
+
+    /// The index's own top-level fields (outside the catalogue): 1 name, 2 badge, 3 signing key.
+    private enum MetadataField {
+        static let signingKey = 3
     }
 
     private static func isProtobuf(_ data: Data) -> Bool {
@@ -429,7 +484,7 @@ final class ExtensionRepositories {
                 let host = hosts.first?.fields ?? []
 
                 let apk = host.first { $0.number == HostField.apk }?.string
-                    ?? host.first { $0.number == HostField.jar }?.string
+                let jar = host.first { $0.number == HostField.jar }?.string
 
                 // The catalogue's own icon, when it names one; otherwise the one repositories
                 // keep beside their indexes.
@@ -450,11 +505,28 @@ final class ExtensionRepositories {
                     version: text(CatalogueField.version) ?? "",
                     versionCode: fields.first { $0.number == CatalogueField.versionCode }?.integer ?? 0,
                     sourceCount: sourceFields.count,
-                    apkURL: resolved(apk, base: baseURL),
+                    apkURL: resolved(apk, base: baseURL) ?? resolved(jar, base: baseURL),
+                    jarURL: resolved(jar, base: baseURL),
                     iconURL: namedIcon ?? conventional
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The key a protobuf repository index names at its top level (field 3).
+    private static func protobufSigningKey(data: Data) -> String? {
+        let payload: Data
+        if Gzip.isGzip(data) {
+            guard let unpacked = try? Gzip.decompress(data) else { return nil }
+            payload = unpacked
+        } else {
+            payload = data
+        }
+        guard let top = try? ProtobufReader.fields(in: payload),
+              let key = top.first(where: { $0.number == MetadataField.signingKey })?.string,
+              !key.isEmpty
+        else { return nil }
+        return key.lowercased()
     }
 
     /// An address the index gives: a full URL as it is, or a path beside the repository

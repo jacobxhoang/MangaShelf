@@ -41,6 +41,7 @@ final class AppStore {
 
     private let directory: URL
     private let stateURL: URL
+    private let hostCacheURL: URL
     private var removedSampleBooks = false
     private var removedLocalBooks = false
 
@@ -53,6 +54,7 @@ final class AppStore {
         directory = base.appendingPathComponent("Yomu", isDirectory: true)
         Self.adoptLegacyDirectory(in: base)
         stateURL = directory.appendingPathComponent("state.json")
+        hostCacheURL = directory.appendingPathComponent("host-cache.json")
         scriptLibrary = ScriptLibrary(
             root: directory.appendingPathComponent("Scripts", isDirectory: true)
         )
@@ -85,7 +87,7 @@ final class AppStore {
         // check is the C call itself, so a build without the runtime makes no threads at all.
         if nobu_jvm_is_bundled() {
             Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(800))
+                try? await Task.sleep(for: .milliseconds(250))
                 await self?.refreshHost()
             }
         }
@@ -136,10 +138,28 @@ final class AppStore {
 
         isLoaded = true
 
+        if nobu_jvm_is_bundled() {
+            await loadHostCache()
+        }
         await extensionStore.loadIfNeeded()
+        if !nobu_jvm_is_bundled() {
+            warmRuntimeExtensions()
+        }
         await downloads.loadIfNeeded()
         await readingTime.loadIfNeeded()
         await extensionRepositories.loadSaved()
+    }
+
+    /// Builds each on-device extension's machine after the first screen, so the first time
+    /// one of its sources is opened it does not wait for the machine to be made.
+    @MainActor
+    private func warmRuntimeExtensions() {
+        let sources = runtimeSources.compactMap { $0 as? RuntimeSource }
+        guard !sources.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(1200))
+            for source in sources { source.warmUp() }
+        }
     }
 
     private nonisolated static func readState(at url: URL) -> PersistedState? {
@@ -174,11 +194,71 @@ final class AppStore {
 
     // MARK: - The Nobu host
 
+    /// What the host last said it installed and offers, kept beside the state so the next
+    /// launch shows the extensions and their sources at once while the VM starts.
+    private struct HostCache: Codable {
+        var installed: [NobuInstalled] = []
+        var sources: [NobuSourceInfo] = []
+    }
+
+    @ObservationIgnored private var hostRefresh: Task<Void, Never>?
+    @ObservationIgnored private var hostRefreshID = 0
+
+    /// Puts the last list the host gave in place while the VM starts: its extensions and
+    /// sources are there on the first screen, and replaced when the host answers.
+    @MainActor
+    private func loadHostCache() async {
+        guard hostInstalled.isEmpty, hostSources.isEmpty else { return }
+
+        let url = hostCacheURL
+        let cache = await Task.detached(priority: .userInitiated) {
+            Self.readHostCache(at: url)
+        }.value
+
+        guard let cache, hostInstalled.isEmpty, hostSources.isEmpty else { return }
+        hostInstalled = cache.installed
+        hostSources = cache.sources
+            .filter { $0.kind == .manga }
+            .map { NobuRuntimeSource(info: $0) }
+    }
+
+    private nonisolated static func readHostCache(at url: URL) -> HostCache? {
+        guard let data = try? Data(contentsOf: url),
+              let cache = try? JSONDecoder().decode(HostCache.self, from: data)
+        else { return nil }
+        return cache
+    }
+
+    private func saveHostCache(_ cache: HostCache) {
+        let url = hostCacheURL
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(cache) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     /// Starts the Nobu host (the extensions' own code on the embedded JVM, in
     /// ExtensionRuntime/) and reads what it installed and what those extensions provide.
+    /// Refreshes run one after another: one asked for while another is running reads the
+    /// host after it, so a list changed by an install never flashes the old one back.
     @MainActor
     func refreshHost() async {
         guard nobu_jvm_is_bundled() else { return }
+        let previous = hostRefresh
+        hostRefreshID += 1
+        let id = hostRefreshID
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            guard let self else { return }
+            await self.loadHost()
+        }
+        hostRefresh = task
+        await task.value
+        if hostRefreshID == id { hostRefresh = nil }
+    }
+
+    @MainActor
+    private func loadHost() async {
         do {
             // Extensions and the app's web views must wear the same user agent: Cloudflare
             // ties its clearance to the browser that earned it.
@@ -187,13 +267,33 @@ final class AppStore {
                 ["userAgent": extensionStore.userAgent]
             )
             let installed: NobuList<NobuInstalled> = try await ExtensionRuntime.shared.call("installed")
-            let sources: NobuList<NobuSourceInfo> = try await ExtensionRuntime.shared.call("sources")
             hostInstalled = installed.items
-            // The app reads manga; an anime extension's sources are left to a later build.
-            hostSources = sources.items
-                .filter { $0.kind == .manga }
-                .map { NobuRuntimeSource(info: $0) }
+
+            // Building an extension's sources is loading its classes on the embedded VM: the
+            // slow part of this list. A package at a time lets several load side by side
+            // instead of one after another, and anime extensions are skipped altogether
+            // since the app lists manga sources only.
+            let packages = installed.items.filter { $0.kind == .manga }.map(\.packageName)
+            var byPackage: [String: [NobuSourceInfo]] = [:]
+            await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
+                for package in packages {
+                    group.addTask {
+                        let list: NobuList<NobuSourceInfo>? = try? await ExtensionRuntime.shared.call(
+                            "sources",
+                            ["package": package]
+                        )
+                        return (package, list?.items ?? [])
+                    }
+                }
+                for await (package, sources) in group {
+                    byPackage[package] = sources
+                }
+            }
+
+            let sources = packages.flatMap { byPackage[$0] ?? [] }.filter { $0.kind == .manga }
+            hostSources = sources.map { NobuRuntimeSource(info: $0) }
             hostError = nil
+            saveHostCache(HostCache(installed: hostInstalled, sources: sources))
         } catch {
             hostError = error.localizedDescription
         }
@@ -222,6 +322,29 @@ final class AppStore {
         hostInstalled.reduce(0) { $0 + (update(for: $1) == nil ? 0 : 1) }
     }
 
+    /// The params a host install takes: the entry's own addresses and the repository's key go
+    /// along, so the host does not download and read the whole index again to find them.
+    func hostInstallParams(
+        for entry: RepositoryExtension,
+        in repository: ExtensionRepositories.Repository
+    ) -> [String: String] {
+        // The view may have been opened before the index named the repository's key.
+        let current = extensionRepositories.repositories.first { $0.id == repository.id } ?? repository
+        var params = ["repo": current.urlString, "package": entry.packageName]
+        guard let apkURL = entry.apkURL, apkURL != entry.jarURL,
+              let signingKey = current.signingKey, !signingKey.isEmpty
+        else { return params }
+
+        params["apkUrl"] = apkURL.absoluteString
+        params["signingKey"] = signingKey
+        params["name"] = entry.name
+        params["versionName"] = entry.version
+        params["versionCode"] = String(entry.versionCode)
+        if let jarURL = entry.jarURL { params["jarUrl"] = jarURL.absoluteString }
+        if let iconURL = entry.iconURL { params["iconUrl"] = iconURL.absoluteString }
+        return params
+    }
+
     /// Installs a repository's newer build of an extension the host already has.
     @MainActor
     func updateHostExtension(_ item: NobuInstalled) async throws {
@@ -229,7 +352,7 @@ final class AppStore {
 
         let _: NobuInstalled = try await ExtensionRuntime.shared.call(
             "install",
-            ["repo": repository.urlString, "package": entry.packageName]
+            hostInstallParams(for: entry, in: repository)
         )
         await refreshHost()
     }

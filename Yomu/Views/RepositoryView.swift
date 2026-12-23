@@ -196,7 +196,7 @@ struct RepositoryView: View {
                 do {
                     let _: NobuInstalled = try await ExtensionRuntime.shared.call(
                         "install",
-                        ["repo": repository.urlString, "package": entry.packageName]
+                        store.hostInstallParams(for: entry, in: repository)
                     )
                 } catch {
                     errorMessage = error.localizedDescription
