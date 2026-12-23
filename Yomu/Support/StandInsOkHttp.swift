@@ -200,6 +200,14 @@ final class NativeCall {
 final class NativeClient {
     var interceptors: [UInt32] = []
     var networkInterceptors: [UInt32] = []
+    var dispatcher: UInt32 = 0
+}
+
+/// OkHttp's Dispatcher: how many calls may run at once. Worth keeping so an
+/// extension that sets the limits on its own client finds them again.
+final class NativeDispatcher {
+    var maxRequests = 64
+    var maxRequestsPerHost = 5
 }
 
 final class NativeChain {
@@ -1056,7 +1064,13 @@ extension VirtualMachine {
             let client = NativeClient()
             client.interceptors = builder.interceptors
             client.networkInterceptors = builder.networkInterceptors
+            client.dispatcher = builder.dispatcher
             return .object(vm.allocateForeign("okhttp3.OkHttpClient", client))
+        }
+        register("okhttp3.OkHttpClient$Builder.dispatcher(Lokhttp3/Dispatcher;)Lokhttp3/OkHttpClient$Builder;") { vm, args in
+            let client = try vm.client(args, 0, "OkHttpClient.Builder.dispatcher")
+            client.dispatcher = vm.handle(args, 1)
+            return .object(vm.handle(args, 0))
         }
         // The settings a client is built with: they only have to answer the
         // builder itself, as the requests go through URLSession.
@@ -1090,7 +1104,37 @@ extension VirtualMachine {
             let builder = NativeClient()
             builder.interceptors = client?.interceptors ?? []
             builder.networkInterceptors = client?.networkInterceptors ?? []
+            builder.dispatcher = client?.dispatcher ?? 0
             return .object(vm.allocateForeign("okhttp3.OkHttpClient$Builder", builder))
+        }
+        register("okhttp3.Dispatcher.<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Dispatcher.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeDispatcher()
+            return .void
+        }
+        for pair in [("getMaxRequests", "maxRequests"), ("getMaxRequestsPerHost", "maxRequestsPerHost")] {
+            register("okhttp3.Dispatcher.\(pair.0)()I") { vm, args in
+                let dispatcher = vm.payload(at: vm.handle(args, 0), as: NativeDispatcher.self)
+                let value = pair.1 == "maxRequests" ? dispatcher?.maxRequests ?? 64 : dispatcher?.maxRequestsPerHost ?? 5
+                return .int(Int32(value))
+            }
+        }
+        for pair in [("setMaxRequests", "maxRequests"), ("setMaxRequestsPerHost", "maxRequestsPerHost")] {
+            register("okhttp3.Dispatcher.\(pair.0)(I)V") { vm, args in
+                if let dispatcher = vm.payload(at: vm.handle(args, 0), as: NativeDispatcher.self) {
+                    if pair.1 == "maxRequests" { dispatcher.maxRequests = Int(vm.int(args, 1)) }
+                    else { dispatcher.maxRequestsPerHost = Int(vm.int(args, 1)) }
+                }
+                return .void
+            }
+        }
+        register("okhttp3.Dispatcher.cancelAll()V") { _, _ in .void }
+        register("okhttp3.OkHttpClient.dispatcher()Lokhttp3/Dispatcher;") { vm, args in
+            let client = vm.payload(at: vm.handle(args, 0), as: NativeClient.self)
+            if let handle = client?.dispatcher, handle != 0 { return .object(handle) }
+            let handle = vm.allocateForeign("okhttp3.Dispatcher", NativeDispatcher())
+            client?.dispatcher = handle
+            return .object(handle)
         }
 
         register("okhttp3.Credentials.basic(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") { vm, args in

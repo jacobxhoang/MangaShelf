@@ -1106,6 +1106,35 @@ extension VirtualMachine {
         register("java.lang.System.identityHashCode(Ljava/lang/Object;)I") { vm, args in
             .int(Int32(bitPattern: vm.handle(args, 0)))
         }
+        // System properties: what an extension asks about the machine it runs on.
+        func systemProperty(_ name: String) -> String? {
+            switch name {
+            case "os.name": return "Linux"
+            case "os.arch": return "aarch64"
+            case "file.separator": return "/"
+            case "path.separator": return ":"
+            case "line.separator": return "\n"
+            case "file.encoding", "native.encoding": return "UTF-8"
+            case "java.version", "java.specification.version": return "21"
+            case "java.class.version": return "65.0"
+            case "java.io.tmpdir", "user.dir": return NSTemporaryDirectory()
+            case "user.home": return NSHomeDirectory()
+            case "http.agent": return browserUserAgent
+            default: return nil
+            }
+        }
+        register("java.lang.System.getProperty(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            guard let value = systemProperty(vm.text(args, 0)) else { return .object(0) }
+            return .object(vm.stringHandle(value))
+        }
+        register("java.lang.System.getProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            if let value = systemProperty(vm.text(args, 0)) { return .object(vm.stringHandle(value)) }
+            return .object(vm.handle(args, 1))
+        }
+        register("java.lang.System.getenv(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
+            guard let value = ProcessInfo.processInfo.environment[vm.text(args, 0)] else { return .object(0) }
+            return .object(vm.stringHandle(value))
+        }
         register("java.lang.System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V") { vm, args in
             let source = vm.handle(args, 0)
             let sourceIndex = Int(vm.int(args, 1))

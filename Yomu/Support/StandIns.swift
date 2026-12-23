@@ -3048,6 +3048,72 @@ extension VirtualMachine {
             formatter.formatOptions = millis % 1000 == 0 ? [.withInternetDateTime] : [.withInternetDateTime, .withFractionalSeconds]
             return .object(vm.stringHandle(formatter.string(from: date)))
         }
+
+        // java.util.Collections: the empty, single-item and lock-free views extensions use.
+        register("java.util.Collections.emptyList()Ljava/util/List;") { vm, _ in
+            .object(vm.listHandle([]))
+        }
+        register("java.util.Collections.emptySet()Ljava/util/Set;") { vm, _ in
+            .object(vm.listHandle([], className: "java.util.HashSet"))
+        }
+        register("java.util.Collections.emptyMap()Ljava/util/Map;") { vm, _ in
+            .object(vm.allocateForeign("java.util.HashMap", NativeMap()))
+        }
+        register("java.util.Collections.singletonList(Ljava/lang/Object;)Ljava/util/List;") { vm, args in
+            .object(vm.listHandle([vm.handle(args, 0)]))
+        }
+        register("java.util.Collections.singleton(Ljava/lang/Object;)Ljava/util/Set;") { vm, args in
+            .object(vm.listHandle([vm.handle(args, 0)], className: "java.util.HashSet"))
+        }
+        register("java.util.Collections.singletonMap(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;") { vm, args in
+            let map = NativeMap()
+            map.entries[vm.text(args, 0)] = vm.handle(args, 1)
+            return .object(vm.allocateForeign("java.util.HashMap", map))
+        }
+        register("java.util.Collections.newSetFromMap(Ljava/util/Map;)Ljava/util/Set;") { vm, args in
+            let map = vm.payload(at: vm.handle(args, 0), as: NativeMap.self)
+            let keys = map?.entries.keys.map { vm.stringHandle($0) } ?? []
+            return .object(vm.listHandle(keys, className: "java.util.HashSet"))
+        }
+        for name in ["unmodifiableList", "unmodifiableSet", "unmodifiableCollection"] {
+            let type = name == "unmodifiableList" ? "Ljava/util/List;" : name == "unmodifiableSet" ? "Ljava/util/Set;" : "Ljava/util/Collection;"
+            register("java.util.Collections.\(name)(\(type))\(type)") { vm, args in
+                .object(vm.handle(args, 0))
+            }
+        }
+        register("java.util.Collections.unmodifiableMap(Ljava/util/Map;)Ljava/util/Map;") { vm, args in
+            .object(vm.handle(args, 0))
+        }
+        register("java.util.Collections.nCopies(ILjava/lang/Object;)Ljava/util/List;") { vm, args in
+            let count = max(Int(vm.int(args, 0)), 0)
+            let item = vm.handle(args, 1)
+            return .object(vm.listHandle(Array(repeating: item, count: count)))
+        }
+        register("java.util.Collections.frequency(Ljava/util/Collection;Ljava/lang/Object;)I") { vm, args in
+            let items = try vm.list(args, 0, "Collections.frequency").items
+            let value = vm.handle(args, 1)
+            return .int(Int32(items.filter { $0 == value }.count))
+        }
+        register("java.util.Collections.reverse(Ljava/util/List;)V") { vm, args in
+            let list = try vm.list(args, 0, "Collections.reverse")
+            list.items.reverse()
+            return .void
+        }
+        register("java.util.Collections.swap(Ljava/util/List;II)V") { vm, args in
+            let list = try vm.list(args, 0, "Collections.swap")
+            let first = Int(vm.int(args, 1))
+            let second = Int(vm.int(args, 2))
+            if list.items.indices.contains(first), list.items.indices.contains(second) {
+                list.items.swapAt(first, second)
+            }
+            return .void
+        }
+        register("java.util.Arrays.asList([Ljava/lang/Object;)Ljava/util/List;") { vm, args in
+            guard case .array(let array)? = vm.object(at: vm.handle(args, 0)) else {
+                throw InterpreterError.nullReference("Arrays.asList")
+            }
+            return .object(vm.listHandle(array.words))
+        }
     }
 
     private func installCoroutineStandIns() {
@@ -3151,6 +3217,27 @@ extension VirtualMachine {
             register("kotlinx.coroutines.BuildersKt.\(name)\(descriptor)") { vm, args in
                 let block = vm.handle(args, blockIndex)
                 let continuation = vm.handle(args, continuationIndex)
+                let outcome = try vm.call(
+                    method: "invoke",
+                    descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                    on: block,
+                    arguments: [.object(vm.runtimeInstance("kotlinx.coroutines.CoroutineScope")), .object(continuation)]
+                )
+                if case .object(let value) = outcome.value, vm.suspendedHandle != 0, value == vm.suspendedHandle,
+                   let resumed = vm.payload(at: continuation, as: NativeContinuation.self),
+                   let result = resumed.result {
+                    resumed.result = nil
+                    return .object(result)
+                }
+                return outcome.value
+            }
+        }
+        // withTimeout { … }: the network runs here and now, so the block finishes before
+        // any timeout would fire and its value is the answer.
+        for name in ["withTimeout-KLykuaI", "withTimeout", "withTimeoutOrNull-KLykuaI", "withTimeoutOrNull"] {
+            register("kotlinx.coroutines.TimeoutKt.\(name)(JLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, args in
+                let block = vm.handle(args, 2)
+                let continuation = vm.handle(args, 3)
                 let outcome = try vm.call(
                     method: "invoke",
                     descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
