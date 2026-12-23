@@ -271,22 +271,25 @@ final class AppStore {
 
             // Building an extension's sources is loading its classes on the embedded VM: the
             // slow part of this list. A package at a time lets several load side by side
-            // instead of one after another, and anime extensions are skipped altogether
-            // since the app lists manga sources only.
+            // instead of one after another, in batches of four so other calls still have
+            // workers to run on; anime extensions are skipped since the app lists manga only.
             let packages = installed.items.filter { $0.kind == .manga }.map(\.packageName)
             var byPackage: [String: [NobuSourceInfo]] = [:]
-            await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
-                for package in packages {
-                    group.addTask {
-                        let list: NobuList<NobuSourceInfo>? = try? await ExtensionRuntime.shared.call(
-                            "sources",
-                            ["package": package]
-                        )
-                        return (package, list?.items ?? [])
+            for start in stride(from: 0, to: packages.count, by: 4) {
+                let batch = packages[start..<min(start + 4, packages.count)]
+                await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
+                    for package in batch {
+                        group.addTask {
+                            let list: NobuList<NobuSourceInfo>? = try? await ExtensionRuntime.shared.call(
+                                "sources",
+                                ["package": package]
+                            )
+                            return (package, list?.items ?? [])
+                        }
                     }
-                }
-                for await (package, sources) in group {
-                    byPackage[package] = sources
+                    for await (package, sources) in group {
+                        byPackage[package] = sources
+                    }
                 }
             }
 

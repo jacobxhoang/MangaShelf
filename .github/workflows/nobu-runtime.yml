@@ -211,8 +211,11 @@ jobs:
         run: |
           set -euo pipefail
           # The app passes the entry's own addresses and the repository's key with an install,
-          # so the host does not download and parse the whole index again on the JVM for it.
-          patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/host-direct-install.patch"
+          # so the host does not download and parse the whole index again on the JVM for it;
+          # the registry keeps the installed list and source lookup between calls.
+          for file in host-direct-install.patch host-registry-cache.patch; do
+            patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/$file"
+          done
 
       - name: Build host JARs
         id: build

@@ -83,12 +83,20 @@ Each page is one image, and for extension sources one call through the host:
   and kept, so `length()`, `charAt(I)` and `substring` read them instead of rebuilding the
   whole string for every character. A source that scans a page a character at a time is
   linear: Armageddon's list went from 40 s to 0.5 s, Asura Toons from 16 s to 0.6 s.
-- **Calls** (`VirtualMachine.callable`, `operations`): a method is looked up once per class
-  and member, and an instruction is decoded once per place in the code, so loops and repeated
-  calls cost no decoding or lookup.
+- **Calls** (`VirtualMachine.callable`, `OperationTable`): a method is looked up once per class
+  and member in a nested cache (no key string built per call), and each method's instructions
+  are decoded once into an array indexed by code unit instead of a dictionary lookup per
+  instruction. Register files are reused by call depth, a method's code units are read from
+  the package once, constant strings keep their handles by index, and the call stack keeps
+  class and method names without building text until something fails.
 - **Catalogues** (`ExtensionRepositories.entry(for:)`): the repositories' entries are indexed
   by package name once per change, so the Extensions list and each update check look one
   package up instead of scanning every entry of every repository for every installed row.
+- **The host keeps what it knows** (`ExtensionRegistry`, patched by the runtime workflow):
+  the installed extension list and each source by its id are cached after the first read,
+  instead of re-reading every package's JSON from disk and scanning all sources on every
+  extension call and page image. Worker threads went from five to eight so more pages,
+  details and update checks run side by side.
 - **The embedded VM** (`AppStore.loadHostCache`, `AppStore.loadHost`): what the host last
   installed and offered is kept in `host-cache.json` and shown on the first screen while the
   VM starts. Each extension's sources are asked for one package at a time, side by side on

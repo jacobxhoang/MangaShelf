@@ -115,55 +115,78 @@ enum HeapObject {
 /// becomes an error rather than a crash.
 final class Registers {
     private var words: [UInt32]
+    private var count: Int
 
     init(count: Int) {
-        words = [UInt32](repeating: 0, count: max(count, 0))
+        self.count = max(count, 0)
+        words = [UInt32](repeating: 0, count: self.count)
     }
 
+    /// Fits the file to a call of that many registers, zeroed: a file kept from an earlier
+    /// call at the same depth is used again instead of allocating a new one.
+    func reset(count newCount: Int) {
+        count = max(newCount, 0)
+        if words.count < count {
+            words = [UInt32](repeating: 0, count: count)
+        } else if count > 0 {
+            for index in 0..<count { words[index] = 0 }
+        }
+    }
+
+    @inline(__always)
     func word(_ index: Int) throws -> UInt32 {
-        guard words.indices.contains(index) else { throw InterpreterError.badRegister(index) }
+        guard index >= 0, index < count else { throw InterpreterError.badRegister(index) }
         return words[index]
     }
 
+    @inline(__always)
     func setWord(_ value: UInt32, _ index: Int) throws {
-        guard words.indices.contains(index) else { throw InterpreterError.badRegister(index) }
+        guard index >= 0, index < count else { throw InterpreterError.badRegister(index) }
         words[index] = value
     }
 
+    @inline(__always)
     func int(_ index: Int) throws -> Int32 {
         Int32(bitPattern: try word(index))
     }
 
+    @inline(__always)
     func setInt(_ value: Int32, _ index: Int) throws {
         try setWord(UInt32(bitPattern: value), index)
     }
 
+    @inline(__always)
     func long(_ index: Int) throws -> Int64 {
         let low = try word(index)
         let high = try word(index + 1)
         return Int64(bitPattern: UInt64(low) | UInt64(high) << 32)
     }
 
+    @inline(__always)
     func setLong(_ value: Int64, _ index: Int) throws {
         let bits = UInt64(bitPattern: value)
         try setWord(UInt32(bits & 0xFFFF_FFFF), index)
         try setWord(UInt32(bits >> 32), index + 1)
     }
 
+    @inline(__always)
     func float(_ index: Int) throws -> Float {
         Float(bitPattern: try word(index))
     }
 
+    @inline(__always)
     func setFloat(_ value: Float, _ index: Int) throws {
         try setWord(value.bitPattern, index)
     }
 
+    @inline(__always)
     func double(_ index: Int) throws -> Double {
         let low = try word(index)
         let high = try word(index + 1)
         return Double(bitPattern: UInt64(low) | UInt64(high) << 32)
     }
 
+    @inline(__always)
     func setDouble(_ value: Double, _ index: Int) throws {
         let bits = value.bitPattern
         try setWord(UInt32(bits & 0xFFFF_FFFF), index)
@@ -174,9 +197,12 @@ final class Registers {
 final class VirtualMachine {
     struct Outcome {
         let value: RuntimeValue
-        let text: String
+        let machine: VirtualMachine
         let instructions: Int
         let calls: Int
+
+        /// The value in words, built only when something asks for it.
+        var text: String { machine.describe(value) }
     }
 
     typealias Native = (VirtualMachine, [UInt32]) throws -> RuntimeValue
@@ -201,11 +227,25 @@ final class VirtualMachine {
     private var classHandles: [String: UInt32] = [:]
     private var staticFields: [Int: UInt64] = [:]
     private var natives: [String: Native] = [:]
-    /// The instructions already decoded, by their place in the package's code:
-    /// a loop only decodes them once.
-    private var operations: [Int: Dalvik.Operation] = [:]
-    /// The calls already looked up, by the class and the method's member name.
-    private var callables: [String: Callable] = [:]
+    /// One method's decoded instructions: a slot per code unit pointing at its operation
+    /// in `operationStore`, so fetching one is an array index instead of a dictionary lookup.
+    private final class OperationTable {
+        var slots: [Int32]
+        init(count: Int) { slots = [Int32](repeating: -1, count: count) }
+    }
+    private var operationTables: [Int: OperationTable] = [:]
+    private var operationStore: [Dalvik.Operation] = []
+    /// Code units of the methods run so far, by their code item's offset: read from the
+    /// package once instead of copying them out on every call.
+    private var codeCache: [Int: [UInt16]] = [:]
+    /// Register files by call depth, reused instead of allocated for every call.
+    private var registerFiles: [Registers] = []
+    /// String handles for the package's constant strings, by their string index.
+    private var constantStrings: [Int: UInt32] = [:]
+    /// The calls already looked up, by the class and the method's member name, for static
+    /// and virtual lookups apart so neither needs a key string built on every call.
+    private var staticCallables: [String: [String: Callable]] = [:]
+    private var virtualCallables: [String: [String: Callable]] = [:]
 
     /// Swift objects behind handles the interpreter holds but does not model —
     /// a URL, a list, an HTML element — for the library stand-ins.
@@ -241,7 +281,14 @@ final class VirtualMachine {
 
     /// The methods running right now, outermost first, and the stack as it stood
     /// when a call last failed — the pair that turns "it broke" into a location.
-    private(set) var callStack: [String] = []
+    /// Kept as the class and method names already at hand: the text is built only
+    /// when something fails, not on every call.
+    private struct CallFrame {
+        let owner: String
+        let name: String
+    }
+    private var frames: [CallFrame] = []
+    var callStack: [String] { frames.map { "\($0.owner).\($0.name)" } }
     private(set) var lastFailureStack: [String] = []
 
     /// Library enum constants handed out by stand-ins, cached by owner and name.
@@ -284,7 +331,7 @@ final class VirtualMachine {
         let value = try execute(method: method, of: classInfo, arguments: words(for: arguments))
         return Outcome(
             value: value,
-            text: describe(value),
+            machine: self,
             instructions: instructionCount - before,
             calls: callCount
         )
@@ -357,7 +404,7 @@ final class VirtualMachine {
             }
             return Outcome(
                 value: value,
-                text: describe(value),
+                machine: self,
                 instructions: instructionCount - before,
                 calls: callCount
             )
@@ -366,7 +413,7 @@ final class VirtualMachine {
             let value = try native(self, words)
             return Outcome(
                 value: value,
-                text: describe(value),
+                machine: self,
                 instructions: instructionCount - before,
                 calls: callCount
             )
@@ -381,7 +428,7 @@ final class VirtualMachine {
                 let value = try native(self, words)
                 return Outcome(
                     value: value,
-                    text: describe(value),
+                    machine: self,
                     instructions: instructionCount - before,
                     calls: callCount
                 )
@@ -391,7 +438,7 @@ final class VirtualMachine {
                     let value = try native(self, words)
                     return Outcome(
                         value: value,
-                        text: describe(value),
+                        machine: self,
                         instructions: instructionCount - before,
                         calls: callCount
                     )
@@ -716,6 +763,7 @@ final class VirtualMachine {
 
     // MARK: - Heap
 
+    @inline(__always)
     func allocate(_ object: HeapObject) -> UInt32 {
         heap.append(object)
         return UInt32(heap.count)
@@ -729,13 +777,16 @@ final class VirtualMachine {
         utf16Units[handle] = nil
     }
 
+    @inline(__always)
     func object(at handle: UInt32) -> HeapObject? {
         guard handle != 0, Int(handle) <= heap.count else { return nil }
         return heap[Int(handle) - 1]
     }
 
+    @inline(__always)
     func string(at handle: UInt32) -> String? {
-        if case .string(let text)? = object(at: handle) { return text }
+        guard handle != 0, Int(handle) <= heap.count else { return nil }
+        if case .string(let text) = heap[Int(handle) - 1] { return text }
         return nil
     }
 
@@ -755,6 +806,7 @@ final class VirtualMachine {
         .object(stringHandle(text))
     }
 
+    @inline(__always)
     func stringHandle(_ text: String) -> UInt32 {
         if let existing = stringHandles[text] { return existing }
         let handle = allocate(.string(text))
@@ -799,11 +851,29 @@ final class VirtualMachine {
         return dex.types[index]
     }
 
-    private func fieldReference(_ index: Int) throws -> DexFieldReference {
+    private func checkFieldReference(_ index: Int) throws {
         guard index >= 0, index < dex.fieldReferences.count else {
             throw InterpreterError.badIndex("field \(index)")
         }
-        return dex.fieldReferences[index]
+    }
+
+    /// The handle for one of the package's constant strings, kept by its index so a
+    /// `const-string` in a loop does not look the text up in the pool every time.
+    private func constantStringHandle(_ index: Int) throws -> UInt32 {
+        if let known = constantStrings[index] { return known }
+        let handle = stringHandle(try string(at: index))
+        constantStrings[index] = handle
+        return handle
+    }
+
+    /// The register file for a call at this depth, fitted and zeroed for its register count.
+    private func registerFile(at depth: Int, count: Int) -> Registers {
+        while registerFiles.count <= depth {
+            registerFiles.append(Registers(count: 0))
+        }
+        let file = registerFiles[depth]
+        file.reset(count: count)
+        return file
     }
 
     private func methodReference(_ index: Int) throws -> DexMethodReference {
@@ -1038,10 +1108,13 @@ final class VirtualMachine {
         owner: String,
         nativesFirst: Bool
     ) -> Callable {
-        let member = owner + "." + reference.member
-        let key = (nativesFirst ? "static|" : "virtual|") + member
-        if let known = callables[key] { return known }
+        if nativesFirst {
+            if let known = staticCallables[owner]?[reference.member] { return known }
+        } else if let known = virtualCallables[owner]?[reference.member] {
+            return known
+        }
 
+        let member = owner + "." + reference.member
         let found: Callable
         if nativesFirst, let native = natives[member] {
             found = .native(native)
@@ -1056,7 +1129,11 @@ final class VirtualMachine {
         } else {
             found = .missing
         }
-        callables[key] = found
+        if nativesFirst {
+            staticCallables[owner, default: [:]][reference.member] = found
+        } else {
+            virtualCallables[owner, default: [:]][reference.member] = found
+        }
         return found
     }
 
@@ -1083,14 +1160,32 @@ final class VirtualMachine {
         arguments: [UInt32]
     ) throws -> RuntimeValue {
         guard depth < maxDepth else { throw InterpreterError.stackOverflow }
+        depth += 1
+        let level = depth
+        defer { depth -= 1 }
         guard method.codeUnits > 0, method.codeOffset > 0 else {
             throw InterpreterError.missingMethod(
                 "\(classInfo.name).\(method.name)\(method.descriptor)"
             )
         }
 
-        let units = dex.codeUnits(at: method.codeOffset, count: method.codeUnits)
-        let regs = Registers(count: method.registerCount)
+        let units: [UInt16]
+        if let cached = codeCache[method.codeOffset] {
+            units = cached
+        } else {
+            let loaded = dex.codeUnits(at: method.codeOffset, count: method.codeUnits)
+            codeCache[method.codeOffset] = loaded
+            units = loaded
+        }
+        let table: OperationTable
+        if let cached = operationTables[method.codeOffset] {
+            table = cached
+        } else {
+            let created = OperationTable(count: units.count)
+            operationTables[method.codeOffset] = created
+            table = created
+        }
+        let regs = registerFile(at: level, count: method.registerCount)
         guard method.registerCount >= arguments.count else {
             throw InterpreterError.arguments("\(classInfo.name).\(method.name)")
         }
@@ -1099,12 +1194,8 @@ final class VirtualMachine {
         }
 
         callCount += 1
-        depth += 1
-        callStack.append("\(classInfo.name).\(method.name)")
-        defer {
-            depth -= 1
-            _ = callStack.popLast()
-        }
+        frames.append(CallFrame(owner: classInfo.name, name: method.name))
+        defer { _ = frames.popLast() }
 
         var pc = 0
         var pending: RuntimeValue?
@@ -1122,14 +1213,16 @@ final class VirtualMachine {
                 continue
             }
 
+            let slot = table.slots[pc]
             let op: Dalvik.Operation
-            if let decoded = operations[method.codeOffset + pc] {
-                op = decoded
+            if slot >= 0 {
+                op = operationStore[Int(slot)]
             } else {
                 guard let decoded = Dalvik.operation(units: units, at: pc) else {
                     throw InterpreterError.malformed("an instruction at code unit \(pc)")
                 }
-                operations[method.codeOffset + pc] = decoded
+                operationStore.append(decoded)
+                table.slots[pc] = Int32(operationStore.count - 1)
                 op = decoded
             }
 
@@ -1222,7 +1315,7 @@ final class VirtualMachine {
             case 0x16...0x19:
                 try regs.setLong(op.literal, op.a)
             case 0x1A, 0x1B:
-                try regs.setWord(stringHandle(try string(at: op.reference)), op.a)
+                try regs.setWord(constantStringHandle(op.reference), op.a)
             case 0x1C:
                 let descriptor = try typeDescriptor(at: op.reference)
                 if trace { recentOperations.append("class \(descriptor)") }
@@ -1350,13 +1443,13 @@ final class VirtualMachine {
 
             // MARK: instance fields
             case 0x52...0x58:
-                _ = try fieldReference(op.reference)
+                try checkFieldReference(op.reference)
                 let instance = try instanceObject(at: try regs.word(op.b))
                 let value = instance.fields[op.reference] ?? 0
                 try writeField(value, kind: Int(op.opcode - 0x52), to: op.a, in: regs)
 
             case 0x59...0x5F:
-                _ = try fieldReference(op.reference)
+                try checkFieldReference(op.reference)
                 let instance = try instanceObject(at: try regs.word(op.b))
                 instance.fields[op.reference] = try readField(
                     kind: Int(op.opcode - 0x59),
@@ -1366,12 +1459,12 @@ final class VirtualMachine {
 
             // MARK: static fields
             case 0x60...0x66:
-                _ = try fieldReference(op.reference)
+                try checkFieldReference(op.reference)
                 let value = staticValue(at: op.reference)
                 try writeField(value, kind: Int(op.opcode - 0x60), to: op.a, in: regs)
 
             case 0x67...0x6D:
-                _ = try fieldReference(op.reference)
+                try checkFieldReference(op.reference)
                 staticFields[op.reference] = try readField(
                     kind: Int(op.opcode - 0x67),
                     from: op.a,
