@@ -52,6 +52,7 @@ final class ExtensionStore {
 
     private let root: URL
     private let metadataURL: URL
+    private var didLoad = false
 
     /// What the lists show of an installed package, read once and kept for
     /// the redraws: a long list asks for the same row again as it scrolls.
@@ -62,7 +63,32 @@ final class ExtensionStore {
         self.root = root
         metadataURL = root.appendingPathComponent("extensions.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        load()
+    }
+
+    /// Reads the imported packages off the main thread: the first screen does not wait for
+    /// the disk, and the list fills in when the file is read.
+    @MainActor
+    func loadIfNeeded() async {
+        guard !didLoad else { return }
+        didLoad = true
+
+        let metadataURL = self.metadataURL
+        let root = self.root
+        let loaded = await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: metadataURL),
+                  let payload = try? JSONDecoder().decode(Payload.self, from: data)
+            else { return [InstalledExtension]() }
+
+            // Drop entries whose file went away.
+            return payload.extensions.filter {
+                FileManager.default.fileExists(atPath: root.appendingPathComponent($0.fileName).path)
+            }
+        }.value
+
+        // An extension installed while the list was being read stays in the list.
+        let known = Set(extensions.map(\.packageName))
+        extensions = loaded.filter { !known.contains($0.packageName) } + extensions
+        extensions.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
     /// The package file for an extension, for reading its icon or size.
@@ -258,18 +284,6 @@ final class ExtensionStore {
 
     private struct Payload: Codable {
         var extensions: [InstalledExtension]
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: metadataURL),
-              let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
-            return
-        }
-
-        // Drop entries whose file went away.
-        extensions = payload.extensions.filter {
-            FileManager.default.fileExists(atPath: packageURL(for: $0).path)
-        }
     }
 
     private func save() {

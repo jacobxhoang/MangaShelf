@@ -153,19 +153,23 @@ final class ScriptedSource: MangaSource, Identifiable {
 /// Installed sources live as .js files in the app's container.
 final class ScriptLibrary {
     private let root: URL
-    private let runtime: ScriptRuntime?
+    /// Made the first time a script is read: building the JavaScript context on the launch
+    /// thread held up the first screen.
+    private var runtime: ScriptRuntime?
+    private var runtimeFailed = false
+    private let runtimeLock = NSLock()
 
-    init(root: URL, runtime: ScriptRuntime?) {
+    init(root: URL) {
         self.root = root
-        self.runtime = runtime
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
     func loadAll() -> (sources: [ScriptedSource], errors: [String]) {
         var sources: [ScriptedSource] = []
         var errors: [String] = []
 
-        guard let runtime else {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        guard let runtime = scriptRuntime() else {
             return ([], ["The JavaScript engine could not start."])
         }
 
@@ -189,7 +193,8 @@ final class ScriptLibrary {
 
     /// Copies a .js file into the container and loads it.
     func install(fileURL: URL) throws -> ScriptedSource {
-        guard let runtime else {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        guard let runtime = scriptRuntime() else {
             throw ScriptError(message: "The JavaScript engine could not start.")
         }
 
@@ -204,6 +209,17 @@ final class ScriptLibrary {
         try code.write(to: target, atomically: true, encoding: .utf8)
 
         return ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: target)
+    }
+
+    /// The one JavaScript context the app's runtimes share, built on first use.
+    private func scriptRuntime() -> ScriptRuntime? {
+        runtimeLock.lock()
+        defer { runtimeLock.unlock() }
+        if runtime == nil, !runtimeFailed {
+            runtime = ScriptRuntime()
+            if runtime == nil { runtimeFailed = true }
+        }
+        return runtime
     }
 
     func remove(_ source: ScriptedSource) {

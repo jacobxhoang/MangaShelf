@@ -19,22 +19,33 @@ struct LibraryView: View {
     @State private var filingSelection: Set<String>?
 
     /// Title names are compared the way Finder does, which is slow on a long shelf: the list is
-    /// sorted when the library or the order changes, not on every redraw.
+    /// sorted when the library or the order changes, on a thread of its own, not on every redraw
+    /// and never on the main thread.
     @State private var sorted: [LibraryEntry] = []
+    @State private var sortTask: Task<Void, Never>?
 
     private func resort() {
         let order = store.settings.librarySort
-        sorted = store.library.sorted { left, right in
-            switch order {
-            case .title:
-                return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
-            case .recentlyRead:
-                let leftDate = store.readingProgress(for: left.manga)?.updated ?? left.dateAdded
-                let rightDate = store.readingProgress(for: right.manga)?.updated ?? right.dateAdded
-                return leftDate > rightDate
-            case .dateAdded:
-                return left.dateAdded > right.dateAdded
-            }
+        let library = store.library
+        let progress = store.progress
+        sortTask?.cancel()
+        sortTask = Task {
+            let sorted = await Task.detached(priority: .userInitiated) {
+                library.sorted { left, right in
+                    switch order {
+                    case .title:
+                        return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
+                    case .recentlyRead:
+                        let leftDate = progress[left.manga.id]?.updated ?? left.dateAdded
+                        let rightDate = progress[right.manga.id]?.updated ?? right.dateAdded
+                        return leftDate > rightDate
+                    case .dateAdded:
+                        return left.dateAdded > right.dateAdded
+                    }
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            self.sorted = sorted
         }
     }
 
@@ -277,7 +288,9 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var shelf: some View {
-        if store.library.isEmpty {
+        if !store.isLoaded {
+            CoverPlaceholders()
+        } else if store.library.isEmpty {
             emptyState
         } else if entries.isEmpty {
             filteredEmptyState

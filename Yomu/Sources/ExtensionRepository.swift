@@ -79,6 +79,7 @@ final class ExtensionRepositories {
     private var packageIndex: [String: (repository: Repository, entry: RepositoryExtension)]?
 
     private let storeURL: URL
+    private var didLoad = false
 
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
@@ -88,8 +89,29 @@ final class ExtensionRepositories {
             at: storeURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        load()
         installDefaultRepository()
+    }
+
+    /// Reads the repositories added before off the main thread: the built-in catalogue is
+    /// listed from the start, and the others join it when the file is read.
+    @MainActor
+    func loadSaved() async {
+        guard !didLoad else { return }
+        didLoad = true
+
+        let storeURL = self.storeURL
+        let saved = await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: storeURL),
+                  let payload = try? JSONDecoder().decode(Payload.self, from: data)
+            else { return [Repository]() }
+            return payload.repositories
+        }.value
+
+        let known = Set(repositories.map(\.id))
+        let additions = saved.filter { !known.contains($0.id) }
+        guard !additions.isEmpty else { return }
+        repositories.append(contentsOf: additions)
+        packageIndex = nil
     }
 
     // MARK: - The embedded repository
@@ -471,14 +493,6 @@ final class ExtensionRepositories {
 
     private struct Payload: Codable {
         var repositories: [Repository]
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: storeURL),
-              let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
-            return
-        }
-        repositories = payload.repositories
     }
 
     private func save() {

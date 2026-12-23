@@ -73,6 +73,7 @@ final class DownloadStore {
 
     private let root: URL
     private let metadataURL: URL
+    private var didLoad = false
     private var jobs: [Job] = []
     private var isRunning = false
 
@@ -89,7 +90,29 @@ final class DownloadStore {
         self.root = root
         metadataURL = root.appendingPathComponent("downloads.json")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        load()
+    }
+
+    /// Reads what was downloaded off the main thread: the first screen does not wait for
+    /// the disk.
+    @MainActor
+    func loadIfNeeded() async {
+        guard !didLoad else { return }
+        didLoad = true
+
+        let metadataURL = self.metadataURL
+        let root = self.root
+        let saved = await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: metadataURL),
+                  let saved = try? JSONDecoder().decode([Entry].self, from: data)
+            else { return [Entry]() }
+
+            return saved.filter {
+                FileManager.default.fileExists(atPath: Self.folderURL(for: $0.key, root: root).path)
+            }
+        }.value
+
+        let known = Set(entries.map(\.key))
+        entries = saved.filter { !known.contains($0.key) } + entries
     }
 
     // MARK: - What there is
@@ -369,22 +392,16 @@ final class DownloadStore {
     }
 
     private func folderURL(for key: String) -> URL {
+        Self.folderURL(for: key, root: root)
+    }
+
+    private static func folderURL(for key: String, root: URL) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8))
         let name = digest.map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(name, isDirectory: true)
     }
 
     // MARK: - Persistence
-
-    private func load() {
-        guard let data = try? Data(contentsOf: metadataURL),
-              let saved = try? JSONDecoder().decode([Entry].self, from: data)
-        else { return }
-
-        entries = saved.filter {
-            FileManager.default.fileExists(atPath: folderURL(for: $0.key).path)
-        }
-    }
 
     private func save() {
         guard let data = try? JSONEncoder().encode(entries) else { return }

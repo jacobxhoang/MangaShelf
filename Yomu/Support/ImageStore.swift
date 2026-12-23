@@ -361,9 +361,11 @@ final class ImageStore: @unchecked Sendable {
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
 
-        // Small enough already: the picture is read as it is.
+        // Small enough already: the picture is read as it is, decoded now on this thread
+        // instead of on the main one when the screen first draws it.
         guard width > Double(maxWidth), height > 0 else {
-            return UIImage(data: data)
+            guard let image = UIImage(data: data) else { return nil }
+            return image.preparingForDisplay() ?? image
         }
 
         // The thumbnail's size is its longer side: scaled so the width lands on `maxWidth`.

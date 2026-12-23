@@ -16,6 +16,9 @@ final class AppStore {
     var readChapters: Set<String> = []
     var settings = Settings()
     var selectedTab: AppTab = .library
+    /// False until the state file has been read: the first screen shows its placeholders
+    /// until then, instead of waiting for the disk before drawing anything.
+    private(set) var isLoaded = false
 
     let suwayomiSource = SuwayomiSource()
     private let scriptLibrary: ScriptLibrary
@@ -51,8 +54,7 @@ final class AppStore {
         Self.adoptLegacyDirectory(in: base)
         stateURL = directory.appendingPathComponent("state.json")
         scriptLibrary = ScriptLibrary(
-            root: directory.appendingPathComponent("Scripts", isDirectory: true),
-            runtime: ScriptRuntime()
+            root: directory.appendingPathComponent("Scripts", isDirectory: true)
         )
         extensionStore = .shared
         extensionRepositories = ExtensionRepositories(
@@ -69,17 +71,82 @@ final class AppStore {
 
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        load()
-        suwayomiSource.serverAddress = settings.serverURL
+        downloads.sourceLookup = { [weak self] id in self?.source(id: id) }
         reloadScriptedSources()
 
-        downloads.sourceLookup = { [weak self] id in self?.source(id: id) }
-
-        // Builds that carry the extension runtime start the Nobu host now, so Browse lists the
-        // sources of the extensions it installed.
-        if ExtensionRuntime.shared.isBundled {
-            Task { [weak self] in await self?.refreshHost() }
+        // Nothing is read on the launch thread: the first frame draws from the defaults and
+        // fills in as the files are read on threads of their own.
+        Task { @MainActor [weak self] in
+            await self?.loadPersistedState()
         }
+
+        // Builds that carry the extension runtime start the Nobu host once the first screen
+        // is up: the VM's first seconds would otherwise take the CPU the launch needs. The
+        // check is the C call itself, so a build without the runtime makes no threads at all.
+        if nobu_jvm_is_bundled() {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(800))
+                await self?.refreshHost()
+            }
+        }
+    }
+
+    /// Reads the state file, the imported packages and the other lists off the main thread,
+    /// then puts them in place: the library and settings first, since the first screen shows
+    /// them, and the updates, history and packages after it.
+    @MainActor
+    private func loadPersistedState() async {
+        let stateURL = self.stateURL
+        let state = await Task.detached(priority: .userInitiated) {
+            Self.readState(at: stateURL)
+        }.value
+
+        if let state {
+            library = state.library
+            progress = state.progress
+            readChapters = state.readChapters
+            settings = state.settings
+            removedSampleBooks = state.removedSampleBooks ?? false
+            removedLocalBooks = state.removedLocalBooks ?? false
+            updates = state.updates ?? [:]
+            lastUpdateCheck = state.lastUpdateCheck
+            history = state.history ?? []
+            lastBackup = state.lastBackup
+            categories = state.categories ?? []
+            readingTime.restore(state.readingTime ?? [:])
+        }
+
+        suwayomiSource.serverAddress = settings.serverURL
+
+        if state != nil {
+            // Installs from before the sample titles were taken out drop them once.
+            if !removedSampleBooks {
+                removedSampleBooks = true
+                removeSampleBooks()
+                save()
+            }
+
+            // Installs from before the local-file source was taken out drop its imports once.
+            if !removedLocalBooks {
+                removedLocalBooks = true
+                removeLocalBooks()
+                save()
+            }
+        }
+
+        isLoaded = true
+
+        await extensionStore.loadIfNeeded()
+        await downloads.loadIfNeeded()
+        await readingTime.loadIfNeeded()
+        await extensionRepositories.loadSaved()
+    }
+
+    private nonisolated static func readState(at url: URL) -> PersistedState? {
+        guard let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(PersistedState.self, from: data)
+        else { return nil }
+        return state
     }
 
     /// The app was called MangaShelf before: what it kept in that folder — the library, the
@@ -111,7 +178,7 @@ final class AppStore {
     /// ExtensionRuntime/) and reads what it installed and what those extensions provide.
     @MainActor
     func refreshHost() async {
-        guard ExtensionRuntime.shared.isBundled else { return }
+        guard nobu_jvm_is_bundled() else { return }
         do {
             // Extensions and the app's web views must wear the same user agent: Cloudflare
             // ties its clearance to the browser that earned it.
@@ -820,40 +887,6 @@ final class AppStore {
     /// page read and the last setting reach the disk.
     func flush() {
         saveQueue.sync {}
-    }
-
-    private func load() {
-        guard
-            let data = try? Data(contentsOf: stateURL),
-            let state = try? JSONDecoder().decode(PersistedState.self, from: data)
-        else { return }
-
-        library = state.library
-        progress = state.progress
-        readChapters = state.readChapters
-        settings = state.settings
-        removedSampleBooks = state.removedSampleBooks ?? false
-        removedLocalBooks = state.removedLocalBooks ?? false
-        updates = state.updates ?? [:]
-        lastUpdateCheck = state.lastUpdateCheck
-        history = state.history ?? []
-        lastBackup = state.lastBackup
-        categories = state.categories ?? []
-        readingTime.restore(state.readingTime ?? [:])
-
-        // Installs from before the sample titles were taken out drop them once.
-        if !removedSampleBooks {
-            removedSampleBooks = true
-            removeSampleBooks()
-            save()
-        }
-
-        // Installs from before the local-file source was taken out drop its imports once.
-        if !removedLocalBooks {
-            removedLocalBooks = true
-            removeLocalBooks()
-            save()
-        }
     }
 
     /// The app seeded four sample titles into the library on first launch: they are

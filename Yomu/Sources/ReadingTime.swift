@@ -16,14 +16,29 @@ final class ReadingTime {
     private(set) var days: [String: Double] = [:]
 
     private let file: URL
+    private var didLoad = false
 
     init(root: URL) {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         file = root.appendingPathComponent("reading-time.json")
-        if let data = try? Data(contentsOf: file),
-           let stored = try? JSONDecoder().decode([String: Double].self, from: data) {
-            days = stored
-        }
+    }
+
+    /// Reads the days kept on disk off the main thread: the first screen does not wait
+    /// for the file.
+    @MainActor
+    func loadIfNeeded() async {
+        guard !didLoad else { return }
+        didLoad = true
+
+        let file = self.file
+        let stored = await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: file),
+                  let stored = try? JSONDecoder().decode([String: Double].self, from: data)
+            else { return [String: Double]() }
+            return stored
+        }.value
+
+        if days.isEmpty { days = stored }
     }
 
     /// Seconds read today.

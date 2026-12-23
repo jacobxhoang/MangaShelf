@@ -6,18 +6,25 @@ source of truth.
 
 ## App launch
 
-On the main thread at launch: reading `state.json`, the extension and repository lists, and the
-theme. Everything heavy is off the main thread:
+The first frame draws at once from the defaults: nothing is read on the launch thread.
 
+- **State and lists** (`AppStore.loadPersistedState`, `ExtensionStore.loadIfNeeded`,
+  `DownloadStore.loadIfNeeded`, `ReadingTime.loadIfNeeded`, `ExtensionRepositories.loadSaved`):
+  `state.json`, the imported packages, the downloads, the reading time and the saved repositories
+  are each read and decoded on a thread of their own and put in place when they arrive. The
+  shelf holds its cover placeholders until the state arrives; its sort runs off the main thread
+  as well.
 - **Built-in extension catalogue** (`ExtensionRepositories`): `index.pb` (1,743 entries) is parsed
   in a detached task when the store is made; `loadBuiltIn()` puts it in place when the Extensions
   or a repository screen opens. A screen that lists it waits for that parse rather than
   fetching the index again.
-- **Script sources** (`AppStore.reloadScriptedSources`): the installed JavaScript sources are
-  compiled on a background task.
+- **Script sources** (`AppStore.reloadScriptedSources`): the JavaScript context is built on the
+  background task that reads the installed sources, not on the launch thread.
 - **The Nobu host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
   creating the VM and reading its sources all run on the runtime's own threads. `refreshHost()`
-  starts that at launch so Browse finds its sources ready.
+  starts a moment after launch so the first screen is drawn before the VM takes the CPU.
+- **Optimized Run builds** (`Yomu.xcodeproj`): Debug compiles Swift with `-O` and C with `-O2`,
+  so the app the Run button builds runs its interpreter, decoders and views at full speed.
 - **State saves** (`AppStore.save`): written on a background queue, one write at a time, with
   the newest state winning; page turns and settings keystrokes never wait on the disk.
 
