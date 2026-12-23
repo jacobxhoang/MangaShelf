@@ -21,8 +21,11 @@ The first frame draws at once from the defaults: nothing is read on the launch t
 - **Script sources** (`AppStore.reloadScriptedSources`): the JavaScript context is built on the
   background task that reads the installed sources, not on the launch thread.
 - **The Nobu host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
-  creating the VM and reading its sources all run on the runtime's own threads. `refreshHost()`
-  starts a moment after launch so the first screen is drawn before the VM takes the CPU.
+  creating the VM and reading its sources all run on the runtime's own threads. The VM is
+  started straight away when the app opens, beside the first screen and the reading of the
+  state, so the host answers as soon as it can. What the host last installed and offered is
+  read from `host-cache.json` alongside the state, so the extensions and their sources are in
+  place while the VM boots.
 - **Optimized Run builds** (`Yomu.xcodeproj`): Debug compiles Swift with `-O` and C with `-O2`,
   so the app the Run button builds runs its interpreter, decoders and views at full speed.
 - **State saves** (`AppStore.save`): written on a background queue, one write at a time, with

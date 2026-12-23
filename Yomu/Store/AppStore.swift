@@ -88,12 +88,15 @@ final class AppStore {
             await self?.loadPersistedState()
         }
 
-        // Builds that carry the extension runtime start the Nobu host once the first screen
-        // is up: the VM's first seconds would otherwise take the CPU the launch needs. The
-        // check is the C call itself, so a build without the runtime makes no threads at all.
+        // Builds that carry the extension runtime start the Nobu host straight away: the VM
+        // boots on its own thread while the first screen draws, so the extensions and their
+        // sources are ready as soon as the host can answer. The check is the C call itself,
+        // so a build without the runtime makes no threads at all.
         if nobu_jvm_is_bundled() {
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
+            Task.detached(priority: .userInitiated) {
+                _ = try? await ExtensionRuntime.shared.start()
+            }
+            Task { @MainActor [weak self] in
                 await self?.refreshHost()
             }
         }
@@ -105,9 +108,21 @@ final class AppStore {
     @MainActor
     private func loadPersistedState() async {
         let stateURL = self.stateURL
-        let state = await Task.detached(priority: .userInitiated) {
+        let hostCacheURL = self.hostCacheURL
+        let readsHostCache = nobu_jvm_is_bundled()
+
+        // The state and the host's last lists are read side by side: the shelf needs the
+        // state, and the extensions and their sources come from the cache until the VM answers.
+        let stateTask = Task.detached(priority: .userInitiated) {
             Self.readState(at: stateURL)
-        }.value
+        }
+        var hostCacheTask: Task<HostCache?, Never>?
+        if readsHostCache {
+            hostCacheTask = Task.detached(priority: .userInitiated) {
+                Self.readHostCache(at: hostCacheURL)
+            }
+        }
+        let state = await stateTask.value
 
         if let state {
             library = state.library
@@ -144,8 +159,12 @@ final class AppStore {
 
         isLoaded = true
 
-        if nobu_jvm_is_bundled() {
-            await loadHostCache()
+        if let hostCache = await hostCacheTask?.value,
+           hostInstalled.isEmpty, hostSources.isEmpty {
+            hostInstalled = hostCache.installed
+            hostSources = hostCache.sources
+                .filter { $0.kind == .manga }
+                .map { NobuRuntimeSource(info: $0) }
         }
         await extensionStore.loadIfNeeded()
         if !nobu_jvm_is_bundled() {
@@ -207,27 +226,6 @@ final class AppStore {
         var sources: [NobuSourceInfo] = []
     }
 
-    @ObservationIgnored private var hostRefresh: Task<Void, Never>?
-    @ObservationIgnored private var hostRefreshID = 0
-
-    /// Puts the last list the host gave in place while the VM starts: its extensions and
-    /// sources are there on the first screen, and replaced when the host answers.
-    @MainActor
-    private func loadHostCache() async {
-        guard hostInstalled.isEmpty, hostSources.isEmpty else { return }
-
-        let url = hostCacheURL
-        let cache = await Task.detached(priority: .userInitiated) {
-            Self.readHostCache(at: url)
-        }.value
-
-        guard let cache, hostInstalled.isEmpty, hostSources.isEmpty else { return }
-        hostInstalled = cache.installed
-        hostSources = cache.sources
-            .filter { $0.kind == .manga }
-            .map { NobuRuntimeSource(info: $0) }
-    }
-
     private nonisolated static func readHostCache(at url: URL) -> HostCache? {
         guard let data = try? Data(contentsOf: url),
               let cache = try? JSONDecoder().decode(HostCache.self, from: data)
@@ -242,6 +240,9 @@ final class AppStore {
             try? data.write(to: url, options: .atomic)
         }
     }
+
+    @ObservationIgnored private var hostRefresh: Task<Void, Never>?
+    @ObservationIgnored private var hostRefreshID = 0
 
     /// Starts the Nobu host (the extensions' own code on the embedded JVM, in
     /// ExtensionRuntime/) and reads what it installed and what those extensions provide.
