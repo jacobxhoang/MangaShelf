@@ -264,6 +264,42 @@ struct ChapterNumberTests {
     }
 }
 
+struct ReaderChapterListTests {
+    private func chapter(_ number: Double, name: String? = nil, daysAgo: Double = 0) -> Chapter {
+        Chapter(
+            mangaID: "nobu:1|/manga/one",
+            url: "/chapter/\(number)-\(daysAgo)",
+            name: name ?? "Chapter \(number)",
+            number: number,
+            dateUpload: Date(timeIntervalSince1970: 1_700_000_000 - daysAgo * 86_400)
+        )
+    }
+
+    @Test func theListOpensAtTheOrderTheReaderIsSetTo() {
+        let list = [chapter(2), chapter(10), chapter(1)]
+
+        #expect(ReaderChaptersSheet.arranged(list, order: .newest, query: "").map(\.number) == [10, 2, 1])
+        #expect(ReaderChaptersSheet.arranged(list, order: .oldest, query: "").map(\.number) == [1, 2, 10])
+    }
+
+    @Test func aSearchNarrowsTheListToTheChaptersItNames() {
+        let list = [chapter(1), chapter(2), chapter(12)]
+
+        #expect(ReaderChaptersSheet.arranged(list, order: .newest, query: "12").map(\.number) == [12])
+        #expect(ReaderChaptersSheet.arranged(list, order: .newest, query: "  ").count == 3)
+        #expect(ReaderChaptersSheet.arranged(list, order: .newest, query: "Bonus").isEmpty)
+    }
+
+    @Test func chaptersTheSourceLeftUnnumberedFallBackToTheirDates() {
+        // Some sources hand every chapter -1: the newest one uploaded comes first.
+        let old = chapter(-1, name: "Oneshot", daysAgo: 30)
+        let new = chapter(-1, name: "Oneshot, again", daysAgo: 1)
+
+        let arranged = ReaderChaptersSheet.arranged([old, new], order: .newest, query: "")
+        #expect(arranged.map(\.url) == [new.url, old.url])
+    }
+}
+
 struct NaturalOrderTests {
     @Test func numbersSortAsNumbers() {
         #expect(LocalSource.naturalKey("2.jpg") < LocalSource.naturalKey("10.jpg"))

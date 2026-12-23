@@ -350,28 +350,6 @@ struct MangaDetailView: View {
         chapters.filter { !store.isRead($0) && store.downloads.canDownload($0) }
     }
 
-    @ViewBuilder
-    private func downloadBadge(_ state: DownloadStore.State) -> some View {
-        switch state {
-        case .queued:
-            Image(systemName: "clock")
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Queued to download")
-        case .downloading:
-            ProgressView()
-                .controlSize(.mini)
-                .accessibilityLabel("Downloading")
-        case .downloaded:
-            Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(.tint)
-                .accessibilityLabel("Downloaded")
-        case .failed(_):
-            Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
-                .accessibilityLabel("Download failed")
-        }
-    }
-
     // MARK: - Chapter settings
 
     private var chapterOrder: Binding<ChapterOrder> {
@@ -584,7 +562,7 @@ struct MangaDetailView: View {
             }
 
             if let state = store.downloads.state(of: chapter) {
-                downloadBadge(state)
+                DownloadBadge(state: state)
             }
         }
         .padding(.vertical, 10)

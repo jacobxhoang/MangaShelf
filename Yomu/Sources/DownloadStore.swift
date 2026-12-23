@@ -76,6 +76,10 @@ final class DownloadStore {
     private var jobs: [Job] = []
     private var isRunning = false
 
+    /// The jobs that failed, by chapter: asking again needs the chapter and its title, which the
+    /// queue has already dropped by then.
+    private var failedJobs: [String: Job] = [:]
+
     private struct Job {
         let chapter: Chapter
         let manga: Manga
@@ -122,6 +126,44 @@ final class DownloadStore {
         guard let state = state(of: chapter) else { return true }
         if case .failed = state { return true }
         return false
+    }
+
+    /// Whether a chapter's download failed, so the row can offer to ask again.
+    func didFail(_ chapter: Chapter) -> Bool {
+        guard let state = state(of: chapter) else { return false }
+        if case .failed = state { return true }
+        return false
+    }
+
+    /// How many chapters a download of theirs went wrong for.
+    var failedCount: Int {
+        pending.reduce(0) { total, item in
+            if case .failed = item.state { return total + 1 }
+            return total
+        }
+    }
+
+    /// Asks again for a chapter whose download failed.
+    func retry(key: String) {
+        guard let job = failedJobs[key] else { return }
+        failedJobs[key] = nil
+        pending.removeAll { $0.key == key }
+        enqueue(job.chapter, manga: job.manga)
+    }
+
+    /// Asks again for every chapter whose download failed.
+    func retryAllFailed() {
+        // The keys are taken first: asking again changes the waiting list as it goes.
+        for key in failedKeys {
+            retry(key: key)
+        }
+    }
+
+    private var failedKeys: [String] {
+        pending.compactMap { item in
+            if case .failed = item.state { return item.key }
+            return nil
+        }
     }
 
     /// A downloaded chapter's pages, read from the container. Nil when there is
@@ -182,6 +224,7 @@ final class DownloadStore {
         } else {
             jobs.removeAll { $0.chapter.id == key }
             pending.removeAll { $0.key == key }
+            failedJobs[key] = nil
         }
     }
 
@@ -211,6 +254,7 @@ final class DownloadStore {
 
         do {
             let entry = try await download(job)
+            failedJobs[key] = nil
 
             if pending.contains(where: { $0.key == key }) {
                 entries.append(entry)
@@ -221,6 +265,8 @@ final class DownloadStore {
                 try? FileManager.default.removeItem(at: folderURL(for: key))
             }
         } catch {
+            // Kept so the row can be asked for again: the queue no longer holds the chapter.
+            failedJobs[key] = job
             setState(.failed(error.localizedDescription), for: key)
         }
     }

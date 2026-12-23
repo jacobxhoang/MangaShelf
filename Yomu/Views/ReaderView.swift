@@ -40,6 +40,8 @@ struct ReaderView: View {
     @State private var aspect: [String: CGFloat] = [:]
     @State private var isZoomed = false
     @State private var viewSize: CGSize = .zero
+    /// The title's chapter list, opened to move to another chapter without leaving the page.
+    @State private var showsChapters = false
 
     init(manga: Manga, chapter: Chapter) {
         self.manga = manga
@@ -148,8 +150,16 @@ struct ReaderView: View {
                     Text(errorMessage)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(ink)
-                    Button("Close") { close() }
-                        .buttonStyle(.borderedProminent)
+
+                    HStack(spacing: Space.snug) {
+                        Button("Try again") {
+                            Task { await retry() }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button("Close") { close() }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
                 .padding(24)
             }
@@ -200,6 +210,14 @@ struct ReaderView: View {
             saveProgress()
             rememberMode()
             store.flush()
+        }
+        .sheet(isPresented: $showsChapters) {
+            ReaderChaptersSheet(manga: manga, chapters: chapters, current: chapter) { next in
+                showsChapters = false
+                // Picking the chapter already open only closes the list.
+                guard next.id != chapter.id else { return }
+                open(next, finished: false)
+            }
         }
     }
 
@@ -314,6 +332,15 @@ struct ReaderView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
             }
+
+            if !chapters.isEmpty {
+                Button("All chapters") {
+                    showsChapters = true
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .buttonStyle(PressedButtonStyle())
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Space.edge)
@@ -354,6 +381,16 @@ struct ReaderView: View {
 
             Spacer(minLength: 8)
 
+            Button {
+                showsChapters = true
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Chapters")
+
             Menu {
                 Picker("Reading mode", selection: $mode) {
                     ForEach(ReadingMode.allCases) { option in
@@ -362,6 +399,8 @@ struct ReaderView: View {
                 }
                 Divider()
                 Toggle("Double page", isOn: $doublePage)
+                Divider()
+                downloadAction
                 Divider()
                 Button("Use as default", systemImage: "pin") {
                     rememberMode()
@@ -378,6 +417,20 @@ struct ReaderView: View {
         .padding(.horizontal, Space.edge)
         .padding(.vertical, Space.tight)
         .background(.black.opacity(0.55))
+    }
+
+    /// Keeps the chapter on the device, or takes it off, from the reading screen itself.
+    @ViewBuilder
+    private var downloadAction: some View {
+        if store.downloads.state(of: chapter) == .downloaded {
+            Button("Remove download", systemImage: "trash", role: .destructive) {
+                store.downloads.remove(key: chapter.id)
+            }
+        } else if store.downloads.canDownload(chapter) {
+            Button("Download chapter", systemImage: "arrow.down.circle") {
+                store.downloads.enqueue(chapter, manga: manga)
+            }
+        }
     }
 
     private var bottomBar: some View {
@@ -540,10 +593,14 @@ struct ReaderView: View {
         dismiss()
     }
 
-    /// Moves on to another chapter without leaving the reader, remembering the one finished.
-    private func open(_ next: Chapter) {
-        store.markRead(chapter, manga: manga)
-        store.flush()
+    /// Moves on to another chapter without leaving the reader. A chapter that was read to its
+    /// last page is marked read; one left early, or stepped away from through the chapter list,
+    /// keeps whatever marks it had.
+    private func open(_ next: Chapter, finished: Bool = true) {
+        if finished {
+            store.markRead(chapter, manga: manga)
+            store.flush()
+        }
 
         pages = []
         currentPageID = nil
@@ -557,6 +614,13 @@ struct ReaderView: View {
     }
 
     // MARK: - Loading
+
+    /// Asks the source for the chapter's pages again, after a failure said what went wrong.
+    private func retry() async {
+        errorMessage = nil
+        isLoading = true
+        await load()
+    }
 
     private func load() async {
         guard pages.isEmpty else { return }
@@ -578,6 +642,14 @@ struct ReaderView: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        } else {
+            errorMessage = DownloadError.noSource.localizedDescription
+        }
+
+        // A source that answers with nothing leaves the reader on a blank page: say so, with a
+        // way to ask again, rather than showing nothing at all.
+        if pages.isEmpty, errorMessage == nil {
+            errorMessage = "This chapter has no pages to show."
         }
 
         if let saved = store.readingProgress(for: manga),

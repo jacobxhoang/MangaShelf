@@ -297,6 +297,14 @@ struct LibraryView: View {
                         }
                         .buttonStyle(PressedButtonStyle())
                         .contextMenu {
+                            // Straight back to the page it was left on, without the title page
+                            // in between: the history holds the chapter that was open.
+                            if let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
+                                Button("Continue reading", systemImage: "book") {
+                                    reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
+                                }
+                            }
+
                             Button("Select titles", systemImage: "checkmark.circle") {
                                 isSelecting = true
                                 selection = [entry.manga.id]

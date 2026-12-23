@@ -32,6 +32,14 @@ struct DownloadsView: View {
                                     store.downloads.remove(key: item.key)
                                 }
                             }
+                            .swipeActions(edge: .leading) {
+                                if case .failed = item.state {
+                                    Button("Retry", systemImage: "arrow.clockwise") {
+                                        store.downloads.retry(key: item.key)
+                                    }
+                                    .tint(.accentColor)
+                                }
+                            }
                     }
                 }
             }
@@ -71,15 +79,25 @@ struct DownloadsView: View {
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !downloaded.isEmpty {
+            if !downloaded.isEmpty || store.downloads.failedCount > 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("Remove read chapters", systemImage: "checkmark.circle") {
-                            removeReadChapters()
+                        if store.downloads.failedCount > 0 {
+                            Button("Retry failed downloads", systemImage: "arrow.clockwise") {
+                                store.downloads.retryAllFailed()
+                            }
+
+                            Divider()
                         }
 
-                        Button("Remove all downloads", systemImage: "trash", role: .destructive) {
-                            showsRemoveAllDialog = true
+                        if !downloaded.isEmpty {
+                            Button("Remove read chapters", systemImage: "checkmark.circle") {
+                                removeReadChapters()
+                            }
+
+                            Button("Remove all downloads", systemImage: "trash", role: .destructive) {
+                                showsRemoveAllDialog = true
+                            }
                         }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
@@ -144,6 +162,14 @@ struct DownloadsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+
+                // What went wrong, so a retry can be told apart from a site that is down.
+                if case .failed(let reason) = item.state {
+                    Text(reason)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                }
             }
 
             Spacer(minLength: Space.tight)
@@ -157,9 +183,12 @@ struct DownloadsView: View {
                 ProgressView()
                     .controlSize(.mini)
             case .failed(_):
-                Text("Failed")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                Button("Retry") {
+                    store.downloads.retry(key: item.key)
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             case .downloaded:
                 EmptyView()
             }

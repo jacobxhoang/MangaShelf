@@ -100,6 +100,33 @@ struct ExtensionIcon: View {
     }
 }
 
+/// A chapter's download state as the small mark a list puts beside it: waiting its turn,
+/// downloading now, kept on the device, or failed.
+struct DownloadBadge: View {
+    let state: DownloadStore.State
+
+    var body: some View {
+        switch state {
+        case .queued:
+            Image(systemName: "clock")
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Queued to download")
+        case .downloading:
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel("Downloading")
+        case .downloaded:
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Downloaded")
+        case .failed(_):
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Download failed")
+        }
+    }
+}
+
 /// A button with no chrome that still dims and eases in while pressed: a plain button gives no
 /// feedback at all, and a tap should answer within the moment it lands.
 struct PressedButtonStyle: ButtonStyle {
