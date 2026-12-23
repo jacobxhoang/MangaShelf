@@ -53,9 +53,9 @@ struct RepositoryView: View {
             if repository.isBuiltIn {
                 await store.extensionRepositories.loadBuiltIn()
             }
-            if entries.isEmpty {
-                await store.extensionRepositories.refresh(repository)
-            }
+            // Read the index again when it is old, so the versions and the packages each
+            // row offers are the ones the repository publishes now.
+            await store.extensionRepositories.refreshIfStale(repository)
         }
         .refreshable {
             await store.extensionRepositories.refresh(repository)
@@ -185,7 +185,7 @@ struct RepositoryView: View {
         }
     }
 
-    private func install(_ entry: RepositoryExtension) {
+    private func install(_ entry: RepositoryExtension, canRefresh: Bool = true) {
         installingPackage = entry.packageName
         installProgress = 0
 
@@ -229,8 +229,26 @@ struct RepositoryView: View {
                     installingPackage = nil
                 }
             case .failure(let error):
-                installingPackage = nil
-                errorMessage = error.localizedDescription
+                let message = error.localizedDescription
+                // An index entry can name a package the repository has since moved: read the
+                // catalogue again and try the address it gives now, once.
+                if canRefresh, let failure = error as? RepositoryError,
+                   case .badResponse(404) = failure {
+                    Task { @MainActor in
+                        await store.extensionRepositories.refresh(repository)
+                        if let fresh = store.extensionRepositories.extensions(for: repository)
+                            .first(where: { $0.packageName == entry.packageName }),
+                           let freshURL = fresh.apkURL, freshURL != url {
+                            install(fresh, canRefresh: false)
+                        } else {
+                            installingPackage = nil
+                            errorMessage = message
+                        }
+                    }
+                } else {
+                    installingPackage = nil
+                    errorMessage = message
+                }
             }
         })
     }

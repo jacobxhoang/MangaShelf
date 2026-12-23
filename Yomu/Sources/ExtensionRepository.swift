@@ -109,6 +109,14 @@ final class ExtensionRepositories {
             repositories.insert(repository, at: 0)
         }
         if entries[repository.id] == nil, builtInTask == nil {
+            // The shipped catalogue is as old as the build that put it on the device, not as
+            // new as this launch: a build installed a while ago reads the repository's index
+            // the first time a list of it opens, since its release downloads move on.
+            let bundled = Bundle.main.url(forResource: "keiyoushi-index", withExtension: "pb")
+            let shipped = bundled.flatMap {
+                try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+            refreshedAt[repository.id] = shipped ?? .distantPast
             builtInTask = Task.detached(priority: .userInitiated) {
                 Self.bundledIndex()
             }
@@ -122,7 +130,6 @@ final class ExtensionRepositories {
         guard entries[Self.defaultAddress] == nil, let builtInTask else { return }
         if let bundled = await builtInTask.value {
             entries[Self.defaultAddress] = bundled
-            refreshedAt[Self.defaultAddress] = Date()
             packageIndex = nil
         }
     }
