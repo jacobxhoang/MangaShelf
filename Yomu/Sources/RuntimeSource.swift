@@ -42,6 +42,7 @@ final class RuntimeSource: MangaSource {
 
     func search(_ query: String) async throws -> [Manga] {
         try await perform { vm, source in
+            let filters = Self.filtersHandle(vm: vm, source: source)
             let outcome = try vm.call(
                 method: "getSearchManga",
                 descriptor: "(ILjava/lang/String;Leu/kanade/tachiyomi/source/model/FilterList;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
@@ -49,7 +50,7 @@ final class RuntimeSource: MangaSource {
                 arguments: [
                     .int(1),
                     .object(vm.stringHandle(query)),
-                    .object(0),
+                    .object(filters),
                     .object(0),
                 ]
             )
@@ -340,6 +341,24 @@ final class RuntimeSource: MangaSource {
     }
 
     // MARK: - Turning the extension's objects into the app's
+
+    /// The source's own filters, as it builds them with their defaults. Search expects a real
+    /// FilterList (many extensions call `filters.isEmpty()`), and one built by the source also
+    /// carries the filter objects its search casts them to. A source whose filter list can't be
+    /// built gets an empty one rather than a null.
+    private static func filtersHandle(vm: VirtualMachine, source: UInt32) -> UInt32 {
+        if let outcome = try? vm.call(
+            method: "getFilterList",
+            descriptor: "()Leu/kanade/tachiyomi/source/model/FilterList;",
+            on: source
+        ), case .object(let handle) = outcome.value, handle != 0 {
+            return handle
+        }
+        return vm.allocateForeign(
+            "eu.kanade.tachiyomi.source.model.FilterList",
+            NativeList([])
+        )
+    }
 
     /// The title as the extension's own SManga, with the notes it keeps on it.
     private static func handle(for manga: Manga, vm: VirtualMachine) -> UInt32 {
