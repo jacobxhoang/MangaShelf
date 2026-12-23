@@ -1,0 +1,163 @@
+<div align="center">
+
+<img src="Yomu/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="144" alt="Yomu app icon">
+
+# Yomu
+
+**Manga, read your way.**
+
+A native SwiftUI manga reader for iPhone and iPad that runs Mihon and Tachiyomi extensions
+on device — no server required.
+
+![Platform](https://img.shields.io/badge/platform-iOS%2026-1d1d1f?style=for-the-badge&logo=apple&logoColor=white)
+![Swift](https://img.shields.io/badge/Swift-5-F05138?style=for-the-badge&logo=swift&logoColor=white)
+![SwiftUI](https://img.shields.io/badge/SwiftUI-native-5C52CC?style=for-the-badge&logo=swift&logoColor=white)
+![Extensions](https://img.shields.io/badge/Mihon%20extensions-on%20device-2ea44f?style=for-the-badge)
+
+[Features](#features) · [How it works](#how-it-works) · [Getting started](#getting-started) · [Project layout](#project-layout) · [Documentation](#documentation)
+
+</div>
+
+---
+
+## Features
+
+| | |
+| --- | --- |
+| **Library that stays out of the way** | A cover grid or compact list, sort by title, recently read or date added, filter to unread titles or ones available offline, category shelves, multi-select actions, and a reading progress bar on titles in progress. |
+| **Updates** | Check the library for new chapters, see per-title counts on the tab badge, mark chapters read or unread, and optionally download new chapters automatically. |
+| **Reader built for long sessions** | Paged left-to-right or right-to-left, double-page spreads that keep wide pages alone, pinch-to-zoom with panning and double-tap zoom, and a webtoon scroll that carries straight into the next chapter under a titled divider. |
+| **Thoughtful reading controls** | Liquid Glass chrome on iOS 26, page slider, chapter sheet, page-number and keep-screen-on settings, black/dim/white backgrounds, and a download action without leaving the chapter. |
+| **Mihon extensions on device** | The Keiyoushi repository is built in. Add any repository by its `index.min.json`, `index.json` or `index.pb` address, install extensions with signature checks, update them individually or all at once, and see each source's icon and language in Browse. |
+| **Offline downloads** | Download a chapter or every unread chapter of a title, see queued, downloading, downloaded and failed states, retry failures, read downloaded chapters in airplane mode, and manage storage from Downloads. |
+| **Search everywhere** | Search inside a source with its own filters, search every source at once with results grouped by source, or tap a genre tag to search the source it came from. |
+| **Your history and statistics** | Every opened chapter is kept with the page reached; reopen it straight in the reader. Reading time is tracked by day, with totals for today, this week and all time. |
+| **Backup and restore** | Export the library, progress, read marks, categories, history and settings as one JSON file to Files, and restore it on another device. |
+| **Private by design** | State, downloads, caches and extension packages live in the app's container. There is no account and no backend service. |
+
+---
+
+## How it works
+
+Yomu speaks the source model Mihon extensions use. A source can list popular and latest titles,
+search with filters, load details and chapter lists, and resolve page images. The app gives that
+model three ways to run:
+
+```mermaid
+flowchart LR
+    UI["SwiftUI views"] --> Store["AppStore"]
+    Store --> Sources["MangaSource"]
+    Sources --> JVM["Nobu runtime · embedded JVM"]
+    Sources --> Interp["Dalvik interpreter"]
+    Sources --> JS["JavaScriptCore"]
+    Sources --> Sites["Manga sites & repositories"]
+    Store --> Disk["Library · downloads · cache"]
+    JVM --> Sites
+    Interp --> Sites
+    JS --> Sites
+```
+
+- **Nobu runtime** — a release build embeds OpenJDK's iOS port and the Nobu extension host
+  (from [Shojoian/Nobu](https://github.com/Shojoian/Nobu), MPL-2.0) so Mihon extensions run
+  their own Kotlin code on device, with Android compatibility stand-ins, cookies, TLS, web views
+  and Cloudflare challenge handling wired through a small Swift/C bridge.
+- **Dalvik interpreter** — builds without the embedded JVM (including the simulator) run
+  extensions in the app's own bytecode interpreter, backed by stand-ins for the Android and
+  Kotlin libraries extensions commonly call.
+- **JavaScript sources** — `.js` sources added from Files run in JavaScriptCore against the same
+  source interface.
+- **Fast where it counts** — the extension host starts with the first frame, the library and
+  state files are read off the main thread, chapter lists and covers are cached, and page
+  images are decoded straight to display size. See [PERFORMANCE.md](PERFORMANCE.md).
+
+---
+
+## Getting started
+
+Yomu targets **iOS 26** and is built as a standard Xcode project (`Yomu.xcodeproj`, scheme
+`Yomu`). It has no third-party Swift package dependencies.
+
+### Run in the app
+
+Tap **Run** in FreeMilk to build and open the simulator app. The simulator build uses the
+interpreted runtime and can install extensions from repositories and imported packages.
+
+### Build the device IPA
+
+The embedded JVM is built and packaged by the **Nobu runtime** workflow
+(`.github/workflows/nobu-runtime.yml`):
+
+1. Open the repository on GitHub and run **Actions → Nobu runtime → Run workflow**.
+2. When the run finishes, download the `Yomu-unsigned.ipa` artifact.
+3. Sign and install it with your preferred method (for example TrollStore or your own signing).
+
+The workflow also runs the unit tests on every push to `main`.
+
+### From Xcode
+
+1. Open `Yomu.xcodeproj` in Xcode 26 or newer.
+2. Select the **Yomu** scheme and an iOS 26 simulator or device.
+3. Run.
+
+To make the embedded extension host part of a local device build, link the static libraries and
+`Runtime/` folder produced by the workflow; [NOBU-RUNTIME.md](NOBU-RUNTIME.md) describes the
+pieces.
+
+---
+
+## Project layout
+
+```text
+MangaShelf/
+├── Yomu/
+│   ├── YomuApp.swift              App entry point
+│   ├── Views/                     SwiftUI screens (Library, Browse, Reader, More, …)
+│   ├── Store/                     AppStore: library, progress, settings, persistence
+│   ├── Sources/                   Source implementations, extension store, downloads, caches
+│   ├── Models/                    Manga, Chapter, Settings, source and filter models
+│   ├── ExtensionRuntime/          Nobu runtime: JNI bridge, host services, cloudflare, TLS
+│   ├── Support/                   Interpreter, image store, package/zip/dex readers, stand-ins
+│   ├── Utils/                     Keychain-backed API key manager
+│   ├── Resources/                 Bundled catalogue and custom resources
+│   └── Assets.xcassets/           App icon and accent color
+├── YomuTests/                     Unit tests
+├── YomuUITests/                   UI tests
+└── .github/                       Device build workflow and runtime patches
+```
+
+---
+
+## Roadmap
+
+Built and working today:
+
+- Library browsing, sorting, filtering, categories, updates and list/grid layout
+- Paged and webtoon reader with double page, zoom and continuous next-chapter scroll
+- On-device extension runtime, repository installs, updates and JavaScript sources
+- Offline downloads, global search, reading history, statistics and backups
+
+Planned next:
+
+- MyAnimeList and AniList progress tracking
+- Scheduled automatic backups with backup history
+- Recent search history
+- Configurable reader tap zones
+
+---
+
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [NOBU-RUNTIME.md](NOBU-RUNTIME.md) | The embedded JVM extension host, how it is built and wired to the app |
+| [PERFORMANCE.md](PERFORMANCE.md) | Launch, reader, list and extension performance work and the rules behind it |
+| [MIHON-PARITY.md](MIHON-PARITY.md) | What Yomu matches in Mihon, deliberate gaps and where each feature lives |
+
+---
+
+<div align="center">
+
+Built with SwiftUI for iOS 26. Extension ecosystem by Mihon and Tachiyomi; embedded runtime
+from [Shojoian/Nobu](https://github.com/Shojoian/Nobu) (MPL-2.0).
+
+</div>
