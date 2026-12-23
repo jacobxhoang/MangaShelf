@@ -37,6 +37,11 @@ struct BrowseView: View {
         return types
     }
 
+    /// Every source that isn't one of the JavaScript files listed above.
+    private var otherSources: [SourceSummary] {
+        store.sourceSummaries.filter { !($0.id.hasPrefix("js:")) }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -54,7 +59,7 @@ struct BrowseView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Search all sources")
                                     .font(.body.weight(.medium))
-                                Text("One query for every extension, server and local file.")
+                                Text("One query for every extension and server.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -66,35 +71,37 @@ struct BrowseView: View {
                     Text("Search")
                 }
 
-                Section {
-                    ForEach(store.scriptedSources) { script in
-                        NavigationLink(value: SourceRoute(id: script.id)) {
-                            SourceRow(item: SourceSummary(source: script, itemCount: 0))
-                        }
-                        .contextMenu {
-                            if !script.isBuiltIn {
+                if !store.scriptedSources.isEmpty {
+                    Section {
+                        ForEach(store.scriptedSources) { script in
+                            NavigationLink(value: SourceRoute(id: script.id)) {
+                                SourceRow(item: SourceSummary(source: script, itemCount: 0))
+                            }
+                            .contextMenu {
                                 Button("Remove source", systemImage: "trash", role: .destructive) {
                                     store.removeScript(script)
                                 }
                             }
                         }
+                    } header: {
+                        Text("On-device sources")
+                    } footer: {
+                        Text("JavaScript sources that run entirely on this device. Add one from the Files app with the + button.")
                     }
-                } header: {
-                    Text("On-device sources")
-                } footer: {
-                    Text("JavaScript sources that run entirely on this device. Add one from the Files app with the + button.")
                 }
 
-                Section {
-                    ForEach(store.sourceSummaries.filter { !($0.id.hasPrefix("js:")) }) { item in
-                        NavigationLink(value: SourceRoute(id: item.id)) {
-                            SourceRow(item: item)
+                if !otherSources.isEmpty {
+                    Section {
+                        ForEach(otherSources) { item in
+                            NavigationLink(value: SourceRoute(id: item.id)) {
+                                SourceRow(item: item)
+                            }
                         }
+                    } header: {
+                        Text("Sources")
+                    } footer: {
+                        Text("Extensions you install run on the app's own runtime. A Suwayomi server under More is a second way to reach them: it installs the extensions and serves their pages.")
                     }
-                } header: {
-                    Text("Sources")
-                } footer: {
-                    Text("Extensions you install run on the app's own runtime. A Suwayomi server under More is a second way to reach them: it installs the extensions and serves their pages.")
                 }
             }
             .navigationTitle("Browse")
@@ -196,8 +203,6 @@ struct SourceBrowserView: View {
     @State private var didLoadSubSources = false
     @State private var query = ""
     @State private var isLoading = true
-    @State private var isImporting = false
-    @State private var isImportingFiles = false
     @State private var errorMessage: String?
 
     /// The source's own search filters, the copy the sheet edits until Apply, and the
@@ -213,15 +218,6 @@ struct SourceBrowserView: View {
     @State private var mode: BrowseMode = .popular
 
     private var source: (any MangaSource)? { store.source(id: sourceID) }
-
-    /// What the importer takes for local files: a folder, images, or a .cbz archive.
-    private var localTypes: [UTType] {
-        var types: [UTType] = [.folder, .image, .zip]
-        if let cbz = UTType(filenameExtension: "cbz") {
-            types.insert(cbz, at: 0)
-        }
-        return types
-    }
 
     private var visibleSubSources: [SubSource] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -265,20 +261,6 @@ struct SourceBrowserView: View {
             MangaDetailView(manga: manga)
         }
         .toolbar {
-            if sourceID == store.localSource.id {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if isImportingFiles {
-                        ProgressView()
-                    } else {
-                        Button {
-                            isImporting = true
-                        } label: {
-                            Label("Import", systemImage: "plus")
-                        }
-                    }
-                }
-            }
-
             if subSources.isEmpty, filters.hasEditableFilters {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -311,13 +293,6 @@ struct SourceBrowserView: View {
             }
             guard !Task.isCancelled else { return }
             await load()
-        }
-        .fileImporter(
-            isPresented: $isImporting,
-            allowedContentTypes: localTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            handleImport(result)
         }
         .alert(
             "Could not load",
@@ -389,14 +364,7 @@ struct SourceBrowserView: View {
         ContentUnavailableView {
             Label("Nothing here yet", systemImage: "tray")
         } description: {
-            Text(sourceID == store.localSource.id
-                 ? "Import a folder of images or a .cbz archive from the Files app."
-                 : "No titles match this search.")
-        } actions: {
-            if sourceID == store.localSource.id {
-                Button("Import files") { isImporting = true }
-                    .buttonStyle(.borderedProminent)
-            }
+            Text("No titles match this search.")
         }
     }
 
@@ -469,29 +437,6 @@ struct SourceBrowserView: View {
         sourceFilters = loaded
         if filters.isEmpty { filters = loaded }
         return loaded
-    }
-
-    private func handleImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard !urls.isEmpty else { return }
-            isImportingFiles = true
-
-            // A folder or archive takes a moment to unpack and copy: it runs off the main
-            // thread so the grid stays live, with a spinner where the button was.
-            Task {
-                do {
-                    _ = try await store.importLocal(urls: urls)
-                    await load()
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-                isImportingFiles = false
-            }
-
-        case .failure(let error):
-            errorMessage = error.localizedDescription
-        }
     }
 }
 

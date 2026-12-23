@@ -9,11 +9,11 @@ source of truth.
 On the main thread at launch: reading `state.json`, the extension and repository lists, and the
 theme. Everything heavy is off the main thread:
 
-- **Built-in extension catalogue** (`ExtensionRepositories`): `index.pb` (1,734 entries) is parsed
+- **Built-in extension catalogue** (`ExtensionRepositories`): `index.pb` (1,743 entries) is parsed
   in a detached task when the store is made; `loadBuiltIn()` puts it in place when the Extensions
   or a repository screen opens. A screen that lists it waits for that parse rather than
   fetching the index again.
-- **Script sources** (`AppStore.reloadScriptedSources`): the bundled JavaScript example is
+- **Script sources** (`AppStore.reloadScriptedSources`): the installed JavaScript sources are
   compiled on a background task.
 - **The Nobu host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
   creating the VM and reading its sources all run on the runtime's own threads. `refreshHost()`
@@ -60,8 +60,6 @@ Each page is one image, and for extension sources one call through the host:
 - **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw.
 - **Library** (`LibraryView`): the sort runs when the library or its order changes, not on
   every redraw; the category counts are one pass; the offline filter reads downloads once.
-- **File names** (`LocalSource.naturalKey`): numbers compare as numbers and case is folded,
-  built once per name instead of a localized comparison for every pair.
 - **Searches** (`SourceBrowserView`, `SubSourceBrowserView`, `TagSearchView`): 320 ms after
   typing stops (an emptied field searches at once), an answer a newer search replaced is
   dropped, and a reload shows a thin bar over the list that is already there.
@@ -71,8 +69,6 @@ Each page is one image, and for extension sources one call through the host:
 
 - **One client per Suwayomi address** (`SuwayomiSource`): its URLSession, connections and
   cookies carry from call to call instead of a fresh session per request.
-- **Imports** (`AppStore.importLocal`): folder and archive copies run on a background task with
-  a spinner where the import button was; security-scoped access is taken on the main thread.
 
 ## Extensions
 

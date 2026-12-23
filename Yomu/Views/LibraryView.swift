@@ -352,7 +352,7 @@ struct LibraryView: View {
         ContentUnavailableView {
             Label("Your library is empty", systemImage: "books.vertical")
         } description: {
-            Text("Add titles from Browse, or import a folder of images.")
+            Text("Add titles from Browse.")
         } actions: {
             Button("Browse sources") {
                 store.selectedTab = .browse

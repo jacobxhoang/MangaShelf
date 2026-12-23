@@ -105,6 +105,16 @@ struct Manga: Codable, Hashable, Identifiable {
         return tags
     }
 
+    /// A cover seed drawn from a title: the same text always gives the same colours, across
+    /// launches, unlike `hashValue` which changes with every run.
+    static func stableSeed(_ string: String) -> Int {
+        var hash = 7
+        for scalar in string.unicodeScalars {
+            hash = (hash &* 31 &+ Int(scalar.value)) & 0x7fff_ffff
+        }
+        return hash
+    }
+
     /// What a source said later, laid over what is already known: a details call may leave
     /// fields empty (Mihon keeps its stored copy), so nothing learnt is lost.
     func merging(_ fresh: Manga) -> Manga {
@@ -152,9 +162,9 @@ extension Chapter {
 
 struct PageRef: Identifiable, Hashable {
     enum Kind: Hashable {
-        /// A page drawn on device by the demo source.
+        /// A page drawn on device, as a scripted source asks with "demo:<seed>".
         case generated(seed: Int)
-        /// An image already on disk, from a local import.
+        /// An image already on disk, such as a downloaded page.
         case file(URL)
         /// An image served over the network, from a Suwayomi server.
         case remote(URL)

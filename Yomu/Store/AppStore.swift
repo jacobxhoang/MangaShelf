@@ -17,9 +17,7 @@ final class AppStore {
     var settings = Settings()
     var selectedTab: AppTab = .library
 
-    let demoSource = DemoSource()
     let suwayomiSource = SuwayomiSource()
-    private(set) var localSource: LocalSource
     private let scriptLibrary: ScriptLibrary
     let extensionStore: ExtensionStore
     let extensionRepositories: ExtensionRepositories
@@ -41,6 +39,7 @@ final class AppStore {
     private let directory: URL
     private let stateURL: URL
     private var removedSampleBooks = false
+    private var removedLocalBooks = false
 
     // MARK: - Lifecycle
 
@@ -51,7 +50,6 @@ final class AppStore {
         directory = base.appendingPathComponent("Yomu", isDirectory: true)
         Self.adoptLegacyDirectory(in: base)
         stateURL = directory.appendingPathComponent("state.json")
-        localSource = LocalSource(root: directory.appendingPathComponent("Local", isDirectory: true))
         scriptLibrary = ScriptLibrary(
             root: directory.appendingPathComponent("Scripts", isDirectory: true),
             runtime: ScriptRuntime()
@@ -175,8 +173,6 @@ final class AppStore {
         var items: [any MangaSource] = scriptedSources.map { $0 as any MangaSource }
         items.append(contentsOf: runtimeSources.map { $0 as any MangaSource })
         items.append(suwayomiSource)
-        items.append(demoSource)
-        items.append(localSource)
         return items
     }
 
@@ -198,8 +194,6 @@ final class AppStore {
         if let scripted = scriptedSources.first(where: { $0.id == id }) { return scripted }
         if let runtime = runtimeSources.first(where: { $0.id == id }) { return runtime }
         if id == suwayomiSource.id { return suwayomiSource }
-        if id == demoSource.id { return demoSource }
-        if id == localSource.id { return localSource }
         return nil
     }
 
@@ -212,16 +206,13 @@ final class AppStore {
         if !address.isEmpty, suwayomiSource.isConfigured {
             items.append(SourceSummary(source: suwayomiSource, itemCount: 0))
         }
-
-        items.append(SourceSummary(source: demoSource, itemCount: DemoSource.allMangas.count))
-        items.append(SourceSummary(source: localSource, itemCount: localSource.collectionCount))
         return items
     }
 
     // MARK: - On-device sources
 
-    /// Reads the installed script sources off the main thread: compiling the bundled example's
-    /// JavaScript on the main thread held up the first screen.
+    /// Reads the installed script sources off the main thread: compiling their JavaScript on
+    /// the main thread held up the first screen.
     func reloadScriptedSources() {
         let library = scriptLibrary
         Task { @MainActor [weak self] in
@@ -242,7 +233,6 @@ final class AppStore {
     }
 
     func removeScript(_ source: ScriptedSource) {
-        guard !source.isBuiltIn else { return }
         scriptLibrary.remove(source)
         scriptedSources.removeAll { $0.id == source.id }
     }
@@ -662,28 +652,6 @@ final class AppStore {
         save()
     }
 
-    // MARK: - Import
-
-    /// Copies the picked files in off the main thread: a folder or archive of pages takes a
-    /// moment to unpack and copy, and the screen stays live while it does.
-    @MainActor
-    func importLocal(urls: [URL]) async throws -> [Manga] {
-        // Security-scoped access is taken on the thread the files were picked on and kept
-        // while the background copy runs.
-        let scopes = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
-        defer { for (url, scoped) in scopes where scoped { url.stopAccessingSecurityScopedResource() } }
-
-        let local = localSource
-        let mangas = try await Task.detached(priority: .userInitiated) {
-            try local.importURLs(urls, scoped: true)
-        }.value
-
-        for manga in mangas {
-            addToLibrary(manga)
-        }
-        return mangas
-    }
-
     // MARK: - Backup
 
     /// When a backup was last written or restored, for the screen's caption.
@@ -765,6 +733,10 @@ final class AppStore {
         categories = backup.categories
         readingTime.restore(backup.readingTime ?? [:])
         updates = [:]
+        // Backups written while the sample shelf or the local-file source existed can name
+        // titles those sources no longer offer.
+        removeBooks(from: "demo")
+        removeBooks(from: "local")
         lastBackup = Date()
         suwayomiSource.serverAddress = settings.serverURL
         save()
@@ -779,6 +751,8 @@ final class AppStore {
         var settings = Settings()
         /// The sample titles the app seeded into the library on first launch are gone.
         var removedSampleBooks: Bool? = nil
+        /// The local-file imports an earlier build kept in the library are gone.
+        var removedLocalBooks: Bool? = nil
         /// Optional so a state file written before updates existed still loads.
         var updates: [String: [Chapter]]? = nil
         var lastUpdateCheck: Date? = nil
@@ -805,6 +779,7 @@ final class AppStore {
             readChapters: readChapters,
             settings: settings,
             removedSampleBooks: removedSampleBooks ? true : nil,
+            removedLocalBooks: removedLocalBooks ? true : nil,
             updates: updates.isEmpty ? nil : updates,
             lastUpdateCheck: lastUpdateCheck,
             history: history.isEmpty ? nil : history,
@@ -858,6 +833,7 @@ final class AppStore {
         readChapters = state.readChapters
         settings = state.settings
         removedSampleBooks = state.removedSampleBooks ?? false
+        removedLocalBooks = state.removedLocalBooks ?? false
         updates = state.updates ?? [:]
         lastUpdateCheck = state.lastUpdateCheck
         history = state.history ?? []
@@ -871,15 +847,33 @@ final class AppStore {
             removeSampleBooks()
             save()
         }
+
+        // Installs from before the local-file source was taken out drop its imports once.
+        if !removedLocalBooks {
+            removedLocalBooks = true
+            removeLocalBooks()
+            save()
+        }
     }
 
     /// The app seeded four sample titles into the library on first launch: they are
     /// taken out of installs that still have them, with what was read of them.
     private func removeSampleBooks() {
-        let sample = demoSource.id
-        let ids = Set(library.filter { $0.manga.sourceID == sample }.map(\.manga.id))
+        removeBooks(from: "demo")
+    }
+
+    /// The local-file source is gone: its imports leave the library with what was read of
+    /// them, and the folder they were copied into is removed.
+    private func removeLocalBooks() {
+        removeBooks(from: "local")
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("Local", isDirectory: true))
+    }
+
+    /// Takes a source's titles out of the library, with what was read of them.
+    private func removeBooks(from source: String) {
+        let ids = Set(library.filter { $0.manga.sourceID == source }.map(\.manga.id))
         guard !ids.isEmpty else { return }
-        library.removeAll { $0.manga.sourceID == sample }
+        library.removeAll { $0.manga.sourceID == source }
         for id in ids {
             progress[id] = nil
             updates[id] = nil

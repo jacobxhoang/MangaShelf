@@ -125,7 +125,7 @@ struct GlobalSearchView: View {
                 ContentUnavailableView {
                     Label("Search every source", systemImage: "magnifyingglass")
                 } description: {
-                    Text("Type a title and press Search: the query goes to every extension, server and local library at once.")
+                    Text("Type a title and press Search: the query goes to every extension and server at once.")
                 }
             } else if groups.isEmpty && !isSearching {
                 ContentUnavailableView {

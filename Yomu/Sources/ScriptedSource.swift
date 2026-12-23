@@ -34,11 +34,10 @@ final class ScriptedSource: MangaSource, Identifiable {
     let symbol = "curlybraces"
     let language: String
     let fileURL: URL?
-    let isBuiltIn: Bool
 
     private let runtime: ScriptRuntime
 
-    init(descriptor: ScriptRuntime.Descriptor, runtime: ScriptRuntime, fileURL: URL?, isBuiltIn: Bool) {
+    init(descriptor: ScriptRuntime.Descriptor, runtime: ScriptRuntime, fileURL: URL?) {
         scriptID = descriptor.id
         id = "js:\(descriptor.id)"
         name = descriptor.name
@@ -46,7 +45,6 @@ final class ScriptedSource: MangaSource, Identifiable {
         summary = "JavaScript source · " + (descriptor.language.isEmpty ? "all languages" : descriptor.language)
         self.runtime = runtime
         self.fileURL = fileURL
-        self.isBuiltIn = isBuiltIn
     }
 
     // MARK: - MangaSource
@@ -130,7 +128,7 @@ final class ScriptedSource: MangaSource, Identifiable {
                 summary: item.description ?? "",
                 genres: item.genres ?? [],
                 status: Manga.Status.from(item.status),
-                coverSeed: DemoSource.stableSeed(item.title),
+                coverSeed: Manga.stableSeed(item.title),
                 thumbnailURL: item.thumbnail.flatMap { URL(string: $0) }
             )
         }
@@ -171,14 +169,6 @@ final class ScriptLibrary {
             return ([], ["The JavaScript engine could not start."])
         }
 
-        // The bundled example always exists, so the app has an on-device source.
-        do {
-            let descriptor = try runtime.load(sourceCode: BundledScripts.example)
-            sources.append(ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: nil, isBuiltIn: true))
-        } catch {
-            errors.append("Example source: \(error.localizedDescription)")
-        }
-
         let files = (try? FileManager.default.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: nil
@@ -188,7 +178,7 @@ final class ScriptLibrary {
             do {
                 let code = try String(contentsOf: file, encoding: .utf8)
                 let descriptor = try runtime.load(sourceCode: code)
-                sources.append(ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: file, isBuiltIn: false))
+                sources.append(ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: file))
             } catch {
                 errors.append("\(file.deletingPathExtension().lastPathComponent): \(error.localizedDescription)")
             }
@@ -213,7 +203,7 @@ final class ScriptLibrary {
         let target = root.appendingPathComponent("\(name).js")
         try code.write(to: target, atomically: true, encoding: .utf8)
 
-        return ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: target, isBuiltIn: false)
+        return ScriptedSource(descriptor: descriptor, runtime: runtime, fileURL: target)
     }
 
     func remove(_ source: ScriptedSource) {

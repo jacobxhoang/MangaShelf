@@ -68,7 +68,6 @@ struct MoreView: View {
 
                 Section {
                     LabeledContent("On-device sources", value: "\(store.scriptedSources.count)")
-                    LabeledContent("Installed scripts", value: "\(store.scriptedSources.filter { !$0.isBuiltIn }.count)")
                     if !store.scriptErrors.isEmpty {
                         Text(store.scriptErrors.joined(separator: "\n"))
                             .font(.footnote)
@@ -124,7 +123,6 @@ struct MoreView: View {
 
                 Section("Library") {
                     LabeledContent("Titles", value: "\(store.library.count)")
-                    LabeledContent("Local imports", value: "\(store.localSource.collectionCount)")
                     NavigationLink {
                         CategoriesView()
                     } label: {

@@ -237,7 +237,7 @@ final class SuwayomiSource: MangaSource {
             summary: dto.description ?? "",
             genres: dto.genre ?? [],
             status: Manga.Status.from(dto.status),
-            coverSeed: DemoSource.stableSeed(String(dto.id)),
+            coverSeed: Manga.stableSeed(String(dto.id)),
             thumbnailURL: dto.thumbnailUrl.flatMap(resolve)
         )
         // Which extension on the server this came from: its tags search there.

@@ -38,8 +38,6 @@ history, backup, categories and migration.
   reader is a page reader; a text chapter has no pages to show.
 - **Anime sources.** The app is a manga reader; anime extensions are listed as installed but
   their sources are not offered.
-- **Local source watching.** Imported folders are copied at import; changes on disk are not
-  watched.
 - **Background updates.** iOS does not run the app on a schedule; the update check runs when
   the user asks for it.
 
