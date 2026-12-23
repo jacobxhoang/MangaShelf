@@ -65,7 +65,9 @@ struct LibraryView: View {
             case .all:
                 return true
             case .unread:
-                return (entry.unreadCount ?? 0) > 0
+                // A title whose count has not been read yet counts as possibly unread,
+                // so the filter does not hide titles added before any list was loaded.
+                return entry.unreadCount.map { $0 > 0 } ?? true
             case .offline:
                 return offline.contains(entry.manga.id)
             }
@@ -84,7 +86,7 @@ struct LibraryView: View {
     }
 
     /// The titles with something new, newest chapter first.
-    private var updatedEntries: [LibraryEntry] {
+    private var allUpdatedEntries: [LibraryEntry] {
         store.library
             .filter { !store.newChapters(for: $0.manga).isEmpty }
             .sorted { left, right in
@@ -92,6 +94,18 @@ struct LibraryView: View {
                 let rightDate = store.newChapters(for: right.manga).first?.dateUpload ?? .distantPast
                 return leftDate > rightDate
             }
+    }
+
+    /// The updated titles the search field leaves.
+    private var updatedEntries: [LibraryEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return allUpdatedEntries }
+        return allUpdatedEntries.filter { entry in
+            entry.manga.title.localizedCaseInsensitiveContains(trimmed)
+                || store.newChapters(for: entry.manga).contains {
+                    $0.name.localizedCaseInsensitiveContains(trimmed)
+                }
+        }
     }
 
     var body: some View {
@@ -107,8 +121,10 @@ struct LibraryView: View {
                 .padding(.top, Space.snug)
 
                 if section == .shelf {
-                    CategoryBar(selection: $selectedCategory) {
-                        showsCategories = true
+                    if !store.library.isEmpty || !store.categories.isEmpty {
+                        CategoryBar(selection: $selectedCategory) {
+                            showsCategories = true
+                        }
                     }
 
                     shelf
@@ -128,11 +144,11 @@ struct LibraryView: View {
                     }
 
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(selection.count == entries.count ? "Clear" : "Select all") {
-                            if selection.count == entries.count {
-                                selection = []
+                        Button(allVisibleSelected ? "Clear" : "Select all") {
+                            if allVisibleSelected {
+                                selection.subtract(entries.map(\.id))
                             } else {
-                                selection = Set(entries.map(\.id))
+                                selection.formUnion(entries.map(\.id))
                             }
                         }
                     }
@@ -216,6 +232,13 @@ struct LibraryView: View {
             .task { resort() }
             .onChange(of: store.library) { resort() }
             .onChange(of: store.settings.librarySort) { resort() }
+            .onChange(of: section) { _, newSection in
+                // Selection belongs to the shelf: leaving it leaves the picks behind.
+                if newSection != .shelf, isSelecting {
+                    isSelecting = false
+                    selection = []
+                }
+            }
             .onChange(of: store.selectedTab) { _, tab in
                 // Back on the shelf: the order may follow what was read last.
                 if tab == .library { resort() }
@@ -229,7 +252,7 @@ struct LibraryView: View {
                     self.selectedCategory = nil
                 }
             }
-            .fullScreenCover(item: $reading) { request in
+            .fullScreenCover(item: $reading, onDismiss: { resort() }) { request in
                 ReaderView(manga: request.manga, chapter: request.chapter)
             }
             .sheet(item: Binding(
@@ -255,6 +278,10 @@ struct LibraryView: View {
         }
         selection = []
         isSelecting = false
+    }
+
+    private var allVisibleSelected: Bool {
+        !entries.isEmpty && entries.allSatisfy { selection.contains($0.id) }
     }
 
     private func toggleSelection(_ id: String) {
@@ -404,12 +431,23 @@ struct LibraryView: View {
                 Text("No title matches \(store.settings.libraryFilter.title.lowercased()).")
             }
         } actions: {
-            if store.settings.libraryFilter != .all {
+            let hasSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if store.settings.libraryFilter == .all {
+                if hasSearch {
+                    Button("Clear search") { query = "" }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
                 Button("Show all titles") {
                     store.settings.libraryFilter = .all
                     store.save()
                 }
                 .buttonStyle(.borderedProminent)
+
+                if hasSearch {
+                    Button("Clear search") { query = "" }
+                        .buttonStyle(.bordered)
+                }
             }
         }
     }
@@ -439,7 +477,7 @@ struct LibraryView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if updatedEntries.isEmpty {
+        } else if allUpdatedEntries.isEmpty {
             ContentUnavailableView {
                 Label("No new chapters", systemImage: "checkmark.circle")
             } description: {
@@ -450,6 +488,15 @@ struct LibraryView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(store.isCheckingUpdates)
+            }
+        } else if updatedEntries.isEmpty {
+            ContentUnavailableView {
+                Label("Nothing matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("No new chapter matches that search.")
+            } actions: {
+                Button("Clear search") { query = "" }
+                    .buttonStyle(.borderedProminent)
             }
         } else {
             List {
@@ -558,7 +605,8 @@ private struct LibraryCell: View {
         MangaGridCell(
             manga: entry.manga,
             source: store.source(id: entry.manga.sourceID),
-            subtitle: subtitle
+            subtitle: subtitle,
+            progress: readingFraction
         )
         .overlay(alignment: .topTrailing) {
             if isSelected {
@@ -573,6 +621,13 @@ private struct LibraryCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel([entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private var readingFraction: Double? {
+        guard let progress = store.readingProgress(for: entry.manga), progress.totalPages > 0 else {
+            return nil
+        }
+        return Double(progress.pageIndex + 1) / Double(progress.totalPages)
     }
 
     private var subtitle: String? {
@@ -643,21 +698,24 @@ private struct LibraryListCell: View {
         return cachedChapters.isEmpty ? nil : cachedChapters.count
     }
 
-    private var unreadCount: Int {
+    private var unreadCount: Int? {
         if !cachedChapters.isEmpty {
             return cachedChapters.reduce(0) { $0 + (store.isRead($1) ? 0 : 1) }
         }
-        return entry.unreadCount ?? 0
+        return entry.unreadCount
     }
 
     private var countsLine: String {
-        let chapters: String
-        if let count = chapterCount {
-            chapters = count == 1 ? "1 chapter" : "\(count) chapters"
-        } else {
-            chapters = "— chapters"
+        let unreadText: String? = unreadCount.map { unread in
+            if unread == 0 { return "All read" }
+            return unread == 1 ? "1 unread" : "\(unread) unread"
         }
-        let unread = unreadCount == 1 ? "1 unread" : "\(unreadCount) unread"
-        return "\(chapters) · \(unread)"
+
+        if let count = chapterCount {
+            let chapters = count == 1 ? "1 chapter" : "\(count) chapters"
+            if let unreadText { return "\(chapters) · \(unreadText)" }
+            return chapters
+        }
+        return unreadText ?? "Chapters not loaded"
     }
 }

@@ -9,7 +9,7 @@
 
 import Foundation
 
-struct RuntimeClassSummary: Identifiable {
+struct RuntimeClassSummary: Identifiable, Sendable {
     var id: String { name }
 
     let name: String
@@ -20,8 +20,8 @@ struct RuntimeClassSummary: Identifiable {
 
 /// What a source class answered when the interpreter created it and asked it
 /// what it is: the extension's own code, run on this device.
-struct SourceProbe {
-    struct Value: Identifiable {
+struct SourceProbe: Sendable {
+    struct Value: Identifiable, Sendable {
         var id: String { label }
 
         let label: String
@@ -34,7 +34,7 @@ struct SourceProbe {
     let error: String?
 }
 
-struct RuntimeReport {
+struct RuntimeReport: Sendable {
     let dexFileName: String
     let classCount: Int
     let methodCount: Int

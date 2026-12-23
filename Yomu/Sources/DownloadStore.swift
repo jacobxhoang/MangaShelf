@@ -53,6 +53,9 @@ final class DownloadStore {
         let pageCount: Int
         let byteCount: Int64
         let completedAt: Date
+        /// The title as it was when the chapter was saved: a download opens in the reader
+        /// even offline, or after the title has left the library.
+        var manga: Manga? = nil
     }
 
     struct Pending: Identifiable {
@@ -236,7 +239,10 @@ final class DownloadStore {
 
     func remove(_ entry: Entry) {
         entries.removeAll { $0.key == entry.key }
-        try? FileManager.default.removeItem(at: folderURL(for: entry.key))
+        let folder = folderURL(for: entry.key)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: folder)
+        }
         save()
     }
 
@@ -344,6 +350,14 @@ final class DownloadStore {
             byteCount += written
         }
 
+        // The title snapshot only needs what opening the downloaded pages uses: the full
+        // description and tags would be repeated for every chapter of the same title.
+        var snapshot = job.manga
+        snapshot.author = ""
+        snapshot.artist = ""
+        snapshot.summary = ""
+        snapshot.genres = []
+
         return Entry(
             key: job.chapter.id,
             mangaID: job.chapter.mangaID,
@@ -354,7 +368,8 @@ final class DownloadStore {
             dateUpload: job.chapter.dateUpload,
             pageCount: pages.count,
             byteCount: byteCount,
-            completedAt: Date()
+            completedAt: Date(),
+            manga: snapshot
         )
     }
 

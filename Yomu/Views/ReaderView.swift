@@ -128,11 +128,19 @@ struct ReaderView: View {
         return index
     }
 
-    /// The chapter after the one given by number, when the reader knows the title's chapters.
+    /// The chapter after the one given, in reading order. A source that numbers every chapter
+    /// the same (-1) has no order by number: those fall back to when they came out.
     private func nextChapter(after current: Chapter) -> Chapter? {
-        chapters
-            .filter { $0.number > current.number + 0.0001 }
-            .min { $0.number < $1.number }
+        let ordered = chapters.sorted { left, right in
+            guard abs(left.number - right.number) > 0.0001 else {
+                return left.dateUpload < right.dateUpload
+            }
+            return left.number < right.number
+        }
+        guard let index = ordered.firstIndex(where: { $0.id == current.id }),
+              ordered.indices.contains(index + 1)
+        else { return nil }
+        return ordered[index + 1]
     }
 
     /// The chapter after the one being read.
@@ -168,15 +176,25 @@ struct ReaderView: View {
             if isLoading {
                 ProgressView()
                     .controlSize(.large)
-                    .padding(22)
+                    .frame(width: 64, height: 64)
                     .glassEffect(.regular, in: .circle)
             }
 
             if let errorMessage {
                 VStack(spacing: 14) {
-                    Text(errorMessage)
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+
+                    Text("Could not load the chapter")
+                        .font(.headline)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.primary)
+
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
 
                     HStack(spacing: Space.snug) {
                         Button("Try again") {
@@ -287,7 +305,8 @@ struct ReaderView: View {
                             WebtoonPageView(
                                 manga: manga,
                                 chapter: section.chapter,
-                                page: page
+                                page: page,
+                                ink: ink
                             ) {
                                 toggleChrome()
                             }
@@ -458,8 +477,12 @@ struct ReaderView: View {
                         }
                     }
                     Divider()
-                    Toggle("Double page", isOn: $doublePage)
-                    Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
+                    if mode.isPaged {
+                        Toggle("Double page", isOn: $doublePage)
+                    }
+                    if mode == .webtoon {
+                        Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
+                    }
                     Divider()
                     downloadAction
                     Divider()
@@ -532,7 +555,7 @@ struct ReaderView: View {
                     systemImage: mode.symbol
                 )
                 Spacer(minLength: Space.tight)
-                Text("Tap the edges to turn pages")
+                Text(mode == .webtoon ? "Tap the page for controls" : "Tap the edges to turn pages")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -582,9 +605,9 @@ struct ReaderView: View {
 
     private func handleTap(_ fraction: CGFloat) {
         if fraction < 0.32 {
-            turnSpread(by: -1)
+            turnSpread(by: mode == .pagedRTL ? 1 : -1)
         } else if fraction > 0.68 {
-            turnSpread(by: 1)
+            turnSpread(by: mode == .pagedRTL ? -1 : 1)
         } else {
             toggleChrome()
         }
@@ -1240,14 +1263,16 @@ private struct WebtoonPageView: View {
     let manga: Manga
     let chapter: Chapter
     let page: PageRef
+    let ink: Color
     let onTap: () -> Void
 
     @State private var image: UIImage?
 
-    init(manga: Manga, chapter: Chapter, page: PageRef, onTap: @escaping () -> Void) {
+    init(manga: Manga, chapter: Chapter, page: PageRef, ink: Color, onTap: @escaping () -> Void) {
         self.manga = manga
         self.chapter = chapter
         self.page = page
+        self.ink = ink
         self.onTap = onTap
         // A page prefetched is drawn on the first frame, with no placeholder before it.
         _image = State(initialValue: ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter))
@@ -1262,12 +1287,18 @@ private struct WebtoonPageView: View {
                     .frame(maxWidth: .infinity)
             } else {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.08))
+                    .fill(ink.opacity(0.10))
                     .frame(height: 420)
+                    .overlay {
+                        ProgressView()
+                            .tint(ink.opacity(0.6))
+                    }
             }
         }
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Page \(page.index + 1)")
         .task(id: page.id) {
             if let cached = ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter) {
                 image = cached

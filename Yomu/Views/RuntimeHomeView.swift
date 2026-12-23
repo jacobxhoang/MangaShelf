@@ -11,7 +11,7 @@ import SwiftUI
 struct RuntimeHomeView: View {
     @Environment(AppStore.self) private var store
 
-    struct PackageRuntime: Identifiable {
+    struct PackageRuntime: Identifiable, Sendable {
         var id: String { item.id }
 
         let item: InstalledExtension
@@ -21,6 +21,7 @@ struct RuntimeHomeView: View {
 
     @State private var selfTest: [InterpreterSelfTest.Check] = []
     @State private var packages: [PackageRuntime] = []
+    @State private var isLoadingPackages = false
     /// The host's own self-test: JavaScript, HTML, TLS, DNS and HTTPS, run on the JVM.
     @State private var hostTest: [HostCheck] = []
     @State private var hostError: String?
@@ -100,7 +101,14 @@ struct RuntimeHomeView: View {
             }
 
             Section {
-                if packages.isEmpty {
+                if isLoadingPackages && packages.isEmpty {
+                    HStack(spacing: Space.snug) {
+                        ProgressView()
+                        Text("Reading the imported packages")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if packages.isEmpty {
                     Text("No packages imported yet. Import a Mihon/Tachiyomi extension from Extensions.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -143,7 +151,7 @@ struct RuntimeHomeView: View {
                 Text("What it still needs")
             }
         }
-        .navigationTitle("Android runtime")
+        .navigationTitle("Extension runtime")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -164,16 +172,26 @@ struct RuntimeHomeView: View {
     private func run() {
         selfTest = InterpreterSelfTest.run()
 
-        packages = store.extensionStore.extensions.map { item in
-            do {
-                let report = try AndroidRuntime.inspect(
-                    packageURL: store.extensionStore.packageURL(for: item),
-                    sourceClass: item.sourceClasses.first
-                )
-                return PackageRuntime(item: item, report: report, error: nil)
-            } catch {
-                return PackageRuntime(item: item, report: nil, error: error.localizedDescription)
-            }
+        let items = store.extensionStore.extensions.map { item in
+            (item: item, url: store.extensionStore.packageURL(for: item))
+        }
+        isLoadingPackages = true
+        Task {
+            let inspected: [PackageRuntime] = await Task.detached(priority: .userInitiated) {
+                items.map { entry in
+                    do {
+                        let report = try AndroidRuntime.inspect(
+                            packageURL: entry.url,
+                            sourceClass: entry.item.sourceClasses.first
+                        )
+                        return PackageRuntime(item: entry.item, report: report, error: nil)
+                    } catch {
+                        return PackageRuntime(item: entry.item, report: nil, error: error.localizedDescription)
+                    }
+                }
+            }.value
+            packages = inspected
+            isLoadingPackages = false
         }
 
         runHostTest()

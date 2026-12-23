@@ -71,6 +71,25 @@ struct BrowseView: View {
                     Text("Search")
                 }
 
+                if store.scriptedSources.isEmpty && otherSources.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("No sources yet")
+                                .font(.headline)
+                            Text("Install an extension from a repository, import a package, or add a JavaScript source with the + button.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        NavigationLink {
+                            ExtensionsView()
+                        } label: {
+                            Label("Install an extension", systemImage: "puzzlepiece.extension")
+                        }
+                    } header: {
+                        Text("Sources")
+                    }
+                }
+
                 if !store.scriptedSources.isEmpty {
                     Section {
                         ForEach(store.scriptedSources) { script in
@@ -227,7 +246,13 @@ struct SourceBrowserView: View {
 
     var body: some View {
         Group {
-            if subSources.isEmpty {
+            if source == nil {
+                ContentUnavailableView {
+                    Label("Source unavailable", systemImage: "tray")
+                } description: {
+                    Text("The extension that provided this source is not installed anymore.")
+                }
+            } else if subSources.isEmpty {
                 VStack(spacing: 0) {
                     if source?.supportsLatest == true {
                         Picker("List", selection: $mode) {
@@ -241,6 +266,7 @@ struct SourceBrowserView: View {
                     }
 
                     mangaGrid
+                        .refreshable { await load() }
                 }
                 // A reload keeps the titles on screen and says it is working, instead of
                 // blanking the grid.
@@ -297,7 +323,7 @@ struct SourceBrowserView: View {
         .alert(
             "Could not load",
             isPresented: Binding(
-                get: { errorMessage != nil },
+                get: { errorMessage != nil && !mangas.isEmpty },
                 set: { newValue in if !newValue { errorMessage = nil } }
             )
         ) {
@@ -345,6 +371,15 @@ struct SourceBrowserView: View {
         if mangas.isEmpty {
             if isLoading {
                 CoverPlaceholders()
+            } else if let errorMessage {
+                ContentUnavailableView {
+                    Label("Could not load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                }
             } else {
                 emptyState
             }
@@ -364,12 +399,18 @@ struct SourceBrowserView: View {
         ContentUnavailableView {
             Label("Nothing here yet", systemImage: "tray")
         } description: {
-            Text("No titles match this search.")
+            Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !didApplyFilters
+                 ? "This source returned no titles."
+                 : "No titles match this search.")
         }
     }
 
     private func load() async {
-        guard let source else { return }
+        guard let source else {
+            isLoading = false
+            return
+        }
+        errorMessage = nil
 
         // A source that holds other sources (Suwayomi) is asked once for them.
         if !didLoadSubSources {
@@ -459,16 +500,11 @@ struct SubSourceBrowserView: View {
 
     var body: some View {
         Group {
-            if mangas.isEmpty {
-                if isLoading {
-                    CoverPlaceholders()
-                } else {
-                    ContentUnavailableView {
-                        Label("Nothing found", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("This source returned no titles for that search.")
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if source == nil {
+                ContentUnavailableView {
+                    Label("Source unavailable", systemImage: "tray")
+                } description: {
+                    Text("The extension that provided this source is not installed anymore.")
                 }
             } else {
                 VStack(spacing: 0) {
@@ -483,21 +519,7 @@ struct SubSourceBrowserView: View {
                         .padding(.top, Space.snug)
                     }
 
-                    MangaGrid {
-                        ForEach(mangas) { manga in
-                            NavigationLink(value: manga) {
-                                MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
-                            }
-                            .buttonStyle(PressedButtonStyle())
-                        }
-                    }
-                    // A reload keeps the titles on screen and says it is working.
-                    .overlay(alignment: .top) {
-                        if isLoading {
-                            ProgressView()
-                                .progressViewStyle(.linear)
-                        }
-                    }
+                    content
                 }
             }
         }
@@ -515,7 +537,7 @@ struct SubSourceBrowserView: View {
         .alert(
             "Could not load",
             isPresented: Binding(
-                get: { errorMessage != nil },
+                get: { errorMessage != nil && !mangas.isEmpty },
                 set: { newValue in if !newValue { errorMessage = nil } }
             )
         ) {
@@ -525,10 +547,61 @@ struct SubSourceBrowserView: View {
         }
     }
 
+    @ViewBuilder
+    private var content: some View {
+        if mangas.isEmpty {
+            if isLoading {
+                CoverPlaceholders()
+            } else if let errorMessage {
+                ContentUnavailableView {
+                    Label("Could not load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("Try again") { Task { await reload() } }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          ? "No titles here" : "Nothing found",
+                          systemImage: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          ? "tray" : "magnifyingglass")
+                } description: {
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "This source returned no titles."
+                         : "This source returned no titles for that search.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            MangaGrid {
+                ForEach(mangas) { manga in
+                    NavigationLink(value: manga) {
+                        MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
+                    }
+                    .buttonStyle(PressedButtonStyle())
+                }
+            }
+            // A reload keeps the titles on screen and says it is working.
+            .overlay(alignment: .top) {
+                if isLoading {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+            }
+            .refreshable { await reload() }
+        }
+    }
+
     private func reload() async {
-        guard let source else { return }
+        guard let source else {
+            isLoading = false
+            return
+        }
 
         isLoading = true
+        errorMessage = nil
         defer { isLoading = false }
 
         do {

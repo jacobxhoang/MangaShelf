@@ -118,6 +118,8 @@ struct GlobalSearchView: View {
     @State private var finished = 0
     @State private var isSearching = false
     @State private var didSearch = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchGeneration = 0
 
     var body: some View {
         Group {
@@ -141,10 +143,23 @@ struct GlobalSearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search every source")
         .onSubmit(of: .search) {
-            Task { await run() }
+            startSearch()
         }
         .navigationDestination(for: Manga.self) { manga in
             MangaDetailView(manga: manga)
+        }
+        .onChange(of: query) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchTask?.cancel()
+                searchTask = nil
+                isSearching = false
+                didSearch = false
+                groups = []
+                finished = 0
+            }
+        }
+        .onDisappear {
+            searchTask?.cancel()
         }
         .task {
             if targets.isEmpty { targets = await allTargets() }
@@ -202,13 +217,22 @@ struct GlobalSearchView: View {
     }
 
     /// One source per runtime worker at a time, results shown as each one answers, in source order.
-    private func run() async {
+    /// A newer search cancels the one before it, and a cancelled answer never lands.
+    private func startSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSearching else { return }
+        guard !trimmed.isEmpty else { return }
+        searchTask?.cancel()
+        searchGeneration += 1
+        let generation = searchGeneration
+        searchTask = Task {
+            await run(query: trimmed, generation: generation)
+        }
+    }
 
+    private func run(query trimmed: String, generation: Int) async {
         if targets.isEmpty { targets = await allTargets() }
         let all = targets
-        guard !all.isEmpty else { return }
+        guard !all.isEmpty, generation == searchGeneration else { return }
 
         didSearch = true
         isSearching = true
@@ -228,6 +252,7 @@ struct GlobalSearchView: View {
 
             var collected: [(Int, SearchOutcome)] = []
             for await (index, outcome) in group {
+                guard !Task.isCancelled, generation == searchGeneration else { return }
                 finished += 1
                 collected.append((index, outcome))
                 collected.sort { $0.0 < $1.0 }
@@ -244,6 +269,7 @@ struct GlobalSearchView: View {
             }
         }
 
+        guard generation == searchGeneration else { return }
         isSearching = false
     }
 }
@@ -273,7 +299,13 @@ struct TagSearchView: View {
 
     var body: some View {
         Group {
-            if let errorMessage {
+            if source == nil {
+                ContentUnavailableView {
+                    Label("Source unavailable", systemImage: "tray")
+                } description: {
+                    Text("The extension that provided this source is not installed anymore.")
+                }
+            } else if let errorMessage {
                 ContentUnavailableView {
                     Label("The search failed", systemImage: "exclamationmark.triangle")
                 } description: {
@@ -290,7 +322,11 @@ struct TagSearchView: View {
                     ContentUnavailableView {
                         Label("Nothing found", systemImage: "magnifyingglass")
                     } description: {
-                        Text("No title in this source carries the tag “\(tag)”.")
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Search \(source?.name ?? "this source") for a title.")
+                        } else {
+                            Text("No title in this source carries the tag “\(tag)”.")
+                        }
                     }
                 }
             } else {
@@ -325,11 +361,20 @@ struct TagSearchView: View {
     }
 
     private func run() async {
-        guard let source else { return }
+        guard let source else {
+            isLoading = false
+            return
+        }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { mangas = []; return }
+        guard !trimmed.isEmpty else {
+            mangas = []
+            errorMessage = nil
+            isLoading = false
+            return
+        }
 
         isLoading = true
+        errorMessage = nil
         defer { isLoading = false }
 
         do {

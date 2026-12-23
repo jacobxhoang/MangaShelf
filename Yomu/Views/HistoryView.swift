@@ -99,7 +99,7 @@ struct HistoryView: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.chapter.name), \(entry.manga.title), page \(entry.page + 1) of \(entry.total)")
+        .accessibilityLabel("\(entry.chapter.name), \(entry.manga.title), page \(entry.page + 1) of \(entry.total), \(entry.date.formatted(date: .abbreviated, time: .shortened))")
     }
 }
 

@@ -40,69 +40,77 @@ struct MigrateView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Source", selection: Binding(
-                        get: { targetSourceID ?? targets.first?.id ?? "" },
-                        set: { targetSourceID = $0 }
-                    )) {
-                        ForEach(targets) { summary in
-                            Text(summary.name).tag(summary.id)
-                        }
-                    }
-
-                    TextField("Search for a title", text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit { Task { await search() } }
-
-                    Button {
-                        Task { await search() }
-                    } label: {
-                        HStack {
-                            Text("Search")
-                            Spacer()
-                            if isLoading { ProgressView() }
-                        }
-                    }
-                    .disabled(isLoading || selectedSource == nil)
-                } header: {
-                    Text("Find \(manga.title) in")
-                } footer: {
-                    Text("The title's place in the library and its categories move with it. Chapters read are marked read again by number as soon as the new source's chapter list loads.")
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
+                if targets.isEmpty {
+                    Section("Migrate") {
+                        Text("There is no other source to move this title to yet. Install an extension or add a server first.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                }
+                } else {
+                    Section {
+                        Picker("Source", selection: Binding(
+                            get: { targetSourceID ?? targets.first?.id ?? "" },
+                            set: { targetSourceID = $0 }
+                        )) {
+                            ForEach(targets) { summary in
+                                Text(summary.name).tag(summary.id)
+                            }
+                        }
 
-                if !results.isEmpty {
-                    Section("Matches") {
-                        ForEach(results) { candidate in
-                            Button {
-                                migrate(to: candidate)
-                            } label: {
-                                HStack(spacing: Space.snug) {
-                                    MangaCover(manga: candidate, source: selectedSource)
-                                        .frame(width: 36)
+                        TextField("Search for a title", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .onSubmit { Task { await search() } }
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(candidate.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(2)
-                                        if !candidate.author.isEmpty {
-                                            Text(candidate.author)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                        Button {
+                            Task { await search() }
+                        } label: {
+                            HStack {
+                                Text("Search")
+                                Spacer()
+                                if isLoading { ProgressView() }
+                            }
+                        }
+                        .disabled(isLoading || selectedSource == nil)
+                    } header: {
+                        Text("Find \(manga.title) in")
+                    } footer: {
+                        Text("The title's place in the library and its categories move with it. Chapters read are marked read again by number as soon as the new source's chapter list loads.")
+                    }
+
+                    if let errorMessage {
+                        Section {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if !results.isEmpty {
+                        Section("Matches") {
+                            ForEach(results) { candidate in
+                                Button {
+                                    migrate(to: candidate)
+                                } label: {
+                                    HStack(spacing: Space.snug) {
+                                        MangaCover(manga: candidate, source: selectedSource)
+                                            .frame(width: 36)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(candidate.title)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(2)
+                                            if !candidate.author.isEmpty {
+                                                Text(candidate.author)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
                                         }
-                                    }
 
-                                    Spacer(minLength: 0)
+                                        Spacer(minLength: 0)
+                                    }
                                 }
                             }
                         }

@@ -10,7 +10,7 @@
 import Foundation
 
 enum InterpreterSelfTest {
-    struct Check: Identifiable {
+    struct Check: Identifiable, Sendable {
         var id: String { name }
 
         let name: String

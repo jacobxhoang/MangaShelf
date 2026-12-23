@@ -58,6 +58,11 @@ struct ExtensionsView: View {
                                     store.extensionRepositories.remove(repository)
                                 }
                             }
+                            .swipeActions(edge: .trailing) {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    store.extensionRepositories.remove(repository)
+                                }
+                            }
                     }
                 }
 
@@ -99,11 +104,16 @@ struct ExtensionsView: View {
                                     Task { await store.removeHostExtension(item) }
                                 }
                             }
+                            .swipeActions(edge: .trailing) {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    Task { await store.removeHostExtension(item) }
+                                }
+                            }
                         }
                     }
                 } header: {
                     HStack {
-                        Text("Nobu extensions")
+                        Text("Installed extensions")
                         Spacer()
                         if store.extensionUpdateCount > 0 {
                             Button("Update all") {
@@ -111,6 +121,7 @@ struct ExtensionsView: View {
                             }
                             .font(.caption.weight(.semibold))
                             .disabled(updatingPackage != nil)
+                            .accessibilityLabel("Update all extensions")
                         }
                     }
                 } footer: {
@@ -135,11 +146,16 @@ struct ExtensionsView: View {
                             store.extensionStore.remove(item)
                         }
                     }
+                    .swipeActions(edge: .trailing) {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            store.extensionStore.remove(item)
+                        }
+                    }
                 }
             } header: {
                 Text("Imported packages")
             } footer: {
-                Text("The app reads a package’s manifest, icon and declared sources. Its own code runs on the Android runtime inside the app, or on the embedded Java runtime when this build carries it.")
+                Text("The app reads a package’s manifest, icon and declared sources. Its own code runs on the extension runtime inside the app: the embedded Java runtime when this build carries it, and the app’s interpreter otherwise.")
             }
 
             if !ExtensionRuntime.shared.isBundled {
@@ -160,7 +176,11 @@ struct ExtensionsView: View {
             for repository in store.extensionRepositories.repositories {
                 await store.extensionRepositories.refreshIfStale(repository)
             }
-            await store.refreshHost()
+            // The host already starts reading what it installed at launch; only ask again
+            // when that failed, so opening the list does not reload every extension's sources.
+            if store.hostError != nil {
+                await store.refreshHost()
+            }
         }
         .navigationTitle("Extensions")
         .navigationBarTitleDisplayMode(.inline)
@@ -315,9 +335,11 @@ private struct ExtensionRow: View {
 
             Spacer(minLength: 8)
 
-            Text("Runs on device")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.green)
+            if !item.hasDex {
+                Text("No code")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
@@ -365,10 +387,6 @@ private struct HostExtensionRow: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .accessibilityLabel("Update \(item.name) to \(update.entry.version)")
-            } else {
-                Text("Runs on device")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.green)
             }
         }
         .padding(.vertical, 3)

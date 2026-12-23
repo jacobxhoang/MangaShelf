@@ -108,6 +108,8 @@ struct CategoriesView: View {
     @State private var renameText = ""
 
     var body: some View {
+        let counts = categoryCounts
+
         Form {
             Section {
                 HStack {
@@ -129,19 +131,27 @@ struct CategoriesView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.categories) { category in
-                        HStack {
-                            Text(category.name)
-                            Spacer()
-                            Text("\(titles(in: category))")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
+                        Button {
                             renameText = category.name
                             renaming = category
+                        } label: {
+                            HStack(spacing: Space.snug) {
+                                Text(category.name)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(counts[category.id] ?? 0)")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "pencil")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .accessibilityLabel(
+                            "Rename \(category.name), \(counts[category.id] ?? 0) titles"
+                        )
                         .swipeActions(edge: .trailing) {
                             Button("Delete", systemImage: "trash", role: .destructive) {
                                 store.removeCategory(category)
@@ -180,8 +190,14 @@ struct CategoriesView: View {
         newName = ""
     }
 
-    private func titles(in category: LibraryCategory) -> Int {
-        store.library.reduce(0) { $0 + ($1.categoryIDs.contains(category.id) ? 1 : 0) }
+    private var categoryCounts: [String: Int] {
+        var counts: [String: Int] = [:]
+        for entry in store.library {
+            for id in entry.categoryIDs {
+                counts[id, default: 0] += 1
+            }
+        }
+        return counts
     }
 }
 

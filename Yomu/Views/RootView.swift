@@ -13,22 +13,21 @@ struct RootView: View {
         @Bindable var store = store
 
         TabView(selection: $store.selectedTab) {
-            LibraryView()
-                .tabItem { Label("Library", systemImage: "books.vertical") }
-                .tag(AppTab.library)
-                // New chapters found by the update check show as a count on the tab, and leave
-                // as each one is opened.
-                .badge(store.newChapterCount)
+            Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
+                LibraryView()
+            }
+            // New chapters found by the update check show as a count on the tab, and leave
+            // as each one is opened.
+            .badge(store.newChapterCount)
 
-            BrowseView()
-                .tabItem { Label("Browse", systemImage: "square.grid.2x2") }
-                .tag(AppTab.browse)
+            Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.browse) {
+                BrowseView()
+            }
 
-            MoreView()
-                .tabItem { Label("More", systemImage: "ellipsis.circle") }
-                .tag(AppTab.more)
+            Tab("More", systemImage: "ellipsis.circle", value: AppTab.more) {
+                MoreView()
+            }
         }
-        .tint(Color(red: 0.36, green: 0.32, blue: 0.80))
         .onChange(of: store.settings) {
             store.save()
         }

@@ -21,8 +21,10 @@ struct MangaDetailView: View {
     @State private var showsCategories = false
     @State private var showsMigrate = false
 
-    /// A summary longer than this gets a way to open it; shorter ones are read whole.
-    private let summaryPreviewLength = 180
+    /// Heights of the summary at full length and at three lines, measured to know whether
+    /// the preview cuts it off, whatever the screen width and text size.
+    @State private var fullSummaryHeight: CGFloat = 0
+    @State private var limitedSummaryHeight: CGFloat = 0
 
     /// The title as the source describes it now: what the details call answered, else the copy
     /// the library kept, else the one the list handed over (which may be a title and a cover
@@ -150,26 +152,33 @@ struct MangaDetailView: View {
                     .font(.title3.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(shown.byline)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !shown.author.isEmpty || !shown.artist.isEmpty {
+                    Text(shown.byline)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-                HStack(spacing: Space.tight) {
+                if shown.status != .unknown {
                     Text(shown.status.title)
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(statusColor)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-
-                    if !chapters.isEmpty {
-                        Text(readCount == 0 ? "\(chapters.count) chapters" : "\(readCount) of \(chapters.count) read")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                        .background(statusColor.opacity(0.15), in: Capsule())
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var statusColor: Color {
+        switch shown.status {
+        case .ongoing: return .green
+        case .completed: return Color.accentColor
+        case .hiatus: return .orange
+        case .unknown: return .secondary
         }
     }
 
@@ -228,8 +237,16 @@ struct MangaDetailView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(showsFullSummary ? nil : 3)
+                .background(alignment: .topLeading) {
+                    measuredSummary(lineLimit: nil, key: FullSummaryHeightKey.self)
+                }
+                .background(alignment: .topLeading) {
+                    measuredSummary(lineLimit: 3, key: LimitedSummaryHeightKey.self)
+                }
+                .onPreferenceChange(FullSummaryHeightKey.self) { fullSummaryHeight = $0 }
+                .onPreferenceChange(LimitedSummaryHeightKey.self) { limitedSummaryHeight = $0 }
 
-            if shown.summary.count > summaryPreviewLength {
+            if isSummaryLong {
                 Button(showsFullSummary ? "Less" : "More") {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         showsFullSummary.toggle()
@@ -240,6 +257,28 @@ struct MangaDetailView: View {
                 .foregroundStyle(.tint)
             }
         }
+    }
+
+    private var isSummaryLong: Bool {
+        fullSummaryHeight > limitedSummaryHeight + 1
+    }
+
+    /// An invisible copy of the summary at its full height or cut to three lines, so the two
+    /// heights can be compared without guessing from the number of characters.
+    private func measuredSummary<Key: PreferenceKey>(
+        lineLimit: Int?,
+        key: Key.Type
+    ) -> some View where Key.Value == CGFloat {
+        Text(shown.summary)
+            .font(.callout)
+            .lineLimit(lineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .hidden()
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(key: key, value: geometry.size.height)
+                }
+            )
     }
 
     private var actionRow: some View {
@@ -318,16 +357,27 @@ struct MangaDetailView: View {
 
     /// What has been kept offline for this manga.
     private var downloadsRow: some View {
-        HStack(spacing: Space.snug) {
-            Image(systemName: "arrow.down.circle")
-                .foregroundStyle(.tint)
-            Text("Downloads")
-            Spacer(minLength: Space.tight)
-            Text(downloadSummary)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
+        NavigationLink {
+            DownloadsView(mangaID: manga.id, mangaTitle: shown.title)
+        } label: {
+            HStack(spacing: Space.snug) {
+                Image(systemName: "arrow.down.circle")
+                    .foregroundStyle(.tint)
+                Text("Downloads")
+                    .foregroundStyle(.primary)
+                Spacer(minLength: Space.tight)
+                Text(downloadSummary)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var downloadSummary: String {
@@ -399,6 +449,8 @@ struct MangaDetailView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease.circle")
                 .font(.body)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Chapter order and filter")
     }
@@ -426,13 +478,14 @@ struct MangaDetailView: View {
 
                 if isLoading && !chapters.isEmpty {
                     ProgressView()
-                } else if !isLoading {
+                }
+                if !isLoading || !chapters.isEmpty {
                     chapterSettings
                 }
             }
             .padding(.bottom, Space.inline)
 
-            if !isLoading && !unreadChapters.isEmpty {
+            if !unreadChapters.isEmpty {
                 Button {
                     store.downloads.enqueue(chapters: unreadChapters, manga: manga)
                 } label: {
@@ -443,15 +496,21 @@ struct MangaDetailView: View {
                         systemImage: "arrow.down.circle"
                     )
                     .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .frame(minHeight: 44)
                 .padding(.bottom, Space.tight)
             }
 
             if let loadError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Chapters could not be loaded", systemImage: "exclamationmark.triangle")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.orange)
+                    Label(
+                        chapters.isEmpty ? "Chapters could not be loaded" : "Could not refresh chapters",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.orange)
                     Text(loadError)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -631,6 +690,9 @@ struct MangaDetailView: View {
     private func load() async {
         guard let source = store.source(id: manga.sourceID) else {
             isLoading = false
+            if chapters.isEmpty {
+                loadError = DownloadError.noSource.localizedDescription
+            }
             return
         }
 
@@ -660,12 +722,12 @@ struct MangaDetailView: View {
                 store.recordChapterList(list, for: manga)
             } catch {
                 let saved = downloadedChapters
-                if !saved.isEmpty {
+                if chapters.isEmpty, !saved.isEmpty {
                     // Offline: the chapters that are kept here are still readable.
                     chapters = saved
                     loadError = nil
-                } else if chapters.isEmpty {
-                    // Say what went wrong instead of showing a silent empty list.
+                } else {
+                    // Say what went wrong; a list from before stays under the notice.
                     loadError = error.localizedDescription
                 }
             }
@@ -690,5 +752,19 @@ struct MangaDetailView: View {
         } catch {
             detailsError = error.localizedDescription
         }
+    }
+}
+
+private struct FullSummaryHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct LimitedSummaryHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

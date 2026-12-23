@@ -9,9 +9,11 @@ struct MoreView: View {
     @Environment(AppStore.self) private var store
 
     @State private var showResetDialog = false
+    @State private var showsClearHistoryDialog = false
     @State private var showsClearCacheDialog = false
     @State private var isTesting = false
     @State private var serverResult: String?
+    @State private var serverSucceeded = true
     @State private var cacheSize = "—"
 
     var body: some View {
@@ -23,17 +25,20 @@ struct MoreView: View {
                     NavigationLink {
                         ExtensionsView()
                     } label: {
-                        LabeledContent("Installed packages", value: "\(store.extensionStore.extensions.count)")
+                        Text("Extensions")
                     }
                     NavigationLink {
                         RuntimeHomeView()
                     } label: {
-                        LabeledContent("Android runtime", value: "On device")
+                        LabeledContent(
+                            "Extension runtime",
+                            value: ExtensionRuntime.shared.isBundled ? "Embedded JVM" : "Interpreter"
+                        )
                     }
                 } header: {
                     Text("Extensions")
                 } footer: {
-                    Text("Import a Mihon/Tachiyomi extension .apk or .jar. The app reads its manifest, icon and declared sources, and the extension's own code runs on the Android runtime inside the app. Browse lists every source it provides.")
+                    Text("Add extensions from a repository, or import a Mihon/Tachiyomi .apk or .jar. The app reads the package’s manifest, icon and sources; its code runs on the extension runtime inside the app, and Browse lists every source it provides.")
                 }
 
                 Section {
@@ -41,6 +46,11 @@ struct MoreView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { testConnection() }
+                        .onChange(of: store.settings.serverURL) { _, _ in
+                            serverResult = nil
+                        }
 
                     Button {
                         testConnection()
@@ -56,14 +66,20 @@ struct MoreView: View {
                     .disabled(isTesting || trimmedAddress.isEmpty)
 
                     if let serverResult {
-                        Text(serverResult)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        Label {
+                            Text(serverResult)
+                        } icon: {
+                            Image(systemName: serverSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(serverSucceeded ? .green : .orange)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
                     }
                 } header: {
-                    Text("Mihon extensions (optional server)")
+                    Text("Suwayomi server")
                 } footer: {
-                    Text("Mihon extension APKs need an Android runtime. A Suwayomi server provides one: it installs the extensions and serves their pages. Run it on a computer or small server on your network, then browse every installed extension from Browse.")
+                    Text("A Suwayomi server is another way to read Mihon extensions: it runs them on its own Android runtime and serves their pages. Extensions can also run on this device — get them from Extensions, or import a package.")
                 }
 
                 Section {
@@ -74,7 +90,7 @@ struct MoreView: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("On-device sources")
+                    Text("Script sources")
                 } footer: {
                     Text("Sources written in JavaScript run inside the app on JavaScriptCore, with no server. Add a .js file from Files with the + button on Browse.")
                 }
@@ -142,7 +158,7 @@ struct MoreView: View {
                         showResetDialog = true
                     }
                     Button("Clear history", role: .destructive) {
-                        store.clearHistory()
+                        showsClearHistoryDialog = true
                     }
                     .disabled(store.history.isEmpty)
                 }
@@ -161,20 +177,16 @@ struct MoreView: View {
 
                 Section("About") {
                     LabeledContent("App", value: "Yomu")
-                    LabeledContent("Version", value: "1.3")
-                    Text("Everything runs on this device: extensions installed from a repository run on the Java runtime embedded in the app, imports are read from the container, and JavaScript sources run in JavaScriptCore.")
+                    LabeledContent("Version", value: Self.bundleValue("CFBundleShortVersionString"))
+                    LabeledContent("Build", value: Self.bundleValue("CFBundleVersion"))
+                    Text("Everything runs on this device: extensions installed from a repository run on the Java runtime embedded in the app, and JavaScript sources run in JavaScriptCore.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("More")
-            .task {
-                // Counting the pictures on disk reads the whole folder: keep it off the screen's
-                // thread so the list appears at once.
-                let bytes = await Task.detached(priority: .utility) {
-                    ImageStore.shared.diskUsage
-                }.value
-                cacheSize = Self.formatted(bytes)
+            .onAppear {
+                refreshCacheSize()
             }
             .onChange(of: store.settings) { _, _ in
                 store.save()
@@ -185,8 +197,12 @@ struct MoreView: View {
                 titleVisibility: .visible
             ) {
                 Button("Clear cache", role: .destructive) {
-                    ImageStore.shared.clear()
-                    cacheSize = Self.formatted(ImageStore.shared.diskUsage)
+                    Task {
+                        await Task.detached(priority: .userInitiated) {
+                            ImageStore.shared.clear()
+                        }.value
+                        refreshCacheSize()
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -204,6 +220,35 @@ struct MoreView: View {
             } message: {
                 Text("Chapter read marks and saved page positions are removed. Your library stays.")
             }
+            .confirmationDialog(
+                "Clear the reading history?",
+                isPresented: $showsClearHistoryDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Clear history", role: .destructive) {
+                    store.clearHistory()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your library, progress and read marks stay.")
+            }
+        }
+    }
+
+    private static func bundleValue(_ key: String) -> String {
+        (Bundle.main.object(forInfoDictionaryKey: key) as? String).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? "—"
+    }
+
+    private func refreshCacheSize() {
+        Task {
+            // Counting the pictures on disk reads the whole folder: keep it off the screen's
+            // thread so the list appears at once.
+            let bytes = await Task.detached(priority: .utility) {
+                ImageStore.shared.diskUsage
+            }.value
+            cacheSize = Self.formatted(bytes)
         }
     }
 
@@ -217,16 +262,28 @@ struct MoreView: View {
     }
 
     private func testConnection() {
+        guard !isTesting, !trimmedAddress.isEmpty else { return }
+        let address = trimmedAddress
         isTesting = true
         serverResult = nil
 
         Task {
+            var message: String
+            var succeeded = false
             do {
                 let about = try await store.suwayomiSource.about()
-                serverResult = "Connected to \(about)."
+                message = "Connected to \(about)."
+                succeeded = true
             } catch {
-                serverResult = error.localizedDescription
+                message = error.localizedDescription
             }
+            // A check for an address that has since been edited says nothing about the new one.
+            guard trimmedAddress == address else {
+                isTesting = false
+                return
+            }
+            serverResult = message
+            serverSucceeded = succeeded
             isTesting = false
         }
     }

@@ -78,6 +78,7 @@ struct BackupView: View {
                 note = "Backup saved."
                 errorMessage = nil
             case .failure(let error):
+                note = nil
                 errorMessage = error.localizedDescription
             }
         }
@@ -136,9 +137,15 @@ struct BackupView: View {
         return "Last backup \(last.formatted(date: .abbreviated, time: .shortened))."
     }
 
+    private static let filenameDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     private var filename: String {
-        "Yomu " + Date().formatted(date: .numeric, time: .omitted)
-            .replacingOccurrences(of: "/", with: "-")
+        "Yomu " + Self.filenameDate.string(from: Date())
     }
 
     private func export() {
@@ -157,7 +164,9 @@ struct BackupView: View {
         do {
             try store.restore(from: data)
             note = "Backup restored."
+            errorMessage = nil
         } catch {
+            note = nil
             errorMessage = error.localizedDescription
         }
     }

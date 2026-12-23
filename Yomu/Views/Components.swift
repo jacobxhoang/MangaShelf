@@ -45,10 +45,17 @@ struct MangaGridCell: View {
     let manga: Manga
     var source: MangaSource?
     var subtitle: String?
+    /// How far into the title reading has got, from 0 to 1, drawn along the bottom of the cover.
+    var progress: Double? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.inline) {
             MangaCover(manga: manga, source: source)
+                .overlay(alignment: .bottom) {
+                    if let progress, progress > 0.001, progress < 0.999 {
+                        CoverProgressBar(progress: progress)
+                    }
+                }
 
             Text(manga.title)
                 .font(.caption.weight(.semibold))
@@ -67,6 +74,27 @@ struct MangaGridCell: View {
     }
 }
 
+/// A thin reading progress bar over the bottom of a cover.
+private struct CoverProgressBar: View {
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.black.opacity(0.35))
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(geometry.size.width * progress, 4))
+            }
+        }
+        .frame(height: 3)
+        .padding(.horizontal, 6)
+        .padding(.bottom, 6)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A repository's extension icon: the picture the repository publishes when it has one, and the
 /// package box when it doesn't (or while it loads).
 struct ExtensionIcon: View {
@@ -74,6 +102,7 @@ struct ExtensionIcon: View {
     var size: CGFloat = 38
 
     @State private var image: UIImage?
+    @State private var loadedURL: URL?
 
     private var corner: CGFloat { size >= 34 ? 9 : 8 }
 
@@ -93,8 +122,13 @@ struct ExtensionIcon: View {
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: url) {
-            guard let url, image == nil else { return }
-            image = await ImageStore.shared.extensionIcon(for: url)
+            if loadedURL == url, image != nil { return }
+            image = nil
+            loadedURL = url
+            guard let url else { return }
+            let loaded = await ImageStore.shared.extensionIcon(for: url)
+            guard !Task.isCancelled, loadedURL == url else { return }
+            image = loaded
         }
         .accessibilityHidden(true)
     }

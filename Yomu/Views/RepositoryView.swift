@@ -75,6 +75,19 @@ struct RepositoryView: View {
 
     private var list: some View {
         List {
+            if let message = store.extensionRepositories.error(for: repository) {
+                Section {
+                    Label {
+                        Text(message)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
             if visibleEntries.isEmpty {
                 ContentUnavailableView {
                     Label("No extensions match", systemImage: "magnifyingglass")
@@ -90,6 +103,12 @@ struct RepositoryView: View {
         }
         .listStyle(.plain)
         .searchable(text: $query, prompt: "Search \(entries.count) extensions")
+        .overlay(alignment: .top) {
+            if store.extensionRepositories.isRefreshing(repository) {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+        }
     }
 
     @ViewBuilder
@@ -117,6 +136,16 @@ struct RepositoryView: View {
         }
     }
 
+    private func subtitle(for entry: RepositoryExtension) -> String {
+        var pieces: [String] = []
+        if !entry.language.isEmpty { pieces.append(entry.language.uppercased()) }
+        pieces.append(entry.version)
+        if entry.sourceCount > 0 {
+            pieces.append(entry.sourceCount == 1 ? "1 source" : "\(entry.sourceCount) sources")
+        }
+        return pieces.joined(separator: " · ")
+    }
+
     private func isInstalled(_ entry: RepositoryExtension) -> Bool {
         store.hostInstalled.contains { $0.packageName == entry.packageName }
             || store.extensionStore.extensions.contains { $0.packageName == entry.packageName }
@@ -133,9 +162,10 @@ struct RepositoryView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
 
-                Text(entry.language.isEmpty ? entry.version : "\(entry.language.uppercased()) · \(entry.version)")
+                Text(subtitle(for: entry))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)
@@ -163,6 +193,7 @@ struct RepositoryView: View {
                 // The button stays small; the whole 44-point height takes the tap.
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
+                .accessibilityLabel("Install \(entry.name)")
             }
         }
         .padding(.vertical, 2)
@@ -201,8 +232,8 @@ struct RepositoryView: View {
                 } catch {
                     errorMessage = error.localizedDescription
                 }
-                installingPackage = nil
                 await store.refreshHost()
+                installingPackage = nil
             }
             return
         }

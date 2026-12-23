@@ -128,16 +128,16 @@ struct RuntimeView: View {
                 }
             }
         }
-        .navigationTitle("Android runtime")
+        .navigationTitle("Extension runtime")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard report == nil else { return }
             let url = store.extensionStore.packageURL(for: item)
+            let sourceClass = item.sourceClasses.first
             do {
-                report = try AndroidRuntime.inspect(
-                    packageURL: url,
-                    sourceClass: item.sourceClasses.first
-                )
+                report = try await Task.detached(priority: .userInitiated) {
+                    try AndroidRuntime.inspect(packageURL: url, sourceClass: sourceClass)
+                }.value
             } catch {
                 errorMessage = error.localizedDescription
             }

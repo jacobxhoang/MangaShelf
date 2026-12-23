@@ -605,7 +605,7 @@ final class AppStore {
         }
         updateTotal = jobs.count
 
-        let found = await withTaskGroup(of: (String, [Chapter], Chapter?, Int, Int?).self) { group in
+        let found = await withTaskGroup(of: (String, [Chapter]?, Chapter?, Int?, Int?).self) { group in
             var next = 0
             let width = ExtensionRuntime.workerCount
 
@@ -615,7 +615,7 @@ final class AppStore {
                 group.addTask { await Self.inspect(job) }
             }
 
-            var results: [(String, [Chapter], Chapter?, Int, Int?)] = []
+            var results: [(String, [Chapter]?, Chapter?, Int?, Int?)] = []
             for await result in group {
                 self.updateProgress += 1
                 results.append(result)
@@ -631,6 +631,8 @@ final class AppStore {
 
         for (id, fresh, newest, unread, total) in found {
             guard let index = library.firstIndex(where: { $0.id == id }) else { continue }
+            // A check that failed says nothing about the title: what was known stays.
+            guard let fresh else { continue }
 
             if let newest {
                 library[index].knownChapterNumber = newest.number
@@ -640,11 +642,12 @@ final class AppStore {
                 )
             }
 
-            library[index].unreadCount = unread
+            if let unread { library[index].unreadCount = unread }
             if let total { library[index].chapterCount = total }
 
             // Newest first, whoever's list order the source used, and never unbounded.
-            updates[id] = Array(fresh.sorted { $0.number > $1.number }.prefix(100))
+            let list = Array(fresh.sorted { $0.number > $1.number }.prefix(100))
+            updates[id] = list.isEmpty ? nil : list
 
             // A title set to download its new chapters gets them now, the way Mihon's
             // library does.
@@ -673,12 +676,13 @@ final class AppStore {
     }
 
     /// Asks the source once and answers with what is new, the newest chapter of all, how
-    /// many chapters are still unread, and how many the title has in all.
+    /// many chapters are still unread, and how many the title has in all. A failed check
+    /// answers nil for all of them so what was known about the title is left alone.
     private nonisolated static func inspect(
         _ job: UpdateJob
-    ) async -> (String, [Chapter], Chapter?, Int, Int?) {
+    ) async -> (String, [Chapter]?, Chapter?, Int?, Int?) {
         guard let list = try? await job.source.chapters(for: job.manga) else {
-            return (job.id, [], nil, 0, nil)
+            return (job.id, nil, nil, nil, nil)
         }
         if !list.isEmpty {
             job.cache.update(mangaID: job.id, chapters: list)
@@ -840,7 +844,9 @@ final class AppStore {
         )
 
         if clamped >= total - 1 {
-            readChapters.insert(chapter.id)
+            if readChapters.insert(chapter.id).inserted {
+                adjustUnreadCount(for: manga.id, by: -1)
+            }
             settleUpdate(for: chapter, mangaID: manga.id)
         }
 
@@ -848,26 +854,53 @@ final class AppStore {
     }
 
     func markRead(_ chapter: Chapter, manga: Manga) {
-        readChapters.insert(chapter.id)
+        if readChapters.insert(chapter.id).inserted {
+            adjustUnreadCount(for: manga.id, by: -1)
+        }
         settleUpdate(for: chapter, mangaID: manga.id)
         save()
+    }
+
+    /// Keeps the count the library list and its unread filter show in step as chapters are
+    /// marked read or unread, without asking the source again.
+    private func adjustUnreadCount(for mangaID: String, by delta: Int) {
+        guard let index = library.firstIndex(where: { $0.manga.id == mangaID }),
+              let unread = library[index].unreadCount
+        else { return }
+        var updated = max(unread + delta, 0)
+        if let count = library[index].chapterCount {
+            updated = min(updated, count)
+        }
+        guard updated != unread else { return }
+        library[index].unreadCount = updated
     }
 
     /// Every chapter of a title at once, as Mihon's "Mark all as read" does.
     func markAllRead(_ chapters: [Chapter], manga: Manga) {
         guard !chapters.isEmpty else { return }
-        for chapter in chapters { readChapters.insert(chapter.id) }
+        var newlyRead = 0
+        for chapter in chapters {
+            if readChapters.insert(chapter.id).inserted { newlyRead += 1 }
+            settleUpdate(for: chapter, mangaID: manga.id)
+        }
+        if newlyRead > 0 { adjustUnreadCount(for: manga.id, by: -newlyRead) }
         save()
     }
 
     func markUnread(_ chapter: Chapter) {
-        readChapters.remove(chapter.id)
+        guard readChapters.remove(chapter.id) != nil else { return }
+        adjustUnreadCount(for: chapter.mangaID, by: 1)
         save()
     }
 
     func resetProgress() {
         progress.removeAll()
         readChapters.removeAll()
+        for index in library.indices {
+            if let count = library[index].chapterCount {
+                library[index].unreadCount = count
+            }
+        }
         save()
     }
 
