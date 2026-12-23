@@ -363,6 +363,34 @@ final class VirtualMachine {
                 calls: callCount
             )
         }
+        // A class in the package can inherit the method from a library class the
+        // runtime models — an extension's serializer under JsonTransformingSerializer,
+        // say: walk out of the file to the stand-in that answers it.
+        var superName = dex.classNamed(className)?.superName
+        var checked = Set<String>()
+        while let current = superName, checked.insert(current).inserted {
+            if let native = natives["\(current).\(name)\(descriptor)"] {
+                let value = try native(self, words)
+                return Outcome(
+                    value: value,
+                    text: describe(value),
+                    instructions: instructionCount - before,
+                    calls: callCount
+                )
+            }
+            for supertype in Self.librarySupertypes[current] ?? [] {
+                if let native = natives["\(supertype).\(name)\(descriptor)"] {
+                    let value = try native(self, words)
+                    return Outcome(
+                        value: value,
+                        text: describe(value),
+                        instructions: instructionCount - before,
+                        calls: callCount
+                    )
+                }
+            }
+            superName = dex.classNamed(current)?.superName
+        }
         throw InterpreterError.missingMethod("\(className).\(name)\(descriptor)")
     }
 
@@ -804,6 +832,13 @@ final class VirtualMachine {
         "kotlinx.serialization.json.JsonNull": ["kotlinx.serialization.json.JsonPrimitive"],
         "kotlinx.serialization.json.JsonObjectEntry": ["java.util.Map$Entry"],
         "kotlinx.serialization.json.Json": ["kotlinx.serialization.StringFormat"],
+        "kotlinx.serialization.KSerializer": [
+            "kotlinx.serialization.SerializationStrategy",
+            "kotlinx.serialization.DeserializationStrategy",
+        ],
+        "kotlinx.serialization.SerializationStrategy": [],
+        "kotlinx.serialization.DeserializationStrategy": [],
+        "kotlinx.serialization.json.JsonTransformingSerializer": ["kotlinx.serialization.KSerializer"],
         "kotlinx.serialization.json.Json$Default": ["kotlinx.serialization.json.Json"],
         "kotlinx.serialization.json.JsonImpl": ["kotlinx.serialization.json.Json"],
         "java.util.ArrayList": ["java.util.List", "java.util.Collection", "java.lang.Iterable", "java.io.Serializable"],

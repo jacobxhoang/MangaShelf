@@ -1985,6 +1985,63 @@ extension VirtualMachine {
         register("android.util.Log.getStackTraceString(Ljava/lang/Throwable;)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(vm.stringValue(of: vm.handle(args, 0))))
         }
+        // android.util.Base64: extensions decode a site's pictures, tokens and scripts with it.
+        register("android.util.Base64.decode(Ljava/lang/String;I)[B") { vm, args in
+            var text = vm.text(args, 0).filter { !$0.isWhitespace }
+            let flags = Int(vm.int(args, 1))
+            if flags & 8 != 0 {
+                text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            }
+            let padding = (4 - text.count % 4) % 4
+            if padding > 0 { text += String(repeating: "=", count: padding) }
+            guard let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters) else {
+                throw InterpreterError.javaException("IllegalArgumentException: bad base-64")
+            }
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[B", words: data.map { UInt32($0) }))))
+        }
+        register("android.util.Base64.decode([BI)[B") { vm, args in
+            var data = Data()
+            if case .array(let array)? = vm.object(at: vm.handle(args, 0)) {
+                data = Data(array.words.map { UInt8(truncatingIfNeeded: $0) })
+            }
+            var text = String(decoding: data, as: UTF8.self).filter { !$0.isWhitespace }
+            let flags = Int(vm.int(args, 1))
+            if flags & 8 != 0 {
+                text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            }
+            let padding = (4 - text.count % 4) % 4
+            if padding > 0 { text += String(repeating: "=", count: padding) }
+            guard let decoded = Data(base64Encoded: text, options: .ignoreUnknownCharacters) else {
+                throw InterpreterError.javaException("IllegalArgumentException: bad base-64")
+            }
+            return .object(vm.allocate(.array(HeapArray(typeDescriptor: "[B", words: decoded.map { UInt32($0) }))))
+        }
+        register("android.util.Base64.encodeToString([BI)Ljava/lang/String;") { vm, args in
+            var data = Data()
+            if case .array(let array)? = vm.object(at: vm.handle(args, 0)) {
+                data = Data(array.words.map { UInt8(truncatingIfNeeded: $0) })
+            }
+            let flags = Int(vm.int(args, 1))
+            var text = data.base64EncodedString()
+            if flags & 8 != 0 {
+                text = text.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            }
+            if flags & 1 != 0 {
+                while text.hasSuffix("=") { text.removeLast() }
+            }
+            // Android's default wraps lines at 76 characters; NO_WRAP (2) and CRLF (4) say not to.
+            if flags & 6 == 0, text.count > 76 {
+                var wrapped: [String] = []
+                var start = text.startIndex
+                while start < text.endIndex {
+                    let end = text.index(start, offsetBy: 76, limitedBy: text.endIndex) ?? text.endIndex
+                    wrapped.append(String(text[start..<end]))
+                    start = end
+                }
+                text = wrapped.joined(separator: "\n")
+            }
+            return .object(vm.stringHandle(text))
+        }
         // javax.crypto.spec.OAEPParameterSpec: the padding a digest is signed with.
         register("javax.crypto.spec.OAEPParameterSpec.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/security/spec/AlgorithmParameterSpec;Ljavax/crypto/spec/PSource;)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("OAEPParameterSpec.<init>") }
@@ -3381,6 +3438,30 @@ extension VirtualMachine {
                 let per = old.wordsPerElement
                 var words = Array(old.words.prefix(length * per))
                 words += [UInt32](repeating: 0, count: length * per - words.count)
+                return .object(vm.allocate(.array(HeapArray(typeDescriptor: old.typeDescriptor, words: words))))
+            }
+        }
+        // kotlin.collections.ArraysKt: the copies and slices the generated sources make.
+        for type in ["[Ljava/lang/Object;", "[Ljava/lang/String;", "[Ljava/lang/Class;", "[I", "[J", "[B", "[C", "[S", "[Z", "[F", "[D"] {
+            register("kotlin.collections.ArraysKt.copyOf(\(type)I)\(type)") { vm, args in
+                guard case .array(let old)? = vm.object(at: vm.handle(args, 0)) else {
+                    throw InterpreterError.nullReference("ArraysKt.copyOf")
+                }
+                let length = max(Int(vm.int(args, 1)), 0)
+                let per = old.wordsPerElement
+                var words = Array(old.words.prefix(length * per))
+                words += [UInt32](repeating: 0, count: length * per - words.count)
+                return .object(vm.allocate(.array(HeapArray(typeDescriptor: old.typeDescriptor, words: words))))
+            }
+            register("kotlin.collections.ArraysKt.copyOfRange(\(type)II)\(type)") { vm, args in
+                guard case .array(let old)? = vm.object(at: vm.handle(args, 0)) else {
+                    throw InterpreterError.nullReference("ArraysKt.copyOfRange")
+                }
+                let count = old.count
+                let from = min(max(Int(vm.int(args, 1)), 0), count)
+                let to = min(max(Int(vm.int(args, 2)), from), count)
+                let per = old.wordsPerElement
+                let words = Array(old.words[(from * per)..<(to * per)])
                 return .object(vm.allocate(.array(HeapArray(typeDescriptor: old.typeDescriptor, words: words))))
             }
         }

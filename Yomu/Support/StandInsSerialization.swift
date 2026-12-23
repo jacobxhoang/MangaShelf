@@ -1886,6 +1886,58 @@ extension VirtualMachine {
         register("\(builtins).serializer(Lkotlin/reflect/KType;)Lkotlinx/serialization/KSerializer;") { vm, _ in
             .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
         }
+
+        // JsonTransformingSerializer: a serializer an extension writes to reshape the
+        // JSON before, or after, the serializer it wraps reads it.
+        let transforming = "kotlinx.serialization.json.JsonTransformingSerializer"
+        register("\(transforming).<init>(Lkotlinx/serialization/KSerializer;)V") { vm, args in
+            let handle = vm.handle(args, 0)
+            guard handle != 0 else { throw InterpreterError.nullReference("JsonTransformingSerializer.<init>") }
+            vm.foreign[handle] = NativeSerializerBox(first: vm.handle(args, 1))
+            return .void
+        }
+        register("\(transforming).getDescriptor()Lkotlinx/serialization/descriptors/SerialDescriptor;") { vm, args in
+            let inner = vm.payload(at: vm.handle(args, 0), as: NativeSerializerBox.self)?.first ?? 0
+            guard inner != 0 else { return .object(0) }
+            return (try? vm.call(
+                method: "getDescriptor",
+                descriptor: "()Lkotlinx/serialization/descriptors/SerialDescriptor;",
+                on: inner
+            ))?.value ?? .object(0)
+        }
+        register("\(transforming).deserialize(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;") { vm, args in
+            let receiver = vm.handle(args, 0)
+            let inner = vm.payload(at: receiver, as: NativeSerializerBox.self)?.first ?? 0
+            let decoder = try vm.jsonDecoder(args, 1, "JsonTransformingSerializer.deserialize")
+            var element = decoder.element
+            // The extension's own class reshapes the element; when it leaves
+            // transformDeserialize alone, the element goes on to the wrapped serializer as it is.
+            if let outcome = try? vm.call(
+                method: "transformDeserialize",
+                descriptor: "(Lkotlinx/serialization/json/JsonElement;)Lkotlinx/serialization/json/JsonElement;",
+                on: receiver,
+                arguments: [.object(element)]
+            ), case .object(let transformed) = outcome.value, transformed != 0 {
+                element = transformed
+            }
+            return try vm.decodeSerializable(inner, element: element)
+        }
+        register("\(transforming).serialize(Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V") { vm, args in
+            let receiver = vm.handle(args, 0)
+            let inner = vm.payload(at: receiver, as: NativeSerializerBox.self)?.first ?? 0
+            let encoder = try vm.jsonEncoder(args, 1, "JsonTransformingSerializer.serialize")
+            var element = try vm.encodeSerializable(inner, value: vm.handle(args, 2))
+            if let outcome = try? vm.call(
+                method: "transformSerialize",
+                descriptor: "(Lkotlinx/serialization/json/JsonElement;)Lkotlinx/serialization/json/JsonElement;",
+                on: receiver,
+                arguments: [.object(element)]
+            ), case .object(let transformed) = outcome.value, transformed != 0 {
+                element = transformed
+            }
+            encoder.value = element
+            return .void
+        }
     }
 
     private func installDescriptorStandIns() {
