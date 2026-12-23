@@ -132,7 +132,20 @@ final class RuntimeSource: MangaSource {
                 on: source,
                 arguments: [.object(chapterHandle), .object(0)]
             )
-            return Self.pages(from: outcome, vm: vm, chapterID: chapter.id)
+            let base = (try? vm.call(
+                method: "getBaseUrl",
+                descriptor: "()Ljava/lang/String;",
+                on: source
+            )).flatMap { outcome -> String? in
+                if case .object(let handle) = outcome.value { return vm.string(at: handle) }
+                return nil
+            }
+            return Self.pages(
+                from: outcome,
+                vm: vm,
+                chapterID: chapter.id,
+                baseURL: base
+            )
         }
     }
 
@@ -343,7 +356,7 @@ final class RuntimeSource: MangaSource {
 
         var genres: [String] = []
         if let genreItems = vm.elements(of: value.genres) {
-            genres = genreItems.compactMap { vm.string(at: $0) }
+            genres = Manga.tags(genreItems.compactMap { vm.string(at: $0) })
         }
 
         var manga = Manga(
@@ -418,7 +431,8 @@ final class RuntimeSource: MangaSource {
     private static func pages(
         from outcome: VirtualMachine.Outcome,
         vm: VirtualMachine,
-        chapterID: String
+        chapterID: String,
+        baseURL: String?
     ) -> [PageRef] {
         guard case .object(let handle) = outcome.value,
               let items = vm.elements(of: handle)
@@ -427,8 +441,40 @@ final class RuntimeSource: MangaSource {
         return items.enumerated().compactMap { index, item in
             guard let value = vm.payload(at: item, as: NativePage.self) else { return nil }
             let address = vm.string(at: value.imageUrl) ?? vm.string(at: value.url) ?? ""
-            guard let url = URL(string: address) else { return nil }
+            guard let url = pageURL(address, pageURL: vm.string(at: value.url), baseURL: baseURL)
+            else { return nil }
             return PageRef(id: "\(chapterID)|\(index)", index: Int(value.index), kind: .remote(url))
         }
+    }
+
+    /// Where a page is read from. An extension may hand over a path rather than a whole
+    /// address — MangaDex does — and Mihon resolves it against the source's base URL; the page's
+    /// own url is asked first, since a source whose images come from another host (a CDN, an
+    /// at-home server) names that host there.
+    private static func pageURL(_ address: String, pageURL: String?, baseURL: String?) -> URL? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let url = URL(string: trimmed), url.scheme != nil {
+            return url
+        }
+
+        // The first whole address the page's own url carries: an at-home server names itself
+        // before the chapter's address, separated from it.
+        for piece in (pageURL ?? "").components(separatedBy: ",") {
+            let candidate = piece.trimmingCharacters(in: .whitespaces)
+            guard let url = URL(string: candidate), url.scheme != nil, let host = url.host else { continue }
+            if let resolved = URL(string: "\(url.scheme ?? "https")://\(host)\(trimmed)") {
+                return resolved
+            }
+        }
+
+        if let baseURL,
+           let base = URL(string: baseURL),
+           let resolved = URL(string: trimmed, relativeTo: base) {
+            return resolved.absoluteURL
+        }
+
+        return URL(string: trimmed)
     }
 }

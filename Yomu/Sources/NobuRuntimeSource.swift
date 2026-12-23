@@ -336,7 +336,7 @@ final class NobuRuntimeSource: MangaSource {
             author: Manga.plainNames(entry.author ?? ""),
             artist: Manga.plainNames(entry.artist ?? ""),
             summary: entry.description ?? "",
-            genres: entry.genres,
+            genres: Manga.tags(entry.genres),
             status: status,
             coverSeed: abs(entry.url.hashValue % 1000)
         )

@@ -679,6 +679,21 @@ final class VirtualMachine {
     func stringValue(of handle: UInt32) -> String {
         guard handle != 0 else { return "null" }
         if let text = string(at: handle) { return text }
+        // A boxed number or a decimal answers as the number it holds, the way Java prints one.
+        if let box = payload(at: handle, as: NativeBox.self), let object = object(at: handle) {
+            switch runtimeClassName(of: object) {
+            case "java.lang.Double":
+                return String(Double(bitPattern: UInt64(box.bits)))
+            case "java.lang.Float":
+                return String(Float(bitPattern: box.bits))
+            case "java.lang.Long":
+                return String(Int64(bitPattern: UInt64(box.bits)))
+            case "java.lang.Character":
+                return Unicode.Scalar(box.bits).map(String.init) ?? ""
+            default:
+                return String(Int32(bitPattern: box.bits))
+            }
+        }
         guard case .instance? = object(at: handle), !stringifying.contains(handle) else {
             return describe(.object(handle))
         }

@@ -9,6 +9,14 @@
 import Foundation
 
 /// What a request without a User-Agent of its own is sent as.
+///
+/// An app agent rather than a browser one: a site's HTML reads fine as either, but the APIs
+/// extensions talk to answer a browser user agent with a browser check (MangaDex's edge
+/// challenge, for one) instead of JSON. The web views keep the browser agent — that is what a
+/// challenge expects — and the pages they open do the browser work.
+let defaultUserAgent = "Yomu/1.3 (Mihon extension host)"
+
+/// The browser user agent a web view wears, for the sites that check for one.
 let browserUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
 // MARK: - Payloads
@@ -1899,6 +1907,9 @@ extension VirtualMachine {
 
         guard let result else {
             throw InterpreterError.javaException("IOException: the request did not complete")
+        }
+        if ProcessInfo.processInfo.environment["YOMU_HTTP_TRACE"] != nil {
+            print("[http] \(result.code) \(result.body.count) bytes <- \(request.url.string)")
         }
         // A redirect leaves the request that was answered standing at the
         // address it was answered from, the way OkHttp reports it.

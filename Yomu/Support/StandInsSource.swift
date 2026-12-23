@@ -606,6 +606,11 @@ extension VirtualMachine {
         register("\(owner)$TriState.getState()Ljava/lang/Object;") { vm, args in
             .object(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.state ?? 0)
         }
+        for filter in ["TriState", "Select", "Sort", "Header", "Separator"] {
+            register("\(owner)$\(filter).getName()Ljava/lang/String;") { vm, args in
+                .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeFilter.self)?.name ?? ""))
+            }
+        }
 
         register("\(owner)$Select.<init>(Ljava/lang/String;[Ljava/lang/Object;I)V") { vm, args in
             let filter = NativeFilter(name: vm.text(args, 1))

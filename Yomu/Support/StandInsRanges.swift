@@ -333,5 +333,19 @@ extension VirtualMachine {
             }
             return .int(Int32.random(in: range.first...range.last))
         }
+        register("kotlin.ranges.RangesKt.random(Lkotlin/ranges/CharRange;Lkotlin/random/Random;)C") { vm, args in
+            let range = try vm.range(args, 0, "RangesKt.random")
+            guard range.first <= range.last else {
+                throw InterpreterError.javaException("IllegalArgumentException: Cannot get random in empty range")
+            }
+            return .int(Int32.random(in: range.first...range.last))
+        }
+        register("kotlin.ranges.RangesKt.random(Lkotlin/ranges/LongRange;Lkotlin/random/Random;)J") { vm, args in
+            let range = try vm.range(args, 0, "RangesKt.random")
+            guard range.first <= range.last else {
+                throw InterpreterError.javaException("IllegalArgumentException: Cannot get random in empty range")
+            }
+            return .long(Int64.random(in: Int64(range.first)...Int64(range.last)))
+        }
     }
 }

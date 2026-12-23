@@ -306,6 +306,23 @@ final class NativeLocale {
     }
 }
 
+/// The names a locale answers with: "English", "Japanese (Japan)" — what an extension shows
+/// when it lists the languages it has.
+enum LocaleNames {
+    static func displayName(of locale: NativeLocale) -> String {
+        let language = Locale(identifier: locale.tag).localizedString(forLanguageCode: locale.language)
+            ?? locale.language
+        let name = language.isEmpty
+            ? locale.tag
+            : language.prefix(1).uppercased() + language.dropFirst()
+
+        guard !locale.country.isEmpty else { return name }
+        let region = Locale(identifier: locale.tag).localizedString(forRegionCode: locale.country)
+            ?? locale.country
+        return "\(name) (\(region))"
+    }
+}
+
 /// A Locale.Builder: the language and region a locale is put together from.
 final class NativeLocaleBuilder {
     var language = ""
@@ -315,6 +332,136 @@ final class NativeLocaleBuilder {
     var localeTag: String {
         if !tag.isEmpty { return tag }
         return [language, region].filter { !$0.isEmpty }.joined(separator: "-")
+    }
+}
+
+/// Java's `String.format`, as extensions use it: the conversion is given a value and writes it
+/// as Java would. Kept apart from the machine so the formatting can be checked on its own.
+enum JavaFormat {
+    struct Argument {
+        var text: String = ""
+        var number: Int64 = 0
+        var real: Double = 0
+        var flag: Bool = false
+    }
+
+    static func format(
+        _ pattern: String,
+        count: Int,
+        argument: (Int) -> Argument
+    ) -> String {
+        var out = ""
+        var next = 0
+        var index = pattern.startIndex
+
+        func value() -> Argument {
+            defer { next += 1 }
+            return argument(next)
+        }
+
+        while index < pattern.endIndex {
+            guard pattern[index] == "%" else {
+                out.append(pattern[index])
+                index = pattern.index(after: index)
+                continue
+            }
+
+            var cursor = pattern.index(after: index)
+            guard cursor < pattern.endIndex else {
+                out.append("%")
+                break
+            }
+
+            var flags = ""
+            while cursor < pattern.endIndex, "-+ 0,#(".contains(pattern[cursor]) {
+                flags.append(pattern[cursor])
+                cursor = pattern.index(after: cursor)
+            }
+            var width = ""
+            while cursor < pattern.endIndex, pattern[cursor].isNumber {
+                width.append(pattern[cursor])
+                cursor = pattern.index(after: cursor)
+            }
+            var precision: Int?
+            if cursor < pattern.endIndex, pattern[cursor] == "." {
+                cursor = pattern.index(after: cursor)
+                var digits = ""
+                while cursor < pattern.endIndex, pattern[cursor].isNumber {
+                    digits.append(pattern[cursor])
+                    cursor = pattern.index(after: cursor)
+                }
+                precision = Int(digits)
+            }
+            guard cursor < pattern.endIndex else {
+                out += pattern[index...]
+                break
+            }
+            let conversion = pattern[cursor]
+            index = pattern.index(after: cursor)
+
+            var piece: String
+            var numeric = false
+            switch conversion {
+            case "%":
+                out.append("%")
+                continue
+            case "n":
+                out.append("\n")
+                continue
+            case "s", "S":
+                piece = value().text
+                if conversion == "S" { piece = piece.uppercased() }
+            case "d", "o", "x", "X":
+                let number = value().number
+                numeric = true
+                switch conversion {
+                case "o": piece = String(number, radix: 8)
+                case "x": piece = String(number, radix: 16)
+                case "X": piece = String(number, radix: 16).uppercased()
+                default: piece = String(number)
+                }
+                if number >= 0, flags.contains("+") { piece = "+" + piece }
+            case "f", "e", "E", "g", "G":
+                let real = value().real
+                numeric = true
+                let digits = precision ?? 6
+                switch conversion {
+                case "e", "E":
+                    piece = String(format: "%.\(digits)e", real)
+                    if conversion == "E" { piece = piece.uppercased() }
+                case "g", "G":
+                    piece = String(format: "%.\(digits)g", real)
+                    if conversion == "G" { piece = piece.uppercased() }
+                default:
+                    piece = String(format: "%.\(digits)f", real)
+                }
+            case "b", "B":
+                let flag = value().flag
+                piece = flag ? "true" : "false"
+                if conversion == "B" { piece = piece.uppercased() }
+            case "c", "C":
+                let scalar = Unicode.Scalar(UInt32(truncatingIfNeeded: value().number)) ?? " "
+                piece = String(scalar)
+                if conversion == "C" { piece = piece.uppercased() }
+            default:
+                // An unknown conversion stands as it was written.
+                piece = "%" + flags + width + String(conversion)
+            }
+
+            if let size = Int(width), piece.count < size {
+                let padding = size - piece.count
+                if flags.contains("0"), numeric {
+                    // Zero padding goes inside the sign, as Java writes it.
+                    let sign = piece.hasPrefix("-") || piece.hasPrefix("+") ? String(piece.removeFirst()) : ""
+                    piece = sign + String(repeating: "0", count: padding) + piece
+                } else {
+                    let pad = String(repeating: " ", count: padding)
+                    piece = flags.contains("-") ? piece + pad : pad + piece
+                }
+            }
+            out += piece
+        }
+        return out
     }
 }
 
@@ -363,6 +510,26 @@ extension VirtualMachine {
 
     func text(_ arguments: [UInt32], _ index: Int) -> String {
         string(at: handle(arguments, index)) ?? ""
+    }
+
+    /// Java's `String.format`: the conversions extensions use to build a URL or a label —
+    /// `%s`, `%d`, `%f` with its precision and width — with `%%` and `%n` as literals.
+    func formatted(_ pattern: String, items: [UInt32]) -> String {
+        JavaFormat.format(pattern, count: items.count) { index in
+            let handle = items.indices.contains(index) ? items[index] : 0
+            return JavaFormat.Argument(
+                text: stringValue(of: handle),
+                number: primitiveLong(handle),
+                real: primitiveDouble(handle),
+                flag: primitiveBooleanish(handle) ?? (handle != 0)
+            )
+        }
+    }
+
+    /// A boxed boolean's value, when the object is one: `%b` reads any object as "true".
+    private func primitiveBooleanish(_ handle: UInt32) -> Bool? {
+        guard let box = payload(at: handle, as: NativeBox.self) else { return nil }
+        return box.bits != 0
     }
 
     func list(_ arguments: [UInt32], _ index: Int, _ name: String) throws -> NativeList {
@@ -576,10 +743,24 @@ extension VirtualMachine {
             .object(vm.stringHandle(vm.text(args, 0) + vm.text(args, 1)))
         }
         register("java.lang.String.format(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
-            .object(vm.stringHandle(vm.text(args, 1)))
+            let pattern = vm.text(args, 1)
+            let items: [UInt32]
+            if case .array(let array)? = vm.object(at: vm.handle(args, 2)) {
+                items = array.words
+            } else {
+                items = []
+            }
+            return .object(vm.stringHandle(vm.formatted(pattern, items: items)))
         }
         register("java.lang.String.format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;") { vm, args in
-            .object(vm.stringHandle(vm.text(args, 0)))
+            let pattern = vm.text(args, 0)
+            let items: [UInt32]
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                items = array.words
+            } else {
+                items = []
+            }
+            return .object(vm.stringHandle(vm.formatted(pattern, items: items)))
         }
         register("java.lang.String.valueOf(I)Ljava/lang/String;") { vm, args in
             .object(vm.stringHandle(String(vm.int(args, 0))))
@@ -2238,6 +2419,17 @@ extension VirtualMachine {
         register("kotlin.collections.CollectionsKt.buildSet(Ljava/util/List;)Ljava/util/Set;") { vm, args in
             .object(vm.handle(args, 0))
         }
+        // The set builder the compiler makes for `buildSet { }`, under the name the JVM gives
+        // it: a set whose items are added through the collection helpers.
+        register("kotlin.collections.SetsKt.createSetBuilder()Ljava/util/Set;") { vm, _ in
+            .object(vm.listHandle([], className: "kotlin.collections.SetBuilder"))
+        }
+        register("kotlin.collections.SetsKt.createSetBuilder(I)Ljava/util/Set;") { vm, _ in
+            .object(vm.listHandle([], className: "kotlin.collections.SetBuilder"))
+        }
+        register("kotlin.collections.SetsKt.build(Ljava/util/Set;)Ljava/util/Set;") { vm, args in
+            .object(vm.handle(args, 0))
+        }
         register("kotlin.collections.CollectionsKt.createMapBuilder(I)Ljava/util/Map;") { vm, _ in
             .object(vm.allocateForeign("kotlin.collections.MapBuilder", NativeMap()))
         }
@@ -2396,6 +2588,50 @@ extension VirtualMachine {
         register("java.util.concurrent.locks.Condition.await()V") { _, _ in .void }
         register("java.util.concurrent.locks.Condition.signal()V") { _, _ in .void }
         register("java.util.concurrent.locks.Condition.signalAll()V") { _, _ in .void }
+
+        // A read-write lock: one call runs at a time here, so its read and write sides both
+        // hand out a lock that simply lets the caller in.
+        for constructor in [
+            "java.util.concurrent.locks.ReentrantReadWriteLock.<init>()V",
+            "java.util.concurrent.locks.ReentrantReadWriteLock.<init>(Z)V",
+        ] {
+            register(constructor) { vm, args in
+                guard vm.handle(args, 0) != 0 else {
+                    throw InterpreterError.nullReference("ReentrantReadWriteLock.<init>")
+                }
+                vm.foreign[vm.handle(args, 0)] = NSNull()
+                return .void
+            }
+        }
+        for lockType in [
+            "Ljava/util/concurrent/locks/Lock;",
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock$ReadLock;",
+            "Ljava/util/concurrent/locks/ReentrantReadWriteLock$WriteLock;",
+        ] {
+            register("java.util.concurrent.locks.ReentrantReadWriteLock.readLock()\(lockType)") { vm, _ in
+                .object(vm.allocateForeign(
+                    "java.util.concurrent.locks.ReentrantReadWriteLock$ReadLock",
+                    NSNull()
+                ))
+            }
+            register("java.util.concurrent.locks.ReentrantReadWriteLock.writeLock()\(lockType)") { vm, _ in
+                .object(vm.allocateForeign(
+                    "java.util.concurrent.locks.ReentrantReadWriteLock$WriteLock",
+                    NSNull()
+                ))
+            }
+        }
+        for side in ["ReadLock", "WriteLock"] {
+            let owner = "java.util.concurrent.locks.ReentrantReadWriteLock$\(side)"
+            register("\(owner).lock()V") { _, _ in .void }
+            register("\(owner).unlock()V") { _, _ in .void }
+            register("\(owner).lockInterruptibly()V") { _, _ in .void }
+            register("\(owner).tryLock()Z") { _, _ in .int(1) }
+            register("\(owner).tryLock(JLjava/util/concurrent/TimeUnit;)Z") { _, _ in .int(1) }
+            register("\(owner).newCondition()Ljava/util/concurrent/locks/Condition;") { vm, _ in
+                .object(vm.allocateForeign("java.util.concurrent.locks.Condition", NSNull()))
+            }
+        }
 
         // kotlin.comparisons
         register("kotlin.comparisons.ComparisonsKt.compareValues(Ljava/lang/Comparable;Ljava/lang/Comparable;)I") { vm, args in
@@ -2658,6 +2894,15 @@ extension VirtualMachine {
         register("kotlin.coroutines.jvm.internal.Boxing.boxFloat(F)Ljava/lang/Float;") { vm, args in
             .object(vm.allocateForeign("java.lang.Float", NativeBox(vm.handle(args, 0))))
         }
+        register("kotlin.coroutines.jvm.internal.Boxing.boxChar(C)Ljava/lang/Character;") { vm, args in
+            .object(vm.allocateForeign("java.lang.Character", NativeBox(vm.handle(args, 0))))
+        }
+        register("kotlin.coroutines.jvm.internal.Boxing.boxByte(B)Ljava/lang/Byte;") { vm, args in
+            .object(vm.allocateForeign("java.lang.Byte", NativeBox(vm.handle(args, 0))))
+        }
+        register("kotlin.coroutines.jvm.internal.Boxing.boxShort(S)Ljava/lang/Short;") { vm, args in
+            .object(vm.allocateForeign("java.lang.Short", NativeBox(vm.handle(args, 0))))
+        }
 
         // kotlin.time
         register("android.os.SystemClock.elapsedRealtime()J") { _, _ in            .long(Int64(ProcessInfo.processInfo.systemUptime * 1000))
@@ -2712,6 +2957,14 @@ extension VirtualMachine {
         register("kotlin.text.CharsKt.titlecase(CLjava/util/Locale;)Ljava/lang/String;") { vm, args in
             let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
             return .object(vm.stringHandle(String(scalar).uppercased()))
+        }
+        register("kotlin.text.CharsKt.uppercase(CLjava/util/Locale;)Ljava/lang/String;") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            return .object(vm.stringHandle(String(scalar).uppercased()))
+        }
+        register("kotlin.text.CharsKt.lowercase(CLjava/util/Locale;)Ljava/lang/String;") { vm, args in
+            let scalar = Unicode.Scalar(vm.handle(args, 0)) ?? " "
+            return .object(vm.stringHandle(String(scalar).lowercased()))
         }
         register("kotlin.collections.CollectionsKt.sorted(Ljava/lang/Iterable;)Ljava/util/List;") { vm, args in
             let list = try vm.list(args, 0, "sorted")
@@ -3823,6 +4076,17 @@ extension VirtualMachine {
         register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.elapsedNow-UwyO8pc(J)J") { vm, args in
             .long(Int64(DispatchTime.now().uptimeNanoseconds) &- vm.long(args, 0))
         }
+        // A value time mark boxed as an object, for the code that keeps one in a field: the
+        // reading travels inside the box.
+        register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.box-impl(J)Lkotlin/time/TimeSource$Monotonic$ValueTimeMark;") { vm, args in
+            .object(vm.allocateForeign(
+                "kotlin.time.TimeSource$Monotonic$ValueTimeMark",
+                NativeBox(UInt32(truncatingIfNeeded: vm.long(args, 0)))
+            ))
+        }
+        register("kotlin.time.TimeSource$Monotonic$ValueTimeMark.unbox-impl(Lkotlin/time/TimeSource$Monotonic$ValueTimeMark;)J") { vm, args in
+            .long(Int64(vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0))
+        }
 
         // android.net.Uri: the encoding an extension asks for its queries.
         register("android.net.Uri.encode(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
@@ -4520,6 +4784,25 @@ extension VirtualMachine {
             }
             let language = Locale(identifier: locale.tag).localizedString(forLanguageCode: locale.language) ?? locale.language
             return .object(vm.stringHandle(language.prefix(1).uppercased() + language.dropFirst()))
+        }
+        register("java.util.Locale.getDisplayName(Ljava/util/Locale;)Ljava/lang/String;") { vm, args in
+            guard let locale = vm.payload(at: vm.handle(args, 0), as: NativeLocale.self) else {
+                return .object(vm.stringHandle(""))
+            }
+            return .object(vm.stringHandle(LocaleNames.displayName(of: locale)))
+        }
+        register("java.util.Locale.getDisplayName()Ljava/lang/String;") { vm, args in
+            guard let locale = vm.payload(at: vm.handle(args, 0), as: NativeLocale.self) else {
+                return .object(vm.stringHandle(""))
+            }
+            return .object(vm.stringHandle(LocaleNames.displayName(of: locale)))
+        }
+        register("java.util.Locale.getDisplayCountry(Ljava/util/Locale;)Ljava/lang/String;") { vm, args in
+            guard let locale = vm.payload(at: vm.handle(args, 0), as: NativeLocale.self),
+                  !locale.country.isEmpty
+            else { return .object(vm.stringHandle("")) }
+            let region = Locale(identifier: locale.tag).localizedString(forRegionCode: locale.country) ?? locale.country
+            return .object(vm.stringHandle(region))
         }
         register("java.util.Locale$Companion.getDefault()Ljava/util/Locale;") { vm, _ in
             .object(vm.allocateForeign("java.util.Locale", NativeLocale("en")))

@@ -1887,6 +1887,42 @@ extension VirtualMachine {
             .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
         }
 
+        // `serializer<String>()` and the rest: a reified lookup hands its class (or that class's
+        // companion object) over, and the answer is that type's own serializer instance.
+        let byClass: [String: String] = [
+            "kotlin.String": stringType,
+            "kotlin.jvm.internal.StringCompanionObject": stringType,
+            "kotlin.Int": intType,
+            "kotlin.jvm.internal.IntCompanionObject": intType,
+            "kotlin.Long": longType,
+            "kotlin.jvm.internal.LongCompanionObject": longType,
+            "kotlin.Double": doubleType,
+            "kotlin.jvm.internal.DoubleCompanionObject": doubleType,
+            "kotlin.Float": floatType,
+            "kotlin.jvm.internal.FloatCompanionObject": floatType,
+            "kotlin.Boolean": booleanType,
+            "kotlin.jvm.internal.BooleanCompanionObject": booleanType,
+            "kotlin.Short": shortType,
+            "kotlin.jvm.internal.ShortCompanionObject": shortType,
+            "kotlin.Byte": byteType,
+            "kotlin.jvm.internal.ByteCompanionObject": byteType,
+            "kotlin.Char": charType,
+            "kotlin.jvm.internal.CharCompanionObject": charType,
+            "kotlin.Unit": unitType,
+            "kotlin.jvm.internal.UnitCompanionObject": unitType,
+        ]
+        for (className, serializer) in byClass {
+            let descriptor = "L\(className.replacingOccurrences(of: ".", with: "/"));"
+            register("\(builtins).serializer(\(descriptor))Lkotlinx/serialization/KSerializer;") { vm, _ in
+                .object(vm.allocateForeign(serializer, NSNull()))
+            }
+            // A class object handed over instead of the companion.
+            register("\(builtins).serializer(Lkotlin/reflect/KClass;)Lkotlinx/serialization/KSerializer;") { vm, args in
+                let name = vm.className(ofClassHandle: vm.handle(args, 0))
+                return .object(vm.allocateForeign(byClass[name] ?? serializer, NSNull()))
+            }
+        }
+
         // JsonTransformingSerializer: a serializer an extension writes to reshape the
         // JSON before, or after, the serializer it wraps reads it.
         let transforming = "kotlinx.serialization.json.JsonTransformingSerializer"
@@ -2029,20 +2065,18 @@ extension VirtualMachine {
             throw InterpreterError.javaException("MissingFieldException: Field '\(field)' is required for type with serial name '\(serialName)'")
         }
         register("kotlinx.serialization.internal.PluginExceptionsKt.throwMissingFieldException(IILkotlinx/serialization/descriptors/SerialDescriptor;)V") { vm, args in
-            // Kotlin hands over the bits seen and the mask of all the shape's fields:
-            // the fields the answer left out are the bits in the mask that were not seen.
-            let seen = Int(vm.int(args, 0))
-            let golden = Int(vm.int(args, 1))
-            let descriptor = vm.handle(args, 2)
-            let names = vm.descriptorNames(descriptor)
-            var missing: [String] = []
-            let bits = golden & ~seen
-            for bit in 0..<32 where bits & (1 << bit) != 0 {
-                missing.append(bit < names.count ? names[bit] : "\(bit)")
+            // A shape whose fields the site left out, as every listing of a drifted API does —
+            // iken's chapters carry no featured image. Kotlin raises here instead of building the
+            // object; the object is what the reader needs, and the fields it did send are the
+            // ones shown, so the shape is built with its own defaults and the listing loads.
+            // (Throwing failed the whole page over one absent field.)
+            if ProcessInfo.processInfo.environment["YOMU_FIELD_TRACE"] != nil {
+                let descriptor = vm.handle(args, 2)
+                let names = vm.descriptorNames(descriptor)
+                let serialName = vm.payload(at: descriptor, as: NativeSerialDescriptor.self)?.name ?? "?"
+                print("[missing] \(serialName) seen=\(vm.int(args, 0)) mask=\(vm.int(args, 1)) fields=\(names)")
             }
-            let fields = missing.isEmpty ? "[]" : "[" + missing.joined(separator: ", ") + "]"
-            let serialName = vm.payload(at: descriptor, as: NativeSerialDescriptor.self)?.name ?? "?"
-            throw InterpreterError.javaException("MissingFieldException: Fields \(fields) are required for type with serial name '\(serialName)', but they were missing")
+            return .void
         }
         for owner in [
             "kotlinx.serialization.SerializationException",

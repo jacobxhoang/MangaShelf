@@ -264,6 +264,33 @@ struct ChapterNumberTests {
     }
 }
 
+struct SourceTextTests {
+    @Test func aSourcesTagsSplitWhereMihonSplitsThem() {
+        // Mihon keeps a source's tags as one comma-joined string and splits them on the way in.
+        #expect(Manga.tags(["Action, Adventure, Comedy"]) == ["Action", "Adventure", "Comedy"])
+        #expect(Manga.tags(["Action", "Comedy"]) == ["Action", "Comedy"])
+        #expect(Manga.tags(["  One ,, Two  "]) == ["One", "Two"])
+        #expect(Manga.tags(["", "  "]).isEmpty)
+    }
+
+    @Test func stringFormatFillsItsConversionsIn() {
+        // String.format is how a source writes a tag ("Content rating: %s") or an address.
+        let ratings = JavaFormat.format("Content rating: %s", count: 1) { _ in
+            JavaFormat.Argument(text: "Suggestive")
+        }
+        #expect(ratings == "Content rating: Suggestive")
+
+        let mixed = JavaFormat.format("%d of %d (%.1f%%)", count: 3) { index in
+            JavaFormat.Argument(number: index == 2 ? 5 : Int64((index + 1) * 10), real: 7.5)
+        }
+        #expect(mixed == "10 of 20 (7.5%)")
+
+        #expect(JavaFormat.format("%05d", count: 1) { _ in JavaFormat.Argument(number: 42) } == "00042")
+        #expect(JavaFormat.format("%-4s|", count: 1) { _ in JavaFormat.Argument(text: "ab") } == "ab  |")
+        #expect(JavaFormat.format("100%%", count: 0) { _ in JavaFormat.Argument() } == "100%")
+    }
+}
+
 struct ReaderChapterListTests {
     private func chapter(_ number: Double, name: String? = nil, daysAgo: Double = 0) -> Chapter {
         Chapter(

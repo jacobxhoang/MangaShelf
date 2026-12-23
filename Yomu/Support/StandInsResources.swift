@@ -36,6 +36,23 @@ final class NativeFile {
     }
 }
 
+/// A file the package carries, handed to an extension as a URL: opening it reads the copy in
+/// the package, as the class loader's own URL would.
+final class NativeResourceURL {
+    let name: String
+
+    init(name: String) {
+        self.name = name
+    }
+}
+
+extension VirtualMachine {
+    /// The bytes of a `[B`: how a byte array is handed to an extension.
+    func byteArray(_ data: Data) -> UInt32 {
+        allocate(.array(HeapArray(typeDescriptor: "[B", words: data.map { UInt32($0) })))
+    }
+}
+
 /// What an injekt reference asks for, kept by the class that made it.
 final class NativeInjektReference {
     let name: String
@@ -131,6 +148,62 @@ extension VirtualMachine {
             let name = vm.text(args, 1)
             guard let data = vm.packageResources(name) else { return .object(0) }
             return .object(vm.allocateForeign("java.io.InputStream", NativeSource(data)))
+        }
+        // A packaged file asked for as a URL, as `readText(getResource(...).readText())` does:
+        // the URL carries the resource's name, and opening it reads the package's own copy.
+        for owner in ["java.lang.Class", "java.lang.ClassLoader"] {
+            register("\(owner).getResource(Ljava/lang/String;)Ljava/net/URL;") { vm, args in
+                let name = vm.text(args, 1)
+                guard vm.packageResources(name) != nil else { return .object(0) }
+                return .object(vm.allocateForeign("java.net.URL", NativeResourceURL(name: name)))
+            }
+        }
+        register("java.net.URL.openStream()Ljava/io/InputStream;") { vm, args in
+            guard let resource = vm.payload(at: vm.handle(args, 0), as: NativeResourceURL.self),
+                  let data = vm.packageResources(resource.name)
+            else { return .object(0) }
+            return .object(vm.allocateForeign("java.io.InputStream", NativeSource(data)))
+        }
+        for owner in ["java.net.URL"] {
+            register("\(owner).readText()Ljava/lang/String;") { vm, args in
+                guard let resource = vm.payload(at: vm.handle(args, 0), as: NativeResourceURL.self),
+                      let data = vm.packageResources(resource.name)
+                else { return .object(vm.stringHandle("")) }
+                return .object(vm.stringHandle(String(decoding: data, as: UTF8.self)))
+            }
+            register("\(owner).openConnection()Ljava/net/URLConnection;") { vm, args in
+                guard let resource = vm.payload(at: vm.handle(args, 0), as: NativeResourceURL.self) else {
+                    return .object(0)
+                }
+                return .object(vm.allocateForeign("java.net.URLConnection", resource))
+            }
+            register("\(owner).toString()Ljava/lang/String;") { vm, args in
+                let name = vm.payload(at: vm.handle(args, 0), as: NativeResourceURL.self)?.name ?? ""
+                return .object(vm.stringHandle("jar:file:///app.apk!/assets/\(name)"))
+            }
+        }
+        register("java.net.URLConnection.getInputStream()Ljava/io/InputStream;") { vm, args in
+            guard let resource = vm.payload(at: vm.handle(args, 0), as: NativeResourceURL.self),
+                  let data = vm.packageResources(resource.name)
+            else { return .object(0) }
+            return .object(vm.allocateForeign("java.io.InputStream", NativeSource(data)))
+        }
+        // The byte reads kotlin.io offers a URL and an InputStream.
+        for owner in ["kotlin.io.TextStreamsKt", "kotlin.io.ByteStreamsKt"] {
+            register("\(owner).readBytes(Ljava/net/URL;)[B") { vm, args in
+                let data = vm.payload(at: vm.handle(args, 1), as: NativeResourceURL.self)
+                    .flatMap { vm.packageResources($0.name) } ?? Data()
+                return .object(vm.byteArray(data))
+            }
+            register("\(owner).readBytes(Ljava/io/InputStream;)[B") { vm, args in
+                let data = vm.payload(at: vm.handle(args, 1), as: NativeSource.self)?.remaining ?? Data()
+                return .object(vm.byteArray(data))
+            }
+            register("\(owner).readText(Ljava/net/URL;)Ljava/lang/String;") { vm, args in
+                let data = vm.payload(at: vm.handle(args, 1), as: NativeResourceURL.self)
+                    .flatMap { vm.packageResources($0.name) } ?? Data()
+                return .object(vm.stringHandle(String(decoding: data, as: UTF8.self)))
+            }
         }
         installInputStreamStandIns()
         installReaderStandIns()

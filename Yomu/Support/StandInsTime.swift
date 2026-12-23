@@ -1562,6 +1562,13 @@ extension VirtualMachine {
                 let result = left.compare(right)
                 return .int(result == .orderedSame ? 0 : (result == .orderedAscending ? -1 : 1))
             }
+            // The two-object form a sort comparator goes through.
+            register("\(owner).compare(Ljava/lang/Object;Ljava/lang/Object;)I") { vm, args in
+                let left = vm.string(at: vm.handle(args, 1)) ?? ""
+                let right = vm.string(at: vm.handle(args, 2)) ?? ""
+                let result = left.compare(right)
+                return .int(result == .orderedSame ? 0 : (result == .orderedAscending ? -1 : 1))
+            }
             register("\(owner).setStrength(I)V") { _, _ in .void }
         }
     }

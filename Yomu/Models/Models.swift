@@ -86,6 +86,25 @@ struct Manga: Codable, Hashable, Identifiable {
             .joined(separator: ", ")
     }
 
+    /// A source's tags as the list the title page shows. Mihon's own source model keeps the
+    /// tags as one comma-joined string and splits it on the way in, so an extension that sets
+    /// "Action, Comedy" means two tags, not one.
+    static func tags(_ values: [String]) -> [String] {
+        var tags: [String] = []
+        for value in values {
+            guard value.contains(",") else {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { tags.append(trimmed) }
+                continue
+            }
+            for piece in value.split(separator: ",") {
+                let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { tags.append(trimmed) }
+            }
+        }
+        return tags
+    }
+
     /// What a source said later, laid over what is already known: a details call may leave
     /// fields empty (Mihon keeps its stored copy), so nothing learnt is lost.
     func merging(_ fresh: Manga) -> Manga {
