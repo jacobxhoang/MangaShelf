@@ -38,6 +38,8 @@ struct ReaderView: View {
     @State private var doublePage = false
     /// In webtoon mode, carry on into the next chapter's pages below this one.
     @State private var webtoonNextChapter = true
+    /// Where taps in the paged reader go: edges for pages, reversed, or edges only.
+    @State private var tapLayout: ReaderTapLayout = .edgesAndCenter
     /// The chapters shown in the webtoon scroll: the one being read first, then any next
     /// chapter's pages added below it.
     @State private var webtoonFeed: [WebtoonSection] = []
@@ -254,6 +256,10 @@ struct ReaderView: View {
             } else {
                 resetWebtoonFeed()
             }
+        }
+        .onChange(of: tapLayout) { _, _ in
+            // Choosing a tap layout makes it the reader's default straight away.
+            rememberMode()
         }
         .onChange(of: doublePage) { _, isOn in
             normalizePosition()
@@ -478,6 +484,11 @@ struct ReaderView: View {
                             Label(option.title, systemImage: option.symbol).tag(option)
                         }
                     }
+                    Picker("Tap zones", selection: $tapLayout) {
+                        ForEach(ReaderTapLayout.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
                     Divider()
                     if mode.isPaged {
                         Toggle("Double page", isOn: $doublePage)
@@ -499,7 +510,7 @@ struct ReaderView: View {
                         .contentShape(.circle)
                         .glassEffect(.regular.interactive(), in: .circle)
                 }
-                .accessibilityLabel("Reading mode and page layout")
+                .accessibilityLabel("Reading mode, tap zones and page layout")
             }
         }
         .frame(maxWidth: 560)
@@ -557,7 +568,7 @@ struct ReaderView: View {
                     systemImage: mode.symbol
                 )
                 Spacer(minLength: Space.tight)
-                Text(mode == .webtoon ? "Tap the page for controls" : "Tap the edges to turn pages")
+                Text(tapHint)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -605,13 +616,44 @@ struct ReaderView: View {
         }
     }
 
+    private var tapHint: String {
+        if mode == .webtoon { return "Tap the page for controls" }
+        switch tapLayout {
+        case .edgesAndCenter, .edgesOnly:
+            return "Tap the edges to turn pages"
+        case .reversed:
+            return "Middle turns pages · edges menu"
+        }
+    }
+
     private func handleTap(_ fraction: CGFloat) {
-        if fraction < 0.32 {
-            turnSpread(by: mode == .pagedRTL ? 1 : -1)
-        } else if fraction > 0.68 {
-            turnSpread(by: mode == .pagedRTL ? -1 : 1)
-        } else {
-            toggleChrome()
+        // In a paged chapter the left edge goes back and the right forward, or the other way
+        // for right-to-left manga; the chosen layout decides which zones do that and which
+        // open the menu.
+        let leftDelta = mode == .pagedRTL ? 1 : -1
+        switch tapLayout {
+        case .edgesAndCenter:
+            if fraction < 0.32 {
+                turnSpread(by: leftDelta)
+            } else if fraction > 0.68 {
+                turnSpread(by: -leftDelta)
+            } else {
+                toggleChrome()
+            }
+        case .reversed:
+            if fraction < 0.32 || fraction > 0.68 {
+                toggleChrome()
+            } else if fraction < 0.5 {
+                turnSpread(by: leftDelta)
+            } else {
+                turnSpread(by: -leftDelta)
+            }
+        case .edgesOnly:
+            if fraction < 0.32 {
+                turnSpread(by: leftDelta)
+            } else if fraction > 0.68 {
+                turnSpread(by: -leftDelta)
+            }
         }
     }
 
@@ -877,6 +919,7 @@ struct ReaderView: View {
         store.settings.readingMode = mode
         store.settings.doublePage = doublePage
         store.settings.webtoonNextChapter = webtoonNextChapter
+        store.settings.readerTapLayout = tapLayout
         store.save()
     }
 
@@ -926,6 +969,7 @@ struct ReaderView: View {
             mode = store.settings.readingMode
             doublePage = store.settings.doublePage
             webtoonNextChapter = store.settings.webtoonNextChapter
+            tapLayout = store.settings.readerTapLayout
             didLoadOnce = true
         }
 

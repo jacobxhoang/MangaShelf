@@ -306,6 +306,25 @@ enum ChapterFilter: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Where a tap in the paged reader goes: the edges turn pages with the middle for the menu,
+/// the same reversed so the edges open the menu and the middle turns pages, or only the edges
+/// acting and the middle left alone.
+enum ReaderTapLayout: String, Codable, CaseIterable, Identifiable {
+    case edgesAndCenter
+    case reversed
+    case edgesOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .edgesAndCenter: return "Edges turn pages"
+        case .reversed: return "Reversed"
+        case .edgesOnly: return "Edges only"
+        }
+    }
+}
+
 /// The colour behind a page in the reader (Mihon's reader background).
 enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
     case black
@@ -415,6 +434,8 @@ struct Settings: Codable, Hashable {
     var libraryDisplay: LibraryDisplayMode = .covers
     /// The colour behind a page while reading.
     var readerBackground: ReaderBackground = .black
+    /// Where taps in the paged reader go; remembered between launches.
+    var readerTapLayout: ReaderTapLayout = .edgesAndCenter
 
     init() {}
 
@@ -430,6 +451,7 @@ struct Settings: Codable, Hashable {
         case libraryFilter
         case libraryDisplay
         case readerBackground
+        case readerTapLayout
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -446,6 +468,7 @@ struct Settings: Codable, Hashable {
         libraryFilter = try container.decodeIfPresent(LibraryFilter.self, forKey: .libraryFilter) ?? .all
         libraryDisplay = try container.decodeIfPresent(LibraryDisplayMode.self, forKey: .libraryDisplay) ?? .covers
         readerBackground = try container.decodeIfPresent(ReaderBackground.self, forKey: .readerBackground) ?? .black
+        readerTapLayout = try container.decodeIfPresent(ReaderTapLayout.self, forKey: .readerTapLayout) ?? .edgesAndCenter
     }
 }
 

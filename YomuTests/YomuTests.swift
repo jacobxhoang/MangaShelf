@@ -152,6 +152,7 @@ struct SettingsDecodingTests {
         #expect(settings.libraryDisplay == .covers)
         #expect(settings.readerBackground == .black)
         #expect(settings.webtoonNextChapter == true)
+        #expect(settings.readerTapLayout == .edgesAndCenter)
     }
 
     @Test func settingsSurviveARoundTrip() throws {
@@ -162,6 +163,7 @@ struct SettingsDecodingTests {
         settings.libraryFilter = .unread
         settings.libraryDisplay = .list
         settings.readerBackground = .dim
+        settings.readerTapLayout = .reversed
 
         let data = try JSONEncoder().encode(settings)
         let restored = try JSONDecoder().decode(Settings.self, from: data)
