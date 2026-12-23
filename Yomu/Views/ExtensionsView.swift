@@ -145,7 +145,7 @@ struct ExtensionsView: View {
             if !ExtensionRuntime.shared.isBundled {
                 Section {
                     LabeledContent("Runtime", value: "On device")
-                    Text("The interpreter runs an extension’s own code: it builds requests with OkHttp’s classes, makes them with URLSession, and reads the HTML with jsoup’s selectors. A source’s popular list is fetched this way today; chapters still stop where the code awaits a coroutine scope, so Suwayomi remains the way to read them.")
+                    Text("The interpreter runs an extension’s own code on this device: it builds requests with OkHttp’s classes, makes them with URLSession, reads the HTML with jsoup’s selectors and decodes JSON with kotlinx.serialization’s shapes. A source’s popular list, search, details, chapters and pages all come from it; Suwayomi remains the way to read a source the interpreter cannot run yet.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {
@@ -417,7 +417,7 @@ private struct ExtensionDetailView: View {
                     }
                     Text(ExtensionRuntime.shared.isBundled
                          ? "This extension’s own code runs on the Java runtime embedded in the app, with the Android libraries it expects. Its sources appear in Browse."
-                         : "This build has no embedded Java runtime, so the package is read by the app’s interpreter, which understands its bytecode but not yet the libraries it calls.")
+                         : "This build has no embedded Java runtime, so the extension’s own code runs in the app’s interpreter, with stand-ins for the OkHttp, jsoup and kotlinx.serialization calls it makes.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
