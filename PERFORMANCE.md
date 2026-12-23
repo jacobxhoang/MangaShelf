@@ -83,6 +83,9 @@ Each page is one image, and for extension sources one call through the host:
 - **Calls** (`VirtualMachine.callable`, `operations`): a method is looked up once per class
   and member, and an instruction is decoded once per place in the code, so loops and repeated
   calls cost no decoding or lookup.
+- **Catalogues** (`ExtensionRepositories.entry(for:)`): the repositories' entries are indexed
+  by package name once per change, so the Extensions list and each update check look one
+  package up instead of scanning every entry of every repository for every installed row.
 
 ## UI rules that go with the above
 

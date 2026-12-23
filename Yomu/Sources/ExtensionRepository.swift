@@ -74,6 +74,10 @@ final class ExtensionRepositories {
     /// a fresh one when it is old, instead of downloading every index on each visit.
     private var refreshedAt: [String: Date] = [:]
 
+    /// Where a package sits in the catalogues, by its package name: built once
+    /// for the whole list instead of scanning every entry for each row.
+    private var packageIndex: [String: (repository: Repository, entry: RepositoryExtension)]?
+
     private let storeURL: URL
 
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
@@ -119,6 +123,7 @@ final class ExtensionRepositories {
         if let bundled = await builtInTask.value {
             entries[Self.defaultAddress] = bundled
             refreshedAt[Self.defaultAddress] = Date()
+            packageIndex = nil
         }
     }
 
@@ -139,12 +144,20 @@ final class ExtensionRepositories {
 
     /// The icon a repository shows for an extension, for the lists that show what is installed.
     func iconURL(for packageName: String) -> URL? {
+        entry(for: packageName)?.entry.iconURL
+    }
+
+    /// The repository that lists a package and its entry, in repository order.
+    func entry(for packageName: String) -> (repository: Repository, entry: RepositoryExtension)? {
+        if let packageIndex { return packageIndex[packageName] }
+        var index: [String: (repository: Repository, entry: RepositoryExtension)] = [:]
         for repository in repositories {
-            if let entry = entries[repository.id]?.first(where: { $0.packageName == packageName }) {
-                return entry.iconURL
+            for entry in entries[repository.id] ?? [] where index[entry.packageName] == nil {
+                index[entry.packageName] = (repository, entry)
             }
         }
-        return nil
+        packageIndex = index
+        return index[packageName]
     }
 
     func error(for repository: Repository) -> String? {
@@ -176,6 +189,7 @@ final class ExtensionRepositories {
         entries[repository.id] = fetched
         errors[repository.id] = nil
         refreshedAt[repository.id] = Date()
+        packageIndex = nil
     }
 
     func refresh(_ repository: Repository) async {
@@ -190,6 +204,7 @@ final class ExtensionRepositories {
             entries[repository.id] = try await Self.fetchIndex(url: url)
             errors[repository.id] = nil
             refreshedAt[repository.id] = Date()
+            packageIndex = nil
         } catch {
             errors[repository.id] = error.localizedDescription
         }
@@ -213,6 +228,7 @@ final class ExtensionRepositories {
         entries[repository.id] = nil
         errors[repository.id] = nil
         refreshedAt[repository.id] = nil
+        packageIndex = nil
         save()
     }
 

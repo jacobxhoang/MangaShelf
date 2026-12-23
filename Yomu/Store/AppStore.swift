@@ -139,15 +139,11 @@ final class AppStore {
     /// A repository entry for an installed extension, when a repository offers a newer build.
     /// Its `versionCode` is the one the repository publishes.
     func update(for item: NobuInstalled) -> (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)? {
-        for repository in extensionRepositories.repositories {
-            guard let entry = extensionRepositories.extensions(for: repository)
-                .first(where: { $0.packageName == item.packageName })
-            else { continue }
-
-            guard entry.versionCode > 0, entry.versionCode > item.versionCode else { return nil }
-            return (repository, entry)
+        guard let (repository, entry) = extensionRepositories.entry(for: item.packageName) else {
+            return nil
         }
-        return nil
+        guard entry.versionCode > 0, entry.versionCode > item.versionCode else { return nil }
+        return (repository, entry)
     }
 
     /// How many installed extensions have a newer build in one of the repositories.
