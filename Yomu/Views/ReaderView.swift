@@ -296,7 +296,9 @@ struct ReaderView: View {
         switch mode {
         case .webtoon:
             ScrollView(.vertical) {
-                LazyVStack(spacing: 4) {
+                // Pages meet with no gap in webtoon mode, the way a strip reads; only the
+                // chapter divider and the end card bring their own space.
+                LazyVStack(spacing: 0) {
                     ForEach(Array(webtoonSections.enumerated()), id: \.element.id) { position, section in
                         if position > 0 {
                             webtoonDivider(for: section.chapter)
