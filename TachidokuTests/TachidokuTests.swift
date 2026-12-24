@@ -1064,3 +1064,48 @@ struct StatisticsTests {
         #expect(counts.count == 3)
     }
 }
+
+/// The language filter on a repository's extension list: the device's own
+/// language alongside extensions made for every language.
+struct ExtensionLanguageTests {
+    @Test func defaultLanguageIsTheFirstPreferredBaseCode() {
+        #expect(ExtensionLanguage.defaultCode(preferred: ["en-US"]) == "en")
+        #expect(ExtensionLanguage.defaultCode(preferred: ["zh-Hans-CN", "en-US"]) == "zh")
+        #expect(ExtensionLanguage.defaultCode(preferred: ["pt_BR"]) == "pt")
+        #expect(ExtensionLanguage.defaultCode(preferred: ["all", "ja-JP"]) == "ja")
+        #expect(ExtensionLanguage.defaultCode(preferred: []) == "en")
+    }
+
+    @Test func tokensSplitAndNormalizeCodes() {
+        #expect(ExtensionLanguage.tokens("en") == ["en"])
+        #expect(ExtensionLanguage.tokens("EN, ja") == ["en", "ja"])
+        #expect(ExtensionLanguage.tokens("pt-BR") == ["pt"])
+        #expect(ExtensionLanguage.tokens("all") == ["all"])
+        #expect(ExtensionLanguage.tokens("  ") == [])
+    }
+
+    @Test func multiLanguageMeansAllOrSeveralCodes() {
+        #expect(ExtensionLanguage.isMultiLanguage("all"))
+        #expect(ExtensionLanguage.isMultiLanguage("multi"))
+        #expect(ExtensionLanguage.isMultiLanguage("en,ja"))
+        #expect(!ExtensionLanguage.isMultiLanguage("en"))
+        #expect(!ExtensionLanguage.isMultiLanguage(""))
+    }
+
+    @Test func filterKeepsPreferredAndMultiLanguageExtensions() {
+        #expect(ExtensionLanguage.matches("all", code: "en"))
+        #expect(ExtensionLanguage.matches("en,ja", code: "ja"))
+        #expect(ExtensionLanguage.matches("en-US", code: "en"))
+        #expect(ExtensionLanguage.matches("en", code: "en"))
+        #expect(!ExtensionLanguage.matches("en", code: "ja"))
+        #expect(!ExtensionLanguage.matches("fr", code: "en"))
+        #expect(ExtensionLanguage.matches("", code: "ja"))
+    }
+
+    @Test func menuListsOnlySingleLanguages() {
+        #expect(ExtensionLanguage.specificCodes("all") == [])
+        #expect(ExtensionLanguage.specificCodes("en,ja") == [])
+        #expect(ExtensionLanguage.specificCodes("pt-BR") == ["pt"])
+        #expect(ExtensionLanguage.specificCodes("") == [])
+    }
+}

@@ -18,20 +18,68 @@ struct RepositoryView: View {
     @State private var installProgress: Double = 0
     @State private var errorMessage: String?
     @State private var query = ""
+    @State private var languageFilter: ExtensionLanguage.Filter = .preferred
 
     private var entries: [RepositoryExtension] {
         store.extensionRepositories.extensions(for: repository)
     }
 
-    /// The catalogue, narrowed by the search field.
+    private var preferredCode: String {
+        ExtensionLanguage.defaultCode()
+    }
+
+    /// The catalogue, narrowed to the chosen languages.
+    private var languageFilteredEntries: [RepositoryExtension] {
+        switch languageFilter {
+        case .all:
+            return entries
+        case .preferred:
+            let code = preferredCode
+            return entries.filter { ExtensionLanguage.matches($0.language, code: code) }
+        case .language(let code):
+            return entries.filter { ExtensionLanguage.matches($0.language, code: code) }
+        }
+    }
+
+    /// The catalogue, narrowed by the language filter and the search field.
     private var visibleEntries: [RepositoryExtension] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return entries }
+        guard !trimmed.isEmpty else { return languageFilteredEntries }
 
-        return entries.filter { entry in
+        return languageFilteredEntries.filter { entry in
             entry.name.localizedCaseInsensitiveContains(trimmed)
                 || entry.language.localizedCaseInsensitiveContains(trimmed)
                 || entry.packageName.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    /// The single languages this repository offers, so the menu can stop at
+    /// those instead of listing every language in the world.
+    private var availableLanguages: [String] {
+        var seen = Set<String>()
+        var codes: [String] = []
+        for entry in entries {
+            for code in ExtensionLanguage.specificCodes(entry.language) where seen.insert(code).inserted {
+                codes.append(code)
+            }
+        }
+        return codes.sorted {
+            ExtensionLanguage.name($0).localizedCaseInsensitiveCompare(ExtensionLanguage.name($1)) == .orderedAscending
+        }
+    }
+
+    private var preferredFilterTitle: String {
+        "\(ExtensionLanguage.name(preferredCode)) and multiple languages"
+    }
+
+    private var languageFilterTitle: String {
+        switch languageFilter {
+        case .preferred:
+            return preferredFilterTitle
+        case .all:
+            return "All languages"
+        case .language(let code):
+            return "\(ExtensionLanguage.name(code)) and multiple languages"
         }
     }
 
@@ -49,6 +97,11 @@ struct RepositoryView: View {
         }
         .navigationTitle(repository.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                languageMenu
+            }
+        }
         .task {
             if repository.isBuiltIn {
                 await store.extensionRepositories.loadBuiltIn()
@@ -88,7 +141,19 @@ struct RepositoryView: View {
                 }
             }
 
-            if visibleEntries.isEmpty {
+            if languageFilteredEntries.isEmpty {
+                ContentUnavailableView {
+                    Label("No matching languages", systemImage: "globe")
+                } description: {
+                    Text("None of this repository’s \(entries.count) extensions match \(languageFilterTitle).")
+                } actions: {
+                    Button("Show all languages") {
+                        languageFilter = .all
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .listRowSeparator(.hidden)
+            } else if visibleEntries.isEmpty {
                 ContentUnavailableView {
                     Label("No extensions match", systemImage: "magnifyingglass")
                 } description: {
@@ -96,19 +161,52 @@ struct RepositoryView: View {
                 }
                 .listRowSeparator(.hidden)
             } else {
+                if languageFilter != .all {
+                    HStack(spacing: 8) {
+                        Label("Showing \(languageFilteredEntries.count) of \(entries.count)", systemImage: "globe")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("Show all languages") {
+                            languageFilter = .all
+                        }
+                        .font(.caption.weight(.medium))
+                        .buttonStyle(.borderless)
+                    }
+                    .listRowSeparator(.hidden)
+                }
+
                 ForEach(visibleEntries) { entry in
                     row(for: entry)
                 }
             }
         }
         .listStyle(.plain)
-        .searchable(text: $query, prompt: "Search \(entries.count) extensions")
+        .searchable(text: $query, prompt: "Search \(languageFilteredEntries.count) extensions")
         .overlay(alignment: .top) {
             if store.extensionRepositories.isRefreshing(repository) {
                 ProgressView()
                     .progressViewStyle(.linear)
             }
         }
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            Picker("Languages", selection: $languageFilter) {
+                Text(preferredFilterTitle)
+                    .tag(ExtensionLanguage.Filter.preferred)
+                Text("All languages")
+                    .tag(ExtensionLanguage.Filter.all)
+                ForEach(availableLanguages, id: \.self) { code in
+                    Text(ExtensionLanguage.name(code))
+                        .tag(ExtensionLanguage.Filter.language(code))
+                }
+            }
+        } label: {
+            Image(systemName: "globe")
+        }
+        .accessibilityLabel("Language filter")
     }
 
     @ViewBuilder
