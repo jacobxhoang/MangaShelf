@@ -23,9 +23,9 @@ class SMangaUpdate(
 
     @Deprecated("Use the suspend API instead", level = DeprecationLevel.HIDDEN)
     @JvmName("getManga")
-    fun getMangaLegacy(): SManga = kotlinx.coroutines.runBlocking { manga() }
+    fun getMangaLegacy(): SManga = kotlinx.coroutines.runBlocking { manga.invoke() }
 
     @Deprecated("Use the suspend API instead", level = DeprecationLevel.HIDDEN)
     @JvmName("getChapters")
-    fun getChaptersLegacy(): List<SChapter> = kotlinx.coroutines.runBlocking { chapters() }
+    fun getChaptersLegacy(): List<SChapter> = kotlinx.coroutines.runBlocking { chapters.invoke() }
 }

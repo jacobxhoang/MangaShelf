@@ -245,8 +245,13 @@ jobs:
               while IFS= read -r line; do echo "::error title=patch::${line:0:1000}"; done
           fi
           [ -f host-build.log ] || exit 0
-          { grep -nE "^e: |error:|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -12; tail -4 host-build.log; } |
-            while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
+          if grep -qE "^e: " host-build.log; then
+            grep -nE "^e: " host-build.log | head -30 | while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
+          else
+            grep -nE "error:|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -12 |
+              while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
+          fi
+          tail -4 host-build.log | while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
 
       - uses: actions/upload-artifact@v7
         if: steps.build.outcome == 'success'
