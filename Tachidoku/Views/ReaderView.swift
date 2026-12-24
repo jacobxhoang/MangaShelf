@@ -1128,8 +1128,10 @@ struct ReaderView: View {
         guard chapters.isEmpty else { return }
 
         // What was kept from before shows the way on at once; the source is asked after.
+        var cachedAt: Date?
         if let cached = await store.chaptersCache.entry(for: manga.id), !cached.chapters.isEmpty {
             chapters = cached.chapters
+            cachedAt = cached.updated
         }
 
         // Offline, the downloaded chapters are the ones that can be opened anyway.
@@ -1152,6 +1154,26 @@ struct ReaderView: View {
             if !chapters.isEmpty { store.recordChapterList(chapters, for: manga) }
             return
         }
+
+        // A list the title page read a moment ago is already current: opening a chapter does not
+        // ask the extension for the same list again while its pages are loading.
+        if !chapters.isEmpty {
+            store.recordChapterList(chapters, for: manga)
+            requestNextWebtoonIfNearEnd()
+            let fresh = cachedAt.map { Date().timeIntervalSince($0) < 300 } ?? false
+            if !fresh {
+                Task {
+                    if let list = try? await source.chapters(for: manga), !list.isEmpty {
+                        chapters = list
+                        store.chaptersCache.update(mangaID: manga.id, chapters: list)
+                        store.recordChapterList(list, for: manga)
+                        requestNextWebtoonIfNearEnd()
+                    }
+                }
+            }
+            return
+        }
+
         if let list = try? await source.chapters(for: manga), !list.isEmpty {
             chapters = list
             store.chaptersCache.update(mangaID: manga.id, chapters: list)

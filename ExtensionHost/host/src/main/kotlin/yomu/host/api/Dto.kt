@@ -44,6 +44,17 @@ data class EntryDto(
 @Serializable
 data class EntriesPageDto(val entries: List<EntryDto>, val hasNextPage: Boolean)
 
+/** One title update: its details and the chapter or episode list it uses, in one call. */
+@Serializable
+data class TitleUpdateDto(
+    val details: EntryDto? = null,
+    val detailsError: String? = null,
+    val items: List<ItemDto> = emptyList(),
+    val itemsError: String? = null,
+    val seasons: List<EntryDto> = emptyList(),
+    val seasonsError: String? = null,
+)
+
 /** A manga chapter or anime episode. */
 @Serializable
 data class ItemDto(

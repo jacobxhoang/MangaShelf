@@ -47,6 +47,9 @@ protocol MangaSource {
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster]
     /// Asks a lazy server for its streams once the user picks it.
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster
+    /// A title's details and its chapter, episode or season list, asked together when the source
+    /// can answer them in one go (extension-lib's combined update).
+    func titleUpdate(for manga: Manga) async throws -> TitleUpdateResult
     /// The source's own settings (an extension's preference screen); empty when it has none.
     func preferences() async throws -> [SourcePreference]
     /// Saves one setting and answers with the source's settings as they are now.
@@ -72,6 +75,29 @@ extension MangaSource {
     func seasons(for manga: Manga) async throws -> [Manga] { [] }
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] { [] }
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster { hoster }
+    /// Sources that don't have a combined call get the same two answers separately.
+    func titleUpdate(for manga: Manga) async throws -> TitleUpdateResult {
+        var result = TitleUpdateResult()
+        do {
+            result.details = try await details(for: manga)
+        } catch {
+            result.detailsError = error.localizedDescription
+        }
+        if (result.details ?? manga).hasSeasons == true {
+            do {
+                result.seasons = try await seasons(for: manga)
+            } catch {
+                result.seasonsError = error.localizedDescription
+            }
+        } else {
+            do {
+                result.items = try await chapters(for: manga)
+            } catch {
+                result.itemsError = error.localizedDescription
+            }
+        }
+        return result
+    }
     func preferences() async throws -> [SourcePreference] { [] }
     func setPreference(_ key: String, value: String) async throws -> [SourcePreference] { try await preferences() }
     func coverURL(for manga: Manga) -> URL? { nil }
@@ -93,6 +119,17 @@ extension MangaSource {
     func popular(in subSource: String) async throws -> [Manga] { [] }
     func latest(in subSource: String) async throws -> [Manga] { try await popular(in: subSource) }
     func search(_ query: String, in subSource: String) async throws -> [Manga] { [] }
+}
+
+/// What one title update answered: the details and the chapter, episode or season list it uses.
+/// Each part keeps its own error, so one side failing still leaves the other on screen.
+struct TitleUpdateResult {
+    var details: Manga?
+    var detailsError: String?
+    var items: [Chapter]?
+    var itemsError: String?
+    var seasons: [Manga]?
+    var seasonsError: String?
 }
 
 /// One extension inside a source that holds several.

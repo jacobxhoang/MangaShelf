@@ -940,9 +940,9 @@ struct MangaDetailView: View {
         }
     }
 
-    /// The title's record and its chapters, asked for at the same time the way Mihon asks for
-    /// them when a title opens: each answer is used as soon as it arrives, so the chapter list
-    /// and count never wait for a details call the site may answer much later.
+    /// The title's record and its list, asked together the way Mihon asks for them when a title
+    /// opens: the extension can often answer both from one page, and each half still applies on
+    /// its own when one of them fails.
     private func load() async {
         guard let source = store.source(id: shown.sourceID) else {
             isLoading = false
@@ -954,57 +954,59 @@ struct MangaDetailView: View {
 
         isLoading = true
         loadError = nil
-
-        let detailsTask = Task { @MainActor in
-            do {
-                let fresh = try await source.details(for: shown)
-                let merged = shown.merging(fresh)
-                details = merged
-                detailsError = nil
-                store.updateStoredManga(merged)
-                store.chaptersCache.update(mangaID: shown.id, details: merged)
-            } catch {
-                detailsError = error.localizedDescription
-            }
-        }
-        let listTask = Task { @MainActor in
-            if isAnime, (details ?? shown).hasSeasons == true {
-                await loadSeasons(source)
-            } else {
-                await loadChapters(source)
-            }
-        }
-
-        await listTask.value
-        await detailsTask.value
-
-        // The listing left seasons out but the details page says the anime has them: ask for them.
-        if isAnime, (details ?? shown).hasSeasons == true, !didLoadSeasons {
-            await loadSeasons(source)
-        }
+        await loadTitle(source)
         isLoading = false
     }
 
-    private func loadChapters(_ source: any MangaSource) async {
+    private func loadTitle(_ source: any MangaSource) async {
         do {
-            let list = try await source.chapters(for: shown)
-            chapters = list
-            loadError = nil
-            // A title moved from another source gets its read marks and place back now that
-            // its chapter list is here.
-            store.applyMigratedState(list, manga: shown)
-            store.chaptersCache.update(mangaID: shown.id, chapters: list, details: details ?? shown)
-            store.recordChapterList(list, for: shown)
-        } catch {
-            let saved = downloadedChapters
-            if chapters.isEmpty, !saved.isEmpty {
-                // Offline: the chapters that are kept here are still readable.
-                chapters = saved
-                loadError = nil
-            } else {
-                // Say what went wrong; a list from before stays under the notice.
-                loadError = error.localizedDescription
+            let update = try await source.titleUpdate(for: shown)
+            if let fresh = update.details {
+                details = fresh
+                detailsError = nil
+                store.updateStoredManga(fresh)
+                store.chaptersCache.update(mangaID: shown.id, details: fresh)
+            } else if let message = update.detailsError {
+                detailsError = message
             }
+
+            let current = details ?? shown
+            if isAnime, current.hasSeasons == true {
+                if let list = update.seasons {
+                    seasons = list
+                    seasonsError = nil
+                    loadError = nil
+                    didLoadSeasons = true
+                    store.chaptersCache.update(mangaID: shown.id, seasons: list)
+                } else if let message = update.seasonsError {
+                    seasonsError = message
+                    didLoadSeasons = true
+                } else {
+                    // The listing left seasons out but the details page says the anime has them.
+                    await loadSeasons(source)
+                }
+            } else if let list = update.items {
+                chapters = list
+                loadError = nil
+                // A title moved from another source gets its read marks and place back now that
+                // its chapter list is here.
+                store.applyMigratedState(list, manga: shown)
+                store.chaptersCache.update(mangaID: shown.id, chapters: list, details: details ?? shown)
+                store.recordChapterList(list, for: shown)
+            } else if let message = update.itemsError {
+                let saved = downloadedChapters
+                if chapters.isEmpty, !saved.isEmpty {
+                    // Offline: the chapters that are kept here are still readable.
+                    chapters = saved
+                    loadError = nil
+                } else {
+                    // Say what went wrong; a list from before stays under the notice.
+                    loadError = message
+                }
+            }
+        } catch {
+            detailsError = error.localizedDescription
+            loadError = error.localizedDescription
         }
     }
 

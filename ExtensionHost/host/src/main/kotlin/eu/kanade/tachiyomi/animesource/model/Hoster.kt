@@ -53,6 +53,16 @@ open class Hoster(
         return Hoster(hosterUrl, hosterName, videoList, internalData, lazy, memo)
     }
 
+    // Ext lib 16 copy hoster
+    @Deprecated("Used only for compatibility with ext lib 16, do not use", level = DeprecationLevel.HIDDEN)
+    fun copy(
+        hosterUrl: String = this.hosterUrl,
+        hosterName: String = this.hosterName,
+        videoList: List<Video>? = this.videoList,
+        internalData: String = this.internalData,
+        lazy: Boolean = this.lazy,
+    ): Hoster = Hoster(hosterUrl, hosterName, videoList, internalData, lazy, JsonObject(emptyMap()))
+
     companion object {
         const val NO_HOSTER_LIST = "no_hoster_list"
 

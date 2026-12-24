@@ -285,6 +285,24 @@ object HostApi {
             "seasons" -> encode(
                 seasons(p.animeSource(), p.string("url"), p.stringOrNull("title").orEmpty(), p.stringOrNull("memo")),
             )
+            "animeUpdate" -> encode(
+                animeUpdate(
+                    p.animeSource(),
+                    p.string("url"),
+                    p.stringOrNull("title").orEmpty(),
+                    p.stringOrNull("memo"),
+                    p.boolean("seasons"),
+                ),
+            )
+            "titleUpdate" -> encode(
+                titleUpdate(
+                    p.source(),
+                    p.string("url"),
+                    p.stringOrNull("title").orEmpty(),
+                    p.stringOrNull("memo"),
+                    p.boolean("seasons"),
+                ),
+            )
             "videos" -> encode(videos(p.animeSource(), p.episode()))
             "hoster" -> encode(hosterVideos(p.animeSource(), p.string("hoster").toHosterList().first()))
             "webUrl" -> encode(webUrl(p.source(), p))
@@ -1090,7 +1108,164 @@ object HostApi {
         }
     }
 
+    // ---- combined updates ----
+
+    private fun chapterItems(title: String, chapters: List<SChapter>): List<ItemDto> = chapters.map { chapter ->
+        // Sources may leave the number unset (-1); work it out from the name as Mihon does.
+        val number = ChapterRecognition.parseChapterNumber(title, chapter.name, chapter.chapter_number.toDouble())
+        chapter.toDto().copy(number = number.toFloat())
+    }
+
+    /** A title's details and chapter (or episode/season) list, each half with its own error. */
+    private suspend fun titleUpdate(
+        loaded: LoadedSource,
+        url: String,
+        title: String,
+        memo: String?,
+        seasons: Boolean,
+    ): TitleUpdateDto = when (loaded) {
+        is LoadedSource.Manga -> mangaTitleUpdate(loaded, url, title, memo)
+        is LoadedSource.Anime -> animeUpdate(loaded, url, title, memo, seasons)
+    }
+
+    private suspend fun mangaTitleUpdate(loaded: LoadedSource.Manga, url: String, title: String, memo: String?): TitleUpdateDto {
+        val input = manga(url, title, memo)
+        fun finish(fresh: SManga): EntryDto = fresh.also {
+            it.url = url
+            if (runCatching { it.title }.isFailure) it.title = title
+        }.toDto()
+        fun message(e: Throwable): String = e.message ?: e.toString()
+
+        val combined = try {
+            loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = true)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (combined != null) {
+            return TitleUpdateDto(details = finish(combined.manga), items = chapterItems(title, combined.chapters))
+        }
+        var details: EntryDto? = null
+        var detailsError: String? = null
+        var chapters: List<ItemDto> = emptyList()
+        var chaptersError: String? = null
+        try {
+            details = finish(loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            detailsError = message(e)
+        }
+        try {
+            chapters = chapterItems(title, loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true).chapters)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            chaptersError = message(e)
+        }
+        return TitleUpdateDto(
+            details = details,
+            detailsError = detailsError,
+            items = chapters,
+            itemsError = chaptersError,
+        )
+    }
+
     // ---- anime ----
+
+    /**
+     * The title's details and its episode or season list in one call (extension-lib 17's combined
+     * update). A source that answers both from one page does that work once; when the combined
+     * call fails, each half is asked on its own so one failure does not take the other down.
+     */
+    private suspend fun animeUpdate(
+        loaded: LoadedSource.Anime,
+        url: String,
+        title: String,
+        memo: String?,
+        seasons: Boolean,
+    ): TitleUpdateDto {
+        val input = anime(url, title, memo, seasons)
+        fun finish(fresh: SAnime): EntryDto = fresh.also {
+            it.url = url
+            if (runCatching { it.title }.isFailure) it.title = title
+            if (seasons) it.fetch_type = FetchType.Seasons
+        }.toDto()
+        fun message(e: Throwable): String = e.message ?: e.toString()
+
+        if (seasons) {
+            val combined = try {
+                loaded.source.getAnimeSeasonUpdate(input, emptyList(), fetchDetails = true, fetchSeasons = true)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (combined != null) {
+                return TitleUpdateDto(details = finish(combined.anime), seasons = combined.seasons.map { it.toDto() })
+            }
+            var details: EntryDto? = null
+            var detailsError: String? = null
+            var seasonList: List<EntryDto> = emptyList()
+            var seasonsError: String? = null
+            try {
+                details = finish(loaded.source.getAnimeDetails(input))
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                detailsError = message(e)
+            }
+            try {
+                seasonList = loaded.source.getSeasonList(input).map { it.toDto() }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                seasonsError = message(e)
+            }
+            return TitleUpdateDto(
+                details = details,
+                detailsError = detailsError,
+                seasons = seasonList,
+                seasonsError = seasonsError,
+            )
+        }
+
+        val combined = try {
+            loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = true, fetchEpisodes = true)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (combined != null) {
+            return TitleUpdateDto(details = finish(combined.anime), items = episodeItems(title, combined.episodes))
+        }
+        var details: EntryDto? = null
+        var detailsError: String? = null
+        var episodeList: List<ItemDto> = emptyList()
+        var episodesError: String? = null
+        try {
+            details = finish(loaded.source.getAnimeDetails(input))
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            detailsError = message(e)
+        }
+        try {
+            episodeList = episodeItems(title, loaded.source.getEpisodeList(input))
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            episodesError = message(e)
+        }
+        return TitleUpdateDto(
+            details = details,
+            detailsError = detailsError,
+            items = episodeList,
+            itemsError = episodesError,
+        )
+    }
 
     /** What a combined details call returned for the list call that follows it, for a moment. */
     private val sharedEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SEpisode>>>()

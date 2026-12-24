@@ -32,6 +32,12 @@ interface AnimeSource {
         get() = ""
 
     /**
+     * Whether the source has a latest list (extension-lib 17 declares it on AnimeSource).
+     */
+    val supportsLatest: Boolean
+        get() = false
+
+    /**
      * The source's search filters (extension-lib 17 moved this here from AnimeCatalogueSource).
      * An extension that supports no filters inherits an empty list.
      */

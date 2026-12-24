@@ -94,6 +94,17 @@ nonisolated struct YomuEntriesPage: Codable, Sendable {
     }
 }
 
+/// One title update (TitleUpdateDto): the details and the chapter or episode/season list, with
+/// each half's error kept apart.
+nonisolated struct YomuTitleUpdate: Codable, Sendable {
+    let details: YomuEntry?
+    let detailsError: String?
+    let items: [YomuItem]?
+    let itemsError: String?
+    let seasons: [YomuEntry]?
+    let seasonsError: String?
+}
+
 /// A chapter (ItemDto).
 nonisolated struct YomuItem: Codable, Sendable, Hashable {
     let url: String
@@ -293,7 +304,46 @@ final class YomuRuntimeSource: MangaSource {
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
         if isAnime { params["seasons"] = manga.hasSeasons == true ? "true" : "false" }
         let items: YomuList<YomuItem> = try await sourceCall(isAnime ? "episodes" : "chapters", params)
-        return items.items.compactMap { item in
+        return chapterItems(from: items.items, manga: manga)
+    }
+
+    /// A title's details and its chapter, episode or season list in one host call (the combined
+    /// update). A source that reads both from one page only asks the site once.
+    func titleUpdate(for manga: Manga) async throws -> TitleUpdateResult {
+        let wantsSeasons = isAnime && manga.hasSeasons == true
+        var params = ["url": manga.url, "title": manga.title]
+        if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        if isAnime { params["seasons"] = wantsSeasons ? "true" : "false" }
+
+        let update: YomuTitleUpdate = try await sourceCall("titleUpdate", params)
+        var result = TitleUpdateResult()
+        if let entry = update.details, let fresh = self.manga(from: entry) {
+            var merged = manga.merging(fresh)
+            // A season entry holds episodes, even if its source marks every anime as having seasons.
+            if manga.seasonNumber != nil { merged.hasSeasons = nil }
+            result.details = merged
+        } else if let message = update.detailsError {
+            result.detailsError = ExtensionFailure.describe(message: message, type: nil)
+        }
+
+        if wantsSeasons {
+            if let message = update.seasonsError {
+                result.seasonsError = ExtensionFailure.describe(message: message, type: nil)
+            } else if let entries = update.seasons {
+                result.seasons = seasonEntries(from: entries, of: manga)
+            } else {
+                result.seasons = []
+            }
+        } else if let message = update.itemsError {
+            result.itemsError = ExtensionFailure.describe(message: message, type: nil)
+        } else if let items = update.items {
+            result.items = chapterItems(from: items, manga: manga)
+        }
+        return result
+    }
+
+    private func chapterItems(from items: [YomuItem], manga: Manga) -> [Chapter] {
+        items.compactMap { item in
             guard !item.url.isEmpty else { return nil }
             let name = item.name.isEmpty ? (isAnime ? "Episode" : "Chapter") : item.name
             // The host works the number out from the name the way Mihon and Aniyomi do; a title
@@ -321,7 +371,11 @@ final class YomuRuntimeSource: MangaSource {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
         let list: YomuList<YomuEntry> = try await sourceCall("seasons", params)
-        return list.items.compactMap { entry in
+        return seasonEntries(from: list.items, of: manga)
+    }
+
+    private func seasonEntries(from entries: [YomuEntry], of manga: Manga) -> [Manga] {
+        entries.compactMap { entry in
             guard var season = self.manga(from: entry) else { return nil }
             // A season holds episodes, not another list of seasons.
             season.hasSeasons = nil
