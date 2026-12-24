@@ -24,7 +24,8 @@ struct RuntimeHomeView: View {
     @State private var packages: [PackageRuntime] = []
     @State private var isLoadingPackages = false
     /// The host's own self-test: JavaScript, HTML, TLS, DNS and HTTPS, run on the JVM.
-    @State private var hostTest: [HostCheck] = []
+    /// The last answer this build gave is there from the first frame; this launch's replaces it.
+    @State private var hostTest: [HostCheck] = RuntimeHomeView.cachedHostTest()
     @State private var hostError: String?
     @State private var isTestingHost = false
 
@@ -180,7 +181,6 @@ struct RuntimeHomeView: View {
     }
 
     private func run(refreshHostTest: Bool = false) {
-        loadHostTestCache()
         runHostTest(refresh: refreshHostTest)
 
         let items = store.extensionStore.extensions.map { item in
@@ -294,16 +294,15 @@ struct RuntimeHomeView: View {
     }
 
     /// The host's last answer for this build, shown at once while this launch's answer comes in.
-    private func loadHostTestCache() {
-        guard hostTest.isEmpty else { return }
+    private static func cachedHostTest() -> [HostCheck] {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("ExtensionHost", isDirectory: true)
             .appendingPathComponent("selftest.json")
         guard let url,
               let data = try? Data(contentsOf: url),
               let cached = try? JSONDecoder().decode(CachedHostTest.self, from: data)
-        else { return }
-        hostTest = cached.result
+        else { return [] }
+        return cached.result
             .map { HostCheck(name: $0.key, value: $0.value.text, passed: $0.value.passed) }
             .sorted { $0.name < $1.name }
     }
