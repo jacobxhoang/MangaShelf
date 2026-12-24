@@ -450,7 +450,7 @@ object HostApi {
     ): EntryDto =
         when (loaded) {
             is LoadedSource.Manga -> mangaUpdate(loaded, url, title, memo, details = true)
-                .manga.also {
+                .manga().also {
                     it.url = url
                     // Some sources return only what changed, without the title (Mihon keeps the old one).
                     if (runCatching { it.title }.isFailure) it.title = title
@@ -504,7 +504,7 @@ object HostApi {
 
     private suspend fun chapters(loaded: LoadedSource.Manga, url: String, title: String, memo: String?): List<ItemDto> =
         mangaUpdate(loaded, url, title, memo, details = false)
-            .chapters.map { chapter ->
+            .chapters().map { chapter ->
                 // Sources may leave the number unset (-1); work it out from the name as Mihon does.
                 val number = ChapterRecognition.parseChapterNumber(title, chapter.name, chapter.chapter_number.toDouble())
                 chapter.toDto().copy(number = number.toFloat())
@@ -1147,21 +1147,55 @@ object HostApi {
             null
         }
         if (combined != null) {
-            return TitleUpdateDto(details = finish(combined.manga), items = chapterItems(title, combined.chapters))
+            // Newer (tachiyomix 1.7) updates hand back suspend callbacks: run the details and the
+            // chapter list alongside each other, each with its own error.
+            val (detailsResult, chaptersResult) = kotlinx.coroutines.supervisorScope {
+                val detailJob = kotlinx.coroutines.async<Result<EntryDto>>(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        Result.success(finish(combined.manga()))
+                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Result.failure(e)
+                    }
+                }
+                val chapterJob = kotlinx.coroutines.async<Result<List<ItemDto>>>(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        Result.success(chapterItems(title, combined.chapters()))
+                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Result.failure(e)
+                    }
+                }
+                detailJob.await() to chapterJob.await()
+            }
+            if (detailsResult.isSuccess && chaptersResult.isSuccess) {
+                return TitleUpdateDto(details = detailsResult.getOrThrow(), items = chaptersResult.getOrThrow())
+            }
+            if (detailsResult.isFailure && chaptersResult.isFailure) {
+                throw detailsResult.exceptionOrNull() ?: combinedError ?: chaptersResult.exceptionOrNull()!!
+            }
+            return TitleUpdateDto(
+                details = detailsResult.getOrNull(),
+                detailsError = detailsResult.exceptionOrNull()?.let(::message),
+                items = chaptersResult.getOrDefault(emptyList()),
+                itemsError = chaptersResult.exceptionOrNull()?.let(::message),
+            )
         }
         var details: EntryDto? = null
         var detailsError: String? = null
         var chapters: List<ItemDto> = emptyList()
         var chaptersError: String? = null
         try {
-            details = finish(loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga)
+            details = finish(loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga())
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Throwable) {
             detailsError = message(e)
         }
         try {
-            chapters = chapterItems(title, loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true).chapters)
+            chapters = chapterItems(title, loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true).chapters())
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Throwable) {
