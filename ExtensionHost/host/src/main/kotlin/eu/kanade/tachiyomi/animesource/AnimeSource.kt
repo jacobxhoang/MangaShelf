@@ -1,10 +1,16 @@
 package eu.kanade.tachiyomi.animesource
 
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimeRelation
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate
+import eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.util.awaitSingle
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import rx.Observable
 
 /**
@@ -24,6 +30,12 @@ interface AnimeSource {
 
     val lang: String
         get() = ""
+
+    /**
+     * The source's search filters (extension-lib 17 moved this here from AnimeCatalogueSource).
+     * An extension that supports no filters inherits an empty list.
+     */
+    fun getFilterList(): AnimeFilterList = AnimeFilterList()
 
     /**
      * Get the updated details for a anime.
@@ -50,13 +62,53 @@ interface AnimeSource {
     }
 
     /**
-     * Get all the available seasons for an anime
+     * Get all the available seasons for an anime.
      *
      * @since extensions-lib 16
-     * @param anime the anime to fetch seasons for.
-     * @return the anime list for the anime.
+     * @param anime the anime to look for seasons.
+     * @return the seasons for the anime.
      */
-    suspend fun getSeasonList(anime: SAnime): List<SAnime>
+    suspend fun getSeasonList(anime: SAnime): List<SAnime> = throw UnsupportedOperationException()
+
+    /**
+     * The anime's details and episodes together (extension-lib 17). Sources that answer both in
+     * one go override this; the default asks the older calls side by side, as Aniyomi does.
+     */
+    suspend fun getAnimeEpisodeUpdate(
+        anime: SAnime,
+        episodes: List<SEpisode>,
+        fetchDetails: Boolean,
+        fetchEpisodes: Boolean,
+    ): SAnimeEpisodeUpdate = supervisorScope {
+        val freshAnime = if (fetchDetails) async { getAnimeDetails(anime) } else null
+        val freshEpisodes = if (fetchEpisodes) async { getEpisodeList(anime) } else null
+        SAnimeEpisodeUpdate(freshAnime?.await() ?: anime, freshEpisodes?.await() ?: episodes)
+    }
+
+    /**
+     * The anime's details and seasons together (extension-lib 17).
+     */
+    suspend fun getAnimeSeasonUpdate(
+        anime: SAnime,
+        seasons: List<SAnime>,
+        fetchDetails: Boolean,
+        fetchSeasons: Boolean,
+    ): SAnimeSeasonUpdate = supervisorScope {
+        val freshAnime = if (fetchDetails) async { getAnimeDetails(anime) } else null
+        val freshSeasons = if (fetchSeasons) async { getSeasonList(anime) } else null
+        SAnimeSeasonUpdate(freshAnime?.await() ?: anime, freshSeasons?.await() ?: seasons)
+    }
+
+    /**
+     * Whether this source supports a related anime list for an entry (extension-lib 17).
+     */
+    val supportsRelatedAnime: Boolean
+        get() = false
+
+    /**
+     * Get anime related to [anime], grouped by relation label (extension-lib 17).
+     */
+    suspend fun getRelatedAnimeList(anime: SAnime): List<AnimeRelation> = emptyList()
 
     /**
      * Get the list of hoster for an episode. The first hoster in the list should
@@ -78,7 +130,7 @@ interface AnimeSource {
     suspend fun getVideoList(hoster: Hoster): List<Video> = throw IllegalStateException("Not used")
 
     /**
-     * Get the list of videos a episode has. Pages should be returned
+     * Get the list of videos a episode has. Videos should be returned
      * in the expected order; the index is ignored.
      *
      * @since extensions-lib 1.5

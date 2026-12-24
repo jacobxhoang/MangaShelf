@@ -558,6 +558,12 @@ struct SourceBrowserView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { store.recordSearch(trimmed) }
 
+        let listingKey = "source|\(sourceID)|\(mode.rawValue)"
+        if trimmed.isEmpty, !didApplyFilters, mangas.isEmpty,
+           let cached = store.cachedListing(for: listingKey) {
+            mangas = cached
+        }
+
         isLoading = true
         defer { isLoading = false }
 
@@ -567,6 +573,7 @@ struct SourceBrowserView: View {
             let result: [Manga]
             if trimmed.isEmpty && !didApplyFilters {
                 result = mode == .latest ? try await source.latest() : try await source.popular()
+                store.storeListing(result, for: listingKey)
             } else {
                 if !didLoadFilters {
                     _ = await loadFilters()
@@ -755,6 +762,11 @@ struct SubSourceBrowserView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { store.recordSearch(trimmed) }
 
+        let listingKey = "sub|\(sourceID)|\(subSourceID)|\(mode.rawValue)"
+        if trimmed.isEmpty, mangas.isEmpty, let cached = store.cachedListing(for: listingKey) {
+            mangas = cached
+        }
+
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -765,8 +777,10 @@ struct SubSourceBrowserView: View {
                 result = try await source.search(trimmed, in: subSourceID)
             } else if mode == .latest, supportsLatest {
                 result = try await source.latest(in: subSourceID)
+                store.storeListing(result, for: listingKey)
             } else {
                 result = try await source.popular(in: subSourceID)
+                store.storeListing(result, for: listingKey)
             }
             guard !Task.isCancelled else { return }
             mangas = result

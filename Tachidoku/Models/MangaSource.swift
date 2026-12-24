@@ -54,6 +54,8 @@ protocol MangaSource {
 
     /// A cover that already exists on disk, if the source has one.
     func coverURL(for manga: Manga) -> URL?
+    /// Headers a cover request needs (Referer, user agent), for sources whose sites check them.
+    func coverHeaders(for url: URL) -> [String: String]
 
     /// A source that holds other sources.
     func subSources() async throws -> [SubSource]
@@ -73,6 +75,7 @@ extension MangaSource {
     func preferences() async throws -> [SourcePreference] { [] }
     func setPreference(_ key: String, value: String) async throws -> [SourcePreference] { try await preferences() }
     func coverURL(for manga: Manga) -> URL? { nil }
+    func coverHeaders(for url: URL) -> [String: String] { [:] }
     /// A source with no latest list of its own shows its popular one.
     func latest() async throws -> [Manga] { try await popular() }
     var supportsLatest: Bool { false }

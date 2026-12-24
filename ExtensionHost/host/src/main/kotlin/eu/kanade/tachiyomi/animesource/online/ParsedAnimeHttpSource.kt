@@ -231,6 +231,9 @@ abstract class ParsedAnimeHttpSource : AnimeHttpSource() {
         return document.select(videoListSelector()).map { videoFromElement(it) }
     }
 
+    /** Hosters built from a URL answer through the same selector list as direct videos. */
+    override fun videoListParse(response: Response, hoster: Hoster): List<Video> = videoListParse(response)
+
     /**
      * Returns the Jsoup selector that returns a list of [Element] corresponding to each video.
      */

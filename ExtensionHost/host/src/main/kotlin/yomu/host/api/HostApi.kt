@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.Hoster
+import eu.kanade.tachiyomi.animesource.model.HttpServer
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.SerializableHoster.Companion.serialize
@@ -250,7 +251,15 @@ object HostApi {
             "latest" -> encode(browse(p.source(), p.page(), BrowseKind.LATEST))
             "search" -> encode(browse(p.source(), p.page(), BrowseKind.SEARCH, p.stringOrNull("query").orEmpty(), p.filters()))
             "filters" -> encode(filters(p.source()))
-            "details" -> encode(details(p.source(), p.string("url"), p.stringOrNull("title").orEmpty(), p.stringOrNull("memo")))
+            "details" -> encode(
+                details(
+                    p.source(),
+                    p.string("url"),
+                    p.stringOrNull("title").orEmpty(),
+                    p.stringOrNull("memo"),
+                    p.boolean("seasons"),
+                ),
+            )
             "chapters" -> encode(
                 chapters(p.mangaSource(), p.string("url"), p.stringOrNull("title").orEmpty(), p.stringOrNull("memo")),
             )
@@ -264,8 +273,18 @@ object HostApi {
             )
             "cover" -> encode(cover(p.source(), p.string("url")))
             "text" -> encode(text(p.mangaSource(), p.chapter()))
-            "episodes" -> encode(episodes(p.animeSource(), p.string("url"), p.stringOrNull("title").orEmpty()))
-            "seasons" -> encode(seasons(p.animeSource(), p.string("url"), p.stringOrNull("title").orEmpty()))
+            "episodes" -> encode(
+                episodes(
+                    p.animeSource(),
+                    p.string("url"),
+                    p.stringOrNull("title").orEmpty(),
+                    p.stringOrNull("memo"),
+                    p.boolean("seasons"),
+                ),
+            )
+            "seasons" -> encode(
+                seasons(p.animeSource(), p.string("url"), p.stringOrNull("title").orEmpty(), p.stringOrNull("memo")),
+            )
             "videos" -> encode(videos(p.animeSource(), p.episode()))
             "hoster" -> encode(hosterVideos(p.animeSource(), p.string("hoster").toHosterList().first()))
             "webUrl" -> encode(webUrl(p.source(), p))
@@ -347,9 +366,11 @@ object HostApi {
 
     private fun JsonObject.asMemo(): String? = takeIf { it.isNotEmpty() }?.toString()
 
-    private fun anime(url: String, title: String) = SAnime.create().also {
+    private fun anime(url: String, title: String, memo: String? = null, seasons: Boolean = false) = SAnime.create().also {
         it.url = url
         it.title = title
+        if (memo != null) it.memo = parseMemo(memo)
+        it.fetch_type = if (seasons) FetchType.Seasons else FetchType.Episodes
     }
 
     /** One title's last combined update, and the lock that keeps its calls one at a time. */
@@ -402,7 +423,13 @@ object HostApi {
         }
     }
 
-    private suspend fun details(loaded: LoadedSource, url: String, title: String, memo: String?): EntryDto =
+    private suspend fun details(
+        loaded: LoadedSource,
+        url: String,
+        title: String,
+        memo: String?,
+        seasons: Boolean = false,
+    ): EntryDto =
         when (loaded) {
             is LoadedSource.Manga -> mangaUpdate(loaded, url, title, memo, details = true)
                 .manga.also {
@@ -410,10 +437,24 @@ object HostApi {
                     // Some sources return only what changed, without the title (Mihon keeps the old one).
                     if (runCatching { it.title }.isFailure) it.title = title
                 }.toDto()
-            is LoadedSource.Anime -> loaded.source.getAnimeDetails(anime(url, title)).also {
-                it.url = url
-                if (runCatching { it.title }.isFailure) it.title = title
-            }.toDto()
+            is LoadedSource.Anime -> {
+                val input = anime(url, title, memo, seasons)
+                val fresh = try {
+                    loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = true, fetchEpisodes = false).anime
+                } catch (_: UnsupportedOperationException) {
+                    loaded.source.getAnimeDetails(input)
+                } catch (_: AbstractMethodError) {
+                    loaded.source.getAnimeDetails(input)
+                } catch (_: NoSuchMethodError) {
+                    loaded.source.getAnimeDetails(input)
+                }
+                fresh.also {
+                    it.url = url
+                    if (runCatching { it.title }.isFailure) it.title = title
+                    // Some details parsers return a fresh SAnime without the listing's fetch type.
+                    if (seasons) it.fetch_type = FetchType.Seasons
+                }.toDto()
+            }
         }
 
     // ---- manga ----
@@ -514,7 +555,9 @@ object HostApi {
             if (!response.isSuccessful) error("The cover returned HTTP ${response.code}.")
             val type = response.body.contentType()
             val file = File(dir, "cover-${sha1(loaded.id.toString() + url)}.${type?.subtype ?: "img"}")
-            file.outputStream().use { response.body.byteStream().copyTo(it) }
+            file.outputStream().buffered(COPY_BUFFER).use { out ->
+                response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
+            }
             return ImageDto(file.absolutePath, type?.toString(), file.length())
         }
     }
@@ -1022,8 +1065,24 @@ object HostApi {
 
     // ---- anime ----
 
-    private suspend fun episodes(loaded: LoadedSource.Anime, url: String, title: String): List<ItemDto> =
-        loaded.source.getEpisodeList(anime(url, title)).map { episode ->
+    private suspend fun episodes(
+        loaded: LoadedSource.Anime,
+        url: String,
+        title: String,
+        memo: String?,
+        seasons: Boolean,
+    ): List<ItemDto> {
+        val input = anime(url, title, memo, seasons)
+        val list = try {
+            loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
+        } catch (_: UnsupportedOperationException) {
+            loaded.source.getEpisodeList(input)
+        } catch (_: AbstractMethodError) {
+            loaded.source.getEpisodeList(input)
+        } catch (_: NoSuchMethodError) {
+            loaded.source.getEpisodeList(input)
+        }
+        return list.map { episode ->
             // Sources may leave the number unset (-1); work it out from the name as Aniyomi does.
             val dto = episode.toDto()
             if (dto.number >= 0) {
@@ -1032,10 +1091,22 @@ object HostApi {
                 dto.copy(number = ChapterRecognition.parseChapterNumber(title, dto.name, dto.number.toDouble()).toFloat())
             }
         }
+    }
 
-    /** The seasons of an anime that lists those instead of episodes (extension-lib 16). */
-    private suspend fun seasons(loaded: LoadedSource.Anime, url: String, title: String): List<EntryDto> =
-        loaded.source.getSeasonList(anime(url, title).also { it.fetch_type = FetchType.Seasons }).map { it.toDto() }
+    /** The seasons of an anime that lists those instead of episodes (extension-lib 16/17). */
+    private suspend fun seasons(loaded: LoadedSource.Anime, url: String, title: String, memo: String?): List<EntryDto> {
+        val input = anime(url, title, memo, seasons = true)
+        val list = try {
+            loaded.source.getAnimeSeasonUpdate(input, emptyList(), fetchDetails = false, fetchSeasons = true).seasons
+        } catch (_: UnsupportedOperationException) {
+            loaded.source.getSeasonList(input)
+        } catch (_: AbstractMethodError) {
+            loaded.source.getSeasonList(input)
+        } catch (_: NoSuchMethodError) {
+            loaded.source.getSeasonList(input)
+        }
+        return list.map { it.toDto() }
+    }
 
     /** Mirrors Nekoyomi's EpisodeLoader: hosters when the extension implements them, plain videos otherwise. */
     private suspend fun videos(loaded: LoadedSource.Anime, episode: SEpisode): List<HosterDto> {
@@ -1101,7 +1172,38 @@ object HostApi {
             }
             return HosterDto(hoster.hosterName, hoster.hosterUrl, emptyList(), error = error)
         }
-        return HosterDto(hoster.hosterName, hoster.hosterUrl, resolved.map { it.toDto(http.headers) })
+        return HosterDto(hoster.hosterName, hoster.hosterUrl, resolved.map { prepare(loaded, it).toDto(http.headers) })
+    }
+
+    /** Local HTTP servers a source keeps for streams that use `http://localhost:1` placeholders. */
+    private val animeServers = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, HttpServer>())
+
+    /**
+     * Extensions that serve streams through their own local HttpServer return placeholder URLs;
+     * Aniyomi points them at the server's real port before playing. The server starts on first use
+     * and is kept for as long as its source lives.
+     */
+    private fun serverFor(loaded: LoadedSource.Anime): HttpServer? {
+        val source = loaded.source
+        val http = source as? AnimeHttpSource ?: return null
+        synchronized(animeServers) { animeServers[source] }?.let { server ->
+            runCatching { if (!server.isRunning()) server.start() }
+            return server
+        }
+        val server = runCatching { http.createHttpServer() }.getOrNull()
+            ?: runCatching { http.server }.getOrNull()
+            ?: return null
+        runCatching { if (!server.isRunning()) server.start() }
+        synchronized(animeServers) { animeServers[source] = server }
+        return server
+    }
+
+    private fun prepare(loaded: LoadedSource.Anime, video: Video): Video {
+        if (!video.usesHttpServer()) return video
+        val server = serverFor(loaded) ?: return video
+        val port = runCatching { server.listeningPort }.getOrNull() ?: return video
+        if (port <= 0) return video
+        return runCatching { video.copyHttpServer(port) }.getOrDefault(video)
     }
 
     /** The video with its address: extensions may leave finding it until the video is chosen. */
@@ -1130,7 +1232,13 @@ object HostApi {
         return false
     }
 
-    private val HOSTER_METHODS = setOf("getHosterList", "hosterListRequest", "hosterListParse")
+    private val HOSTER_METHODS = setOf(
+        "getHosterList",
+        "hosterListRequest",
+        "hosterListParse",
+        "hosterListSelector",
+        "hosterFromElement",
+    )
 
     // ---- mapping ----
 
@@ -1157,6 +1265,7 @@ object HostApi {
         genres = genre.splitGenres(),
         status = status,
         initialized = initialized,
+        memo = memo.asMemo(),
         hasSeasons = fetch_type == FetchType.Seasons,
         seasonNumber = season_number.takeIf { it >= 0 },
     )
@@ -1165,7 +1274,7 @@ object HostApi {
 
     private fun SChapter.toDto() = ItemDto(url, name, chapter_number, date_upload, scanlator, memo = memo.asMemo())
 
-    private fun SEpisode.toDto() = ItemDto(url, name, episode_number, date_upload, scanlator, summary, preview_url, fillermark)
+    private fun SEpisode.toDto() = ItemDto(url, name, episode_number, date_upload, scanlator, summary, preview_url, fillermark, memo = memo.asMemo())
 
     private fun Video.toDto(sourceHeaders: Headers?) = VideoDto(
         url = videoUrl,
@@ -1225,6 +1334,7 @@ object HostApi {
             it.summary = stringOrNull("summary")
             it.preview_url = stringOrNull("previewUrl")
             it.fillermark = boolean("filler")
+            stringOrNull("memo")?.let { memo -> it.memo = parseMemo(memo) }
         }
 
         fun animeSource(): LoadedSource.Anime = source() as? LoadedSource.Anime ?: error("Not an anime source.")

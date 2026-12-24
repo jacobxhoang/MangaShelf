@@ -73,6 +73,11 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
         get() = network.client
 
     /**
+     * The site's home page, for previews that do not name a title (extension-lib 17).
+     */
+    open fun getHomeUrl(): String = baseUrl
+
+    /**
      * Enable the use of a local http server.
      *
      * Extensions are responsible for starting the server, but the app
@@ -81,6 +86,11 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      * @since extensions-lib 17
      */
     open val server: HttpServer? = null
+
+    /**
+     * Extension-lib 17's way of creating the local server; older extensions override [server].
+     */
+    open fun createHttpServer(): HttpServer? = server
 
     /**
      * Generates a unique ID for the source based on the provided [name], [lang] and

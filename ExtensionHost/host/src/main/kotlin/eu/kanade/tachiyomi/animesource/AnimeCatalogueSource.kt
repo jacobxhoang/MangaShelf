@@ -2,8 +2,14 @@ package eu.kanade.tachiyomi.animesource
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
-import rx.Observable
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate
+import eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.util.awaitSingle
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
+import rx.Observable
 
 interface AnimeCatalogueSource : AnimeSource {
 
@@ -42,7 +48,7 @@ interface AnimeCatalogueSource : AnimeSource {
     }
 
     /**
-     * Get a page with a list of latest anime updates.
+     * Get a page with a list of anime.
      *
      * @since extensions-lib 1.5
      * @param page the page number to retrieve.
@@ -52,10 +58,28 @@ interface AnimeCatalogueSource : AnimeSource {
         return fetchLatestUpdates(page).awaitSingle()
     }
 
-    /**
-     * Returns the list of filters for the source.
-     */
-    fun getFilterList(): AnimeFilterList
+    // Declared here too, as Aniyomi does, so classes compiled against lib 17's DefaultImpls find it.
+    override suspend fun getAnimeEpisodeUpdate(
+        anime: SAnime,
+        episodes: List<SEpisode>,
+        fetchDetails: Boolean,
+        fetchEpisodes: Boolean,
+    ): SAnimeEpisodeUpdate = supervisorScope {
+        val freshAnime = if (fetchDetails) async { getAnimeDetails(anime) } else null
+        val freshEpisodes = if (fetchEpisodes) async { getEpisodeList(anime) } else null
+        SAnimeEpisodeUpdate(freshAnime?.await() ?: anime, freshEpisodes?.await() ?: episodes)
+    }
+
+    override suspend fun getAnimeSeasonUpdate(
+        anime: SAnime,
+        seasons: List<SAnime>,
+        fetchDetails: Boolean,
+        fetchSeasons: Boolean,
+    ): SAnimeSeasonUpdate = supervisorScope {
+        val freshAnime = if (fetchDetails) async { getAnimeDetails(anime) } else null
+        val freshSeasons = if (fetchSeasons) async { getSeasonList(anime) } else null
+        SAnimeSeasonUpdate(freshAnime?.await() ?: anime, freshSeasons?.await() ?: seasons)
+    }
 
     // Should be replaced as soon as Anime Extension reach 1.5
     @Deprecated(

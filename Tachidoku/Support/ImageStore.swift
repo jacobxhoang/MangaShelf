@@ -45,7 +45,17 @@ final class ImageStore: @unchecked Sendable {
 
         var loaded: UIImage?
         if let remote = manga.thumbnailURL {
-            loaded = await remoteImage(remote, maxWidth: Self.coverWidth)
+            let headers = source?.coverHeaders(for: remote) ?? [:]
+            loaded = await remoteImage(remote, maxWidth: Self.coverWidth, headers: headers)
+            // A site that refuses direct covers (hotlink checks, cookies, Cloudflare) is asked
+            // through the extension's own client, as Mihon does.
+            if loaded == nil, let runtime = source as? YomuRuntimeSource {
+                loaded = await hostedCoverImage(
+                    sourceID: runtime.sourceID,
+                    packageName: runtime.packageName,
+                    url: remote
+                )
+            }
         } else if let url = source?.coverURL(for: manga) {
             loaded = await Task.detached(priority: .userInitiated) { [self] in
                 guard let data = try? Data(contentsOf: url) else { return nil }
@@ -267,20 +277,55 @@ final class ImageStore: @unchecked Sendable {
 
     /// A cover or page from the network, or from the cache on disk, shrunk to `maxWidth`.
     /// One download per address: whoever asks second waits for the same task.
-    private func remoteImage(_ url: URL, maxWidth: CGFloat) async -> UIImage? {
+    private func remoteImage(_ url: URL, maxWidth: CGFloat, headers: [String: String] = [:]) async -> UIImage? {
         let file = remoteDirectory.appendingPathComponent(Self.fileName(for: url.absoluteString))
         return await image(for: "remote|\(Int(maxWidth))|\(url.absoluteString)") { [self] in
             if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: maxWidth) {
                 return image
             }
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                let result: (Data, URLResponse)
+                if headers.isEmpty {
+                    result = try await URLSession.shared.data(from: url)
+                } else {
+                    var request = URLRequest(url: url)
+                    for (key, value) in headers {
+                        request.setValue(value, forHTTPHeaderField: key)
+                    }
+                    result = try await URLSession.shared.data(for: request)
+                }
+                let (data, response) = result
 
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     return nil
                 }
 
                 guard let image = self.prepared(data, maxWidth: maxWidth) else { return nil }
+                try? data.write(to: file, options: .atomic)
+                self.noteWrite()
+                return image
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    /// A cover the extension's own client downloads (headers, cookies, Cloudflare clearance),
+    /// kept on disk so the next launch does not ask the host again.
+    private func hostedCoverImage(sourceID: String, packageName: String, url: URL) async -> UIImage? {
+        let key = "hostcover|\(sourceID)|\(url.absoluteString)"
+        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
+        return await image(for: key) { [self] in
+            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: Self.coverWidth) {
+                return image
+            }
+            do {
+                let cover: YomuImage = try await yomuSourceCall(
+                    "cover",
+                    ["source": sourceID, "package": packageName, "url": url.absoluteString]
+                )
+                let data = try Data(contentsOf: URL(fileURLWithPath: cover.path))
+                guard let image = self.prepared(data, maxWidth: Self.coverWidth) else { return nil }
                 try? data.write(to: file, options: .atomic)
                 self.noteWrite()
                 return image

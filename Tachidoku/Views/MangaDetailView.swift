@@ -921,6 +921,9 @@ struct MangaDetailView: View {
         if details == nil, let saved = cached.details {
             details = saved
         }
+        if seasons.isEmpty, let saved = cached.seasons, !saved.isEmpty {
+            seasons = saved
+        }
     }
 
     /// The chapters that have been kept offline, rebuilt from the downloads so
@@ -1015,6 +1018,7 @@ struct MangaDetailView: View {
             seasons = list
             seasonsError = nil
             loadError = nil
+            store.chaptersCache.update(mangaID: shown.id, seasons: list)
         } catch {
             seasonsError = error.localizedDescription
         }

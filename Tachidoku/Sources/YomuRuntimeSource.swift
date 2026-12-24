@@ -225,6 +225,8 @@ final class YomuRuntimeSource: MangaSource {
     /// Whether the extension has a latest list worth a switch in Browse.
     var supportsLatest: Bool { info.supportsLatest }
 
+    func coverHeaders(for url: URL) -> [String: String] { info.headers ?? [:] }
+
     private var isAnime: Bool { info.kind == .anime }
 
     init(info: YomuSourceInfo) {
@@ -277,6 +279,8 @@ final class YomuRuntimeSource: MangaSource {
     func details(for manga: Manga) async throws -> Manga {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        // Anime sources that list seasons need their fetch type to keep it through the details call.
+        if isAnime { params["seasons"] = manga.hasSeasons == true ? "true" : "false" }
         let entry: YomuEntry = try await sourceCall("details", params)
         guard var fresh = self.manga(from: entry) else { return manga }
         // A season entry holds episodes, even if its source marks every anime as having seasons.
@@ -287,6 +291,7 @@ final class YomuRuntimeSource: MangaSource {
     func chapters(for manga: Manga) async throws -> [Chapter] {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        if isAnime { params["seasons"] = manga.hasSeasons == true ? "true" : "false" }
         let items: YomuList<YomuItem> = try await sourceCall(isAnime ? "episodes" : "chapters", params)
         return items.items.compactMap { item in
             guard !item.url.isEmpty else { return nil }
@@ -313,10 +318,9 @@ final class YomuRuntimeSource: MangaSource {
 
     /// The seasons an Aniyomi extension lists instead of episodes (extension-lib 16).
     func seasons(for manga: Manga) async throws -> [Manga] {
-        let list: YomuList<YomuEntry> = try await sourceCall(
-            "seasons",
-            ["url": manga.url, "title": manga.title]
-        )
+        var params = ["url": manga.url, "title": manga.title]
+        if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
+        let list: YomuList<YomuEntry> = try await sourceCall("seasons", params)
         return list.items.compactMap { entry in
             guard var season = self.manga(from: entry) else { return nil }
             // A season holds episodes, not another list of seasons.

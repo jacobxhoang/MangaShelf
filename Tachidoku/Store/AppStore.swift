@@ -831,6 +831,29 @@ final class AppStore {
         updates[mangaID] = list.isEmpty ? nil : list
     }
 
+    // MARK: - Source listings
+
+    /// What a source's popular or latest list last answered, kept for the session so reopening a
+    /// source shows its titles at once while the source is asked again.
+    @ObservationIgnored private var listingCache: [String: [Manga]] = [:]
+    @ObservationIgnored private var listingCacheOrder: [String] = []
+    private static let listingCacheLimit = 40
+
+    func cachedListing(for key: String) -> [Manga]? {
+        listingCache[key]
+    }
+
+    func storeListing(_ mangas: [Manga], for key: String) {
+        guard !mangas.isEmpty else { return }
+        listingCache[key] = mangas
+        listingCacheOrder.removeAll { $0 == key }
+        listingCacheOrder.append(key)
+        while listingCacheOrder.count > Self.listingCacheLimit {
+            let oldest = listingCacheOrder.removeFirst()
+            listingCache.removeValue(forKey: oldest)
+        }
+    }
+
     // MARK: - Categories
 
     /// The shelves the library is filed under (Mihon's categories).

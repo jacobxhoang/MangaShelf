@@ -17,6 +17,8 @@ final class ChapterCache: @unchecked Sendable {
         var chapters: [Chapter] = []
         var details: Manga?
         var updated: Date?
+        /// An anime's seasons, so a title that lists seasons opens on them at once.
+        var seasons: [Manga]?
     }
 
     /// How many titles' files are kept; the oldest are dropped past this.
@@ -67,11 +69,12 @@ final class ChapterCache: @unchecked Sendable {
 
     /// Keeps what a source or the app's own store just answered. Passing only chapters or
     /// only details leaves the other as it was kept.
-    func update(mangaID: String, chapters: [Chapter]? = nil, details: Manga? = nil) {
+    func update(mangaID: String, chapters: [Chapter]? = nil, details: Manga? = nil, seasons: [Manga]? = nil) {
         lock.lock()
         var entry = entries[mangaID] ?? Entry()
         if let chapters { entry.chapters = chapters }
         if let details { entry.details = details }
+        if let seasons { entry.seasons = seasons }
         entry.updated = Date()
         entries[mangaID] = entry
         checked.insert(mangaID)
