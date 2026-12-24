@@ -56,11 +56,12 @@ import yomu.host.HostRuntime
 import yomu.host.LoadedSource
 import yomu.host.NativeServices
 import yomu.host.NovelSources
+import yomu.host.Repo
+import yomu.host.RepoExtension
 import yomu.host.RepoIndex
 import yomu.host.net.SecureDns
 import yomu.host.web.HostWebViews
 import eu.kanade.tachiyomi.network.interceptor.CloudflareChallengeException
-import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import okhttp3.Cookie
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -98,7 +99,7 @@ object HostApi {
         return try {
             val parsed = Params(if (params.isBlank()) JsonObject(emptyMap()) else json.decodeFromString<JsonObject>(params))
             p = parsed
-            out.encodeToString(JsonElement.serializer(), runBlocking { dispatch(method, parsed) })
+            runBlocking { dispatch(method, parsed) }
         } catch (e: Throwable) {
             // A short trace says where an extension failed, for bug reports from the app.
             val trace = shortTrace(e)
@@ -141,13 +142,40 @@ object HostApi {
         return (top + cause).joinToString("\n")
     }
 
-    private suspend fun dispatch(method: String, p: Params): JsonElement =
+    private suspend fun dispatch(method: String, p: Params): String =
         when (method) {
             "repo" -> encode(RepoIndex(network.client, json).load(p.string("url")))
             "installed" -> encode(ExtensionRegistry.installed())
             "install" -> {
-                val repo = RepoIndex(network.client, json).load(p.string("repo"))
                 val pkg = p.string("package")
+                // The app already holds the entry it is installing from the index it read: with
+                // its addresses and the repository's key passed along, the host skips fetching
+                // and parsing the whole index again just to find them.
+                val direct = p.stringOrNull("apkUrl")?.let { apkUrl ->
+                    val base = RepoIndex.repoBase(p.string("repo"))
+                    Repo(
+                        baseUrl = base,
+                        name = p.stringOrNull("repoName") ?: base,
+                        signingKey = p.stringOrNull("signingKey"),
+                        extensions = listOf(
+                            RepoExtension(
+                                name = p.stringOrNull("name") ?: pkg,
+                                packageName = pkg,
+                                kind = RepoIndex.kindOf(pkg),
+                                versionName = p.stringOrNull("versionName").orEmpty(),
+                                versionCode = p.stringOrNull("versionCode")?.toLongOrNull() ?: 0L,
+                                libVersion = p.stringOrNull("libVersion")?.toDoubleOrNull() ?: 0.0,
+                                nsfw = p.boolean("nsfw"),
+                                torrent = false,
+                                apkUrl = apkUrl,
+                                jarUrl = p.stringOrNull("jarUrl"),
+                                iconUrl = p.stringOrNull("iconUrl"),
+                                sources = emptyList(),
+                            ),
+                        ),
+                    )
+                }
+                val repo = direct ?: RepoIndex(network.client, json).load(p.string("repo"))
                 val ext = repo.extensions.firstOrNull { it.packageName == pkg }
                     ?: error("$pkg isn't in ${repo.name}.")
                 encode(
@@ -167,9 +195,9 @@ object HostApi {
             // The user agent the app's web view must use: Cloudflare ties its clearance to it.
             "userAgent" -> encode(network.defaultUserAgentProvider())
             "setUserAgent" -> {
-                network.client // builds the client, and with it the interceptor that changes the user agent
-                val setter = CloudflareInterceptor.userAgentSetter ?: error("The network client isn't ready.")
-                setter(p.string("userAgent"))
+                val agent = p.string("userAgent")
+                network.setUserAgent(agent)
+                yomu.host.web.WebViewGlue.userAgentOverride = agent
                 encode(network.defaultUserAgentProvider())
             }
             "setCookies" -> {
@@ -220,6 +248,7 @@ object HostApi {
                 image(
                     p.mangaSource(),
                     Page(p.int("index"), p.stringOrNull("url").orEmpty(), p.stringOrNull("imageUrl")),
+                    p.stringOrNull("cachePath"),
                 ),
             )
             "cover" -> encode(cover(p.source(), p.string("url")))
@@ -231,12 +260,12 @@ object HostApi {
             "webUrl" -> encode(webUrl(p.source(), p))
             "preferences" -> encode(preferences(p.source()))
             "setPreference" -> encode(setPreference(p.source(), p.string("key"), p.string("value")))
-            "webViewEvent" -> HostWebViews.event(p.string("id"), p.string("type"), json.parseToJsonElement(p.string("data")).jsonObject)
-            "selfTest" -> selfTest()
+            "webViewEvent" -> out.encodeToString(JsonElement.serializer(), HostWebViews.event(p.string("id"), p.string("type"), json.parseToJsonElement(p.string("data")).jsonObject))
+            "selfTest" -> selfTestFor(p)
             else -> error("Unknown method '$method'.")
         }
 
-    private inline fun <reified T> encode(value: T): JsonElement = out.encodeToJsonElement(value)
+    private inline fun <reified T> encode(value: T): String = out.encodeToString(value)
 
     // ---- sources ----
 
@@ -401,15 +430,19 @@ object HostApi {
      * which many sources require: some pick a server and report back, others decrypt or
      * unscramble images in an interceptor. Writes it to the image cache and returns the file.
      */
-    private suspend fun image(loaded: LoadedSource.Manga, page: Page): ImageDto {
+    private suspend fun image(loaded: LoadedSource.Manga, page: Page, cachePath: String? = null): ImageDto {
         val source = loaded.source as? HttpSource ?: error("${loaded.name} doesn't serve images over HTTP.")
         if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
 
-        val dir = File(HostRuntime.dataDir, "cache/images").also { it.mkdirs() }
+        val dir = File(HostRuntime.dataDir, "cache/images")
         source.getImage(page).use { response ->
             val type = response.body.contentType()
-            val file = File(dir, "${sha1(source.id.toString() + page.imageUrl)}.${type?.subtype ?: "img"}")
-            file.outputStream().use { response.body.byteStream().copyTo(it) }
+            val file = cachePath?.takeIf { it.isNotEmpty() }?.let(::File)
+                ?: File(dir, "${sha1(source.id.toString() + page.imageUrl)}.${type?.subtype ?: "img"}").also { it.parentFile?.mkdirs() }
+            file.parentFile?.mkdirs()
+            file.outputStream().buffered(COPY_BUFFER).use { out ->
+                response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
+            }
             return ImageDto(file.absolutePath, type?.toString(), file.length())
         }
     }
@@ -418,7 +451,19 @@ object HostApi {
     private suspend fun text(loaded: LoadedSource.Manga, chapter: SChapter): String =
         loaded.source.getPageList(chapter).map { NovelSources.text(loaded.source, it) }.joinToString("\n")
 
-    private fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun sha1(s: String): String {
+        val bytes = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+        val chars = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val value = bytes[i].toInt() and 0xFF
+            chars[i * 2] = HEX[value ushr 4]
+            chars[i * 2 + 1] = HEX[value and 0x0F]
+        }
+        return chars.concatToString()
+    }
+
+    private const val COPY_BUFFER = 64 * 1024
+    private val HEX = "0123456789abcdef".toCharArray()
 
     /**
      * Headers a cover request needs (Referer, user agent), so the app can load covers itself. Sites
@@ -501,7 +546,21 @@ object HostApi {
 
     /** The certificate authorities Java trusts, as a PEM file the app's video engine reads. */
     private fun certificates(): String {
+        certificatesPath?.let { return it }
+        return synchronized(this) {
+            certificatesPath ?: buildCertificates().also { certificatesPath = it }
+        }
+    }
+
+    /** The last PEM written; the trust store doesn't change while the app runs. */
+    @Volatile
+    private var certificatesPath: String? = null
+
+    private fun buildCertificates(): String {
         val file = File(HostRuntime.dataDir, "cacert.pem")
+        // Reuse the PEM from an earlier run: walking the JVM's trust store and encoding
+        // every root is slow on the interpreter-only JVM, and the roots don't change.
+        if (file.isFile && file.length() > 0L) return file.absolutePath
         val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
         factory.init(null as java.security.KeyStore?)
         val encoder = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
@@ -582,24 +641,167 @@ object HostApi {
 
     // ---- self-test ----
 
+    /** The last successful self-test's JSON, kept so asking again costs nothing. */
+    @Volatile
+    private var selfTestJson: String? = null
+    private var selfTestInFlight: java.util.concurrent.CompletableFuture<String>? = null
+    private val selfTestLock = Any()
+
+    /** One run's checks at a time, on threads kept for later runs and gone with the host. */
+    private val selfTestPool: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newFixedThreadPool(5) { task ->
+            Thread(task, "self-test").apply { isDaemon = true }
+        }
+    }
+
+    /** The host build a stored answer belongs to: a new build runs the checks again. */
+    private val hostFingerprint: String by lazy {
+        runCatching {
+            val location = HostApi::class.java.protectionDomain?.codeSource?.location?.toURI() ?: return@runCatching "dev"
+            val file = File(location)
+            if (file.isFile) "${file.name}:${file.length()}:${file.lastModified()}" else "dev"
+        }.getOrDefault("dev")
+    }
+
+    /**
+     * Starts the self-test as soon as the host is up, on a thread of its own, so its answer is
+     * ready before the runtime screen asks for it.
+     */
+    fun warmUpSelfTest() {
+        Thread({
+            runCatching { selfTestFor(refresh = false) }
+        }, "self-test-warmup").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
+    }
+
     /**
      * Checks the parts extensions stand on, without an extension: JavaScript, HTML parsing, JSON and
      * an HTTPS request. Fails with every check that didn't pass.
+     *
+     * The answer is kept in memory and in `selftest.json` for the same host build. The checks run
+     * side by side (and the JavaScript ones on a single engine), so a run takes as long as its
+     * slowest check instead of the sum of them all; without `refresh` a kept answer comes straight
+     * back. The HTTPS probe is reported last and never holds the answer longer than HTTPS_WAIT_NS.
      */
-    private fun selfTest(): JsonElement {
-        val failures = mutableListOf<String>()
-        val results = buildJsonObject {
-            fun check(name: String, expected: Any?, value: () -> Any?) {
-                val actual = runCatching { value() }.getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
-                val ok = actual == expected
-                put(name, if (ok) "ok" else "got $actual")
-                if (!ok) failures += "$name: got $actual, expected $expected"
-            }
-            fun js(script: String): Any? = app.cash.quickjs.QuickJs.create().use { it.evaluate(script) }
+    private fun selfTestFor(p: Params): String = selfTestFor(p.boolean("refresh"))
 
-            put("javaScript", if (NativeServices.hasJavaScript) "JavaScriptCore" else "Rhino")
-            put("webView", NativeServices.hasWebView)
-            put("tls", if (NativeServices.hasTls && yomu.host.net.NativeTls.enabled) "Apple" else "Java")
+    private fun selfTestFor(refresh: Boolean): String {
+        if (!refresh) {
+            selfTestJson?.let { return it }
+            readStoredSelfTest()?.let { stored ->
+                selfTestJson = stored
+                return stored
+            }
+        }
+        var start: java.util.concurrent.CompletableFuture<String>? = null
+        var waitFor: java.util.concurrent.CompletableFuture<String>? = null
+        synchronized(selfTestLock) {
+            if (!refresh) selfTestJson?.let { return it }
+            val active = selfTestInFlight
+            if (active != null) {
+                waitFor = active
+            } else {
+                val future = java.util.concurrent.CompletableFuture<String>()
+                selfTestInFlight = future
+                start = future
+            }
+        }
+        val waiting = waitFor
+        if (waiting != null) {
+            return try {
+                waiting.get()
+            } catch (e: java.util.concurrent.ExecutionException) {
+                throw e.cause ?: e
+            }
+        }
+        val started = start!!
+        return try {
+            val result = computeSelfTest()
+            selfTestJson = result
+            storeSelfTest(result)
+            started.complete(result)
+            result
+        } catch (t: Throwable) {
+            started.completeExceptionally(t)
+            throw t
+        } finally {
+            synchronized(selfTestLock) {
+                if (selfTestInFlight === started) selfTestInFlight = null
+            }
+        }
+    }
+
+    private fun computeSelfTest(): String {
+        val started = System.nanoTime()
+        val results = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        fun check(name: String, expected: Any?, value: () -> Any?) {
+            val actual = runCatching { value() }.getOrElse { "${it.javaClass.simpleName}: ${it.message}" }
+            val ok = actual == expected
+            results[name] = if (ok) "ok" else "got $actual"
+            if (!ok) failures += "$name: got $actual, expected $expected"
+        }
+
+        results["javaScript"] = if (NativeServices.hasJavaScript) "JavaScriptCore" else "Rhino"
+        results["tls"] = if (NativeServices.hasTls && yomu.host.net.NativeTls.enabled) "Apple" else "Java"
+
+        val httpsResult = java.util.concurrent.CompletableFuture<String>()
+        val pending = ArrayList<java.util.concurrent.Future<*>>()
+        fun local(block: () -> Unit) {
+            pending += selfTestPool.submit(block)
+        }
+        local { selfTestJavaScript { name, expected, value -> check(name, expected, value) } }
+        local {
+            check("certificates", "ok") {
+                val file = File(certificates())
+                when {
+                    !file.isFile || file.length() == 0L -> "empty"
+                    file.bufferedReader().use { it.readLine().orEmpty() }.contains("BEGIN CERTIFICATE") -> "ok"
+                    else -> "no certificate"
+                }
+            }
+        }
+        local { check("html", "two") { org.jsoup.Jsoup.parse("<p>one<p class=a>two").selectFirst("p.a")?.text() } }
+        // Android's WebView support library, which extensions bring along, finds the host's glue.
+        local { check("webview library", emptyList<String>()) { yomu.host.web.WebViewGlue.selfTest() } }
+        check("dns message", listOf("192.0.2.7")) { SecureDns.selfTest() }
+        selfTestPool.execute {
+            httpsResult.complete(runCatching { httpsProbe() }.getOrElse { "failed: ${it.message}" })
+        }
+
+        // The network may be unavailable where this runs, so it is reported but doesn't fail the test.
+        val remaining = HTTPS_WAIT_NS - (System.nanoTime() - started)
+        results["https"] = when {
+            httpsResult.isDone -> runCatching { httpsResult.get() }.getOrElse { "failed: ${it.message}" }
+            remaining <= 0L -> "slow: still checking"
+            else -> runCatching { httpsResult.get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS) }
+                .getOrElse { "slow: still checking" }
+        }
+        for (task in pending) runCatching { task.get() }
+        val answer = buildJsonObject {
+            for (name in SELF_TEST_NAMES) {
+                when (name) {
+                    "webView" -> put(name, NativeServices.hasWebView)
+                    else -> results[name]?.let { put(name, it) }
+                }
+            }
+        }.toString()
+        if (failures.isNotEmpty()) error("Self-test failed: " + failures.joinToString("; "))
+        return answer
+    }
+
+    /** The JavaScript checks on one engine, the way an extension uses it. */
+    private fun selfTestJavaScript(check: (String, Any?, () -> Any?) -> Unit) {
+        val created = runCatching { app.cash.quickjs.QuickJs.create() }
+        val quickJs = created.getOrNull()
+        fun js(script: String): Any? {
+            val engine = quickJs ?: throw created.exceptionOrNull() ?: IllegalStateException("No JavaScript engine")
+            return engine.evaluate(script)
+        }
+        try {
             check("js string", "a\u00e9\u6f22\ud83d\ude00") { js("'a\\u00e9\\u6f22\\ud83d\\ude00'") }
             check("js int", 42) { js("40 + 2") }
             check("js double", 0.25) { js("1 / 4") }
@@ -609,34 +811,97 @@ object HostApi {
             check("js array", listOf("x", "y")) { (js("['x','y']") as Array<*>).toList() }
             check("js error", true) { runCatching { js("throw new Error('no')") }.isFailure }
             check("js binding", "HELLO 3") {
-                app.cash.quickjs.QuickJs.create().use {
-                    it.set("host", SelfTestApi::class.java, object : SelfTestApi {
-                        override fun shout(text: String, times: Int) = text.uppercase() + " " + times
-                    })
-                    it.evaluate("host.shout('hello', 3)")
-                }
+                val engine = quickJs ?: throw created.exceptionOrNull() ?: IllegalStateException("No JavaScript engine")
+                engine.set("host", SelfTestApi::class.java, object : SelfTestApi {
+                    override fun shout(text: String, times: Int) = text.uppercase() + " " + times
+                })
+                engine.evaluate("host.shout('hello', 3)")
             }
             if (NativeServices.hasJavaScript) {
                 check("js class", 7) { js("class A { #v = 7; get v() { return this.#v } } new A().v") }
                 check("js spread", 9) { js("Math.max(...[1, 9, 4])") }
                 check("js async", "function") { js("async function h() { return 1 } typeof h") }
             }
-            check("certificates", true) { File(certificates()).readText().contains("BEGIN CERTIFICATE") }
-            check("dns message", listOf("192.0.2.7")) { SecureDns.selfTest() }
-            check("html", "two") { org.jsoup.Jsoup.parse("<p>one<p class=a>two").selectFirst("p.a")?.text() }
-            // Android's WebView support library, which extensions bring along, finds the host's glue.
-            check("webview library", emptyList<String>()) { yomu.host.web.WebViewGlue.selfTest() }
-            // The network may be unavailable where this runs, so it is reported but doesn't fail the test.
-            put(
-                "https",
-                runCatching {
-                    network.client.newCall(Request.Builder().url("https://example.com/").build()).execute().use { it.code.toString() }
-                }.getOrElse { "failed: ${it.message}" },
-            )
+        } finally {
+            quickJs?.close()
         }
-        if (failures.isNotEmpty()) error("Self-test failed: " + failures.joinToString("; "))
-        return results
     }
+
+    /** One HTTPS request, with the app's TLS when it has one and the JVM's otherwise. */
+    private fun httpsProbe(timeoutMs: Int = HTTPS_TIMEOUT_MS): String {
+        val host = "example.com"
+        if (NativeServices.hasTlsBackend && yomu.host.net.NativeTls.enabled) {
+            val address = java.net.InetAddress.getByName(host).hostAddress
+            val answer = NativeServices.openTls(address, 443, host, "http/1.1", timeoutMs)
+            if (answer.startsWith("!")) return "failed: ${answer.substring(1)}"
+            val handle = answer.substringBefore('\t').toLongOrNull() ?: return "failed: no connection"
+            try {
+                val request = "HEAD / HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n".toByteArray()
+                if (NativeServices.writeTls(handle, request, 0, request.size) != 0) return "failed: write"
+                val buffer = ByteArray(512)
+                val count = NativeServices.readTls(handle, buffer, 0, buffer.size, timeoutMs)
+                if (count <= 0) return "failed: no answer"
+                val line = String(buffer, 0, count, Charsets.UTF_8).lineSequence().firstOrNull().orEmpty()
+                return line.split(' ').getOrNull(1) ?: line.ifEmpty { "no answer" }
+            } finally {
+                NativeServices.closeTls(handle)
+            }
+        }
+        val connection = java.net.URL("https://$host/").openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = timeoutMs
+        connection.readTimeout = timeoutMs
+        connection.requestMethod = "HEAD"
+        return try {
+            connection.responseCode.toString()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Every field the self-test reports, in the order it is written. */
+    private val SELF_TEST_NAMES = listOf(
+        "javaScript", "webView", "tls",
+        "js string", "js int", "js double", "js bool", "js undefined", "js arrow", "js array",
+        "js error", "js binding", "js class", "js spread", "js async",
+        "certificates", "dns message", "html", "webview library", "https",
+    )
+
+    private fun storedSelfTestFile() = File(HostRuntime.dataDir, "selftest.json")
+
+    /** The kept answer for this host build, from an earlier call or an earlier launch. */
+    private fun readStoredSelfTest(): String? = runCatching {
+        val file = storedSelfTestFile()
+        if (!file.isFile || file.length() == 0L) return@runCatching null
+        val root = out.parseToJsonElement(file.readText()) as? JsonObject ?: return@runCatching null
+        if (root["fingerprint"]?.jsonPrimitive?.content != hostFingerprint) return@runCatching null
+        (root["result"] as? JsonObject)?.toString()
+    }.getOrNull()
+
+    private fun storeSelfTest(result: String) {
+        runCatching {
+            val file = storedSelfTestFile()
+            val temp = File(HostRuntime.dataDir, "selftest.json.tmp")
+            temp.writeText(
+                buildJsonObject {
+                    put("fingerprint", hostFingerprint)
+                    put("result", out.parseToJsonElement(result))
+                }.toString(),
+            )
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Exception) {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    private const val HTTPS_TIMEOUT_MS = 1200
+    private const val HTTPS_WAIT_NS = 1_500_000_000L
 
     /** What the self-test binds into JavaScript. */
     interface SelfTestApi {
@@ -913,7 +1178,16 @@ object HostApi {
         fun page(): Int = stringOrNull("page")?.toInt() ?: 1
         fun filters(): List<FilterDto> =
             stringOrNull("filters")?.let { json.decodeFromString<List<FilterDto>>(it) }.orEmpty()
-        fun source(): LoadedSource = ExtensionRegistry.source(string("source").toLong())
+        fun source(): LoadedSource {
+            val id = string("source").toLong()
+            // The app names the package it got the source from: load only that extension's
+            // classes instead of every installed extension's the first time a source is used.
+            stringOrNull("package")?.let { pkg ->
+                runCatching { ExtensionRegistry.sources(pkg) }.getOrNull()
+                    ?.firstOrNull { it.id == id }?.let { return it }
+            }
+            return ExtensionRegistry.source(id)
+        }
         fun mangaSource(): LoadedSource.Manga = source() as? LoadedSource.Manga ?: error("Not a manga source.")
         /**
          * The chapter as the app stored it. Mihon passes the whole stored chapter, and sources read more

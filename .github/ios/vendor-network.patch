@@ -1,0 +1,45 @@
+--- a/vendor/suwayomi/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/vendor/suwayomi/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -57,6 +57,11 @@
+ 
+     fun defaultUserAgentProvider(): String = userAgent.value
+ 
++    /** Changes the agent without building the network client (it is built on the first request). */
++    fun setUserAgent(agent: String) {
++        userAgent.value = agent
++    }
++
+     init {
+         @OptIn(DelicateCoroutinesApi::class)
+         userAgent
+@@ -82,22 +87,15 @@
+                         ),
+                     ).addInterceptor(UncaughtExceptionInterceptor())
+                     .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
++                    .dispatcher(
++                        okhttp3.Dispatcher().apply {
++                            maxRequests = 64
++                            maxRequestsPerHost = 16
++                        },
++                    )
+ 
+-            // if (preferences.verboseLogging().get()) {
+-            val httpLoggingInterceptor =
+-                HttpLoggingInterceptor(
+-                    object : HttpLoggingInterceptor.Logger {
+-                        val logger = KotlinLogging.logger { }
+-
+-                        override fun log(message: String) {
+-                            logger.debug { message }
+-                        }
+-                    },
+-                ).apply {
+-                    level = HttpLoggingInterceptor.Level.BASIC
+-                }
+-            builder.addNetworkInterceptor(httpLoggingInterceptor)
+-            // }
++            // HTTP logging stays off: formatting every request and response costs interpreted
++            // bytecode on the embedded JVM, which has no JIT to make that free.
+ 
+             builder.addInterceptor(
+                 CloudflareInterceptor(setUserAgent = { userAgent.value = it }),

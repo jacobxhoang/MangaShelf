@@ -35,9 +35,8 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
   the index leaves it out) and converts the package itself.
   The app keeps the host's last installed/sources lists in `host-cache.json` so they show
   while the VM starts, loads the installed extensions' sources side by side, and passes each
-  install's APK/JAR addresses and signing key along: the host job applies
-  `.github/ios/host-direct-install.patch` so the host skips reading the repository index again
-  for an install.
+  install's APK/JAR addresses and signing key along, so the host skips reading the repository
+  index again for an install (`host-direct-install` in `HostApi.dispatch`).
   Pages' Cloudflare checks pass through `CloudflareSolver`/`CloudflarePrompt` (cookies and the
   web view's user agent go to the host). Requests carry their package and the app keeps cached
   source lists for unchanged packages, so the host class-loads an extension only when one of

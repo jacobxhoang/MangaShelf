@@ -93,22 +93,21 @@ Each page is one image, and for extension sources one call through the host:
 - **Catalogues** (`ExtensionRepositories.entry(for:)`): the repositories' entries are indexed
   by package name once per change, so the Extensions list and each update check look one
   package up instead of scanning every entry of every repository for every installed row.
-- **The host keeps what it knows** (`ExtensionRegistry`, patched by the runtime workflow):
-  the installed extension list and each source by its id are cached after the first read,
-  instead of re-reading every package's JSON from disk and scanning all sources on every
-  extension call and page image. Worker threads went from five to eight so more pages,
-  details and update checks run side by side.
+- **The host keeps what it knows** (`ExtensionRegistry`): the installed extension list
+  and each source by its id are cached after the first read, instead of re-reading every
+  package's JSON from disk and scanning all sources on every extension call and page image.
+  Worker threads went from five to eight so more pages, details and update checks run side
+  by side.
 - **The embedded VM** (`AppStore.loadHostCache`, `AppStore.loadHost`): what the host last
   installed and offered is kept in `host-cache.json` and shown on the first screen while the
   VM starts. Each extension's sources are asked for one package at a time, side by side on
   the runtime's workers, manga and anime alike. A refresh asked during another waits for it
   and then reads the host again.
-- **Installs without the index again** (`AppStore.hostInstallParams`, the host patch applied
-  by the extension runtime workflow): the app passes the entry's APK and prebuilt JAR addresses,
-  its name and the repository's signing key with the install, so the host no longer downloads
-  and parses the whole 1.8 MB repository index on the JVM for every package installed. The
-  repository's signing key is read from its repository metadata, JSON or protobuf index and
-  kept with it.
+- **Installs without the index again** (`AppStore.hostInstallParams`, `HostApi.dispatch`):
+  the app passes the entry's APK and prebuilt JAR addresses, its name and the repository's
+  signing key with the install, so the host no longer downloads and parses the whole 1.8 MB
+  repository index on the JVM for every package installed. The repository's signing key is
+  read from its repository metadata, JSON or protobuf index and kept with it.
 - **Warm machines** (`RuntimeSource.warmUp`): builds without the VM make each installed
   extension's machine and source in the background after the first screen, so the first time
   a source is opened it does not wait for them.
@@ -142,12 +141,15 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
 - **Network concurrency** (`NetworkHelper` patch): the shared OkHttp dispatcher allows 16 calls
   per host instead of five, matching the app's eight extension workers, and the BASIC HTTP
   logging interceptor is off. It formatted every request and response on the interpreter.
-- **Fast host self-test** (`HostApi.selfTest`, the `host-selftest.patch` host patch,
-  `RuntimeHomeView`): the HTTPS probe speaks to the app's TLS directly instead of building the
-  whole OkHttp client for `example.com`, the generated PEM file is reused from an earlier run
-  instead of rebuilding the trust store each time, and both slow checks run on their own threads
-  while the local checks run. The HTTPS check is capped at 2.5 s from the start, and the app
-  starts it before running the interpreter self-test and package inspection off the main thread.
+- **Fast host self-test** (`HostApi.selfTestFor`, `HostApi.warmUpSelfTest`, `RuntimeHomeView`,
+  `ExtensionRuntime.call(priority:)`): the host runs the checks once at startup, on a thread of
+  its own, and keeps the answer in memory and in `selftest.json` for the same host build, so
+  opening the runtime screen (or the next launch) returns it at once. A fresh run executes the
+  JavaScript, HTML, certificate, WebView and HTTPS checks side by side on a kept pool of
+  threads, all JavaScript checks share one engine, the PEM file is reused from an earlier run,
+  and the HTTPS probe uses the app's TLS directly and never holds the answer past 1.5 s. The app
+  also shows the stored answer while the host starts, and asks on a dedicated thread that never
+  waits behind extension loading.
 - **JNI boundaries**: string parameters that are ASCII use `NewStringUTF` directly; TLS reads
   and writes under 8 KiB use a C stack buffer instead of malloc/free for every OkHttp read.
 - **Swift around the host** (`ExtensionRuntime`): flat string parameter maps are encoded with

@@ -80,12 +80,21 @@ object ExtensionRegistry {
 
     private val classLoaders = ConcurrentHashMap<String, URLClassLoader>()
     private val loaded = ConcurrentHashMap<String, List<LoadedSource>>()
+    /** Installed extensions as last read: every call on a source asks for them, and reading
+     *  each package's JSON from disk again for every page or chapter is wasted work. */
+    @Volatile
+    private var installedCache: List<InstalledExtension>? = null
+    /** Sources by their id, once looked up: a call on a source no longer scans them all. */
+    private val sourceById = ConcurrentHashMap<Long, LoadedSource>()
 
     fun init(root: File) {
         this.root = root.also { it.mkdirs() }
     }
 
-    fun clearLoadedSources() = loaded.clear()
+    fun clearLoadedSources() {
+        loaded.clear()
+        sourceById.clear()
+    }
 
     private fun jarFile(pkg: String) = File(root, "$pkg.jar")
     private fun infoFile(pkg: String) = File(root, "$pkg.json")
@@ -107,10 +116,13 @@ object ExtensionRegistry {
         trustedFile.writeText((kept + "$pkg $signer").joinToString("\n", postfix = "\n"))
     }
 
-    fun installed(): List<InstalledExtension> =
-        root.listFiles { f -> f.extension == "json" }.orEmpty()
+    fun installed(): List<InstalledExtension> {
+        installedCache?.let { return it }
+        return root.listFiles { f -> f.extension == "json" }.orEmpty()
             .mapNotNull { runCatching { json.decodeFromString<InstalledExtension>(it.readText()) }.getOrNull() }
             .sortedBy { it.name }
+            .also { installedCache = it }
+    }
 
     fun installedOrNull(pkg: String): InstalledExtension? =
         infoFile(pkg).takeIf { it.exists() }?.let { json.decodeFromString<InstalledExtension>(it.readText()) }
@@ -172,6 +184,7 @@ object ExtensionRegistry {
                 binary = binary,
             )
             infoFile(ext.packageName).writeText(json.encodeToString(installed))
+            installedCache = null
             return installed
         } finally {
             apk.delete()
@@ -207,20 +220,23 @@ object ExtensionRegistry {
     /** Rebuilds an extension's sources on next use, after a setting changed (the class loader is kept). */
     fun reload(pkg: String) {
         loaded.remove(pkg)
+        sourceById.clear()
     }
 
     fun uninstall(pkg: String) {
         loaded.remove(pkg)
+        sourceById.clear()
         classLoaders.remove(pkg)?.close()
         jarFile(pkg).delete()
         infoFile(pkg).delete()
+        installedCache = null
     }
 
     /** Builds (once) and returns the sources an installed extension provides. */
     fun sources(pkg: String): List<LoadedSource> =
-        loaded.getOrPut(pkg) {
+        loaded.computeIfAbsent(pkg) {
             val info = installedOrNull(pkg) ?: throw ExtensionInstallException("$pkg isn't installed.")
-            val loader = classLoaders.getOrPut(pkg) { ChildFirstURLClassLoader(arrayOf(jarFile(pkg).toURI().toURL())) }
+            val loader = classLoaders.computeIfAbsent(pkg) { ChildFirstURLClassLoader(arrayOf(jarFile(pkg).toURI().toURL())) }
 
             info.sourceClassNames.flatMap { className ->
                 val instance = Class.forName(className, false, loader).getDeclaredConstructor().newInstance()
@@ -237,7 +253,8 @@ object ExtensionRegistry {
     fun allSources(): List<LoadedSource> = installed().flatMap { runCatching { sources(it.packageName) }.getOrDefault(emptyList()) }
 
     fun source(id: Long): LoadedSource =
-        allSources().firstOrNull { it.id == id } ?: throw ExtensionInstallException("No installed source with id $id.")
+        sourceById[id] ?: allSources().firstOrNull { it.id == id }?.also { sourceById[id] = it }
+            ?: throw ExtensionInstallException("No installed source with id $id.")
 
     private fun download(url: String, to: File) {
         network.client.newCall(Request.Builder().url(url).build()).execute().use { response ->

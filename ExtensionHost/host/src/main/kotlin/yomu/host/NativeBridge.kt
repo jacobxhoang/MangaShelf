@@ -20,6 +20,9 @@ object NativeBridge {
     fun start(dataDir: String): String =
         try {
             HostRuntime.start(File(dataDir))
+            // The runtime screen's checks start now, beside the app's first calls, so opening
+            // that screen never waits for them.
+            runCatching { HostApi.warmUpSelfTest() }
             """{"ok":true}"""
         } catch (e: Throwable) {
             error(e)

@@ -196,18 +196,14 @@ jobs:
           grep -q 'vendor/android-jar' settings.gradle.kts
           sed -n '/dependencyResolutionManagement/,/^}/p' settings.gradle.kts
 
-      - name: Apply the host patches
+      - name: Apply the vendor network patch
         working-directory: ExtensionHost
         run: |
           set -euo pipefail
-          # The app passes the entry's own addresses and the repository's key with an install,
-          # so the host does not download and parse the whole index again on the JVM for it;
-          # the registry keeps the installed list and source lookup between calls.
-          : > patch.log
-          for file in host-direct-install.patch host-registry-cache.patch host-speed.patch host-selftest.patch; do
-            echo "Applying $file" | tee -a patch.log
-            patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/$file" 2>&1 | tee -a patch.log
-          done
+          # Suwayomi's own NetworkHelper gets the app's user agent without building the client,
+          # a dispatcher wide enough for the app's extension workers, and no logging interceptor
+          # (formatting every request on the interpreter-only JVM was wasted time).
+          patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/vendor-network.patch" 2>&1 | tee patch.log
 
       - name: Build host JARs
         id: build

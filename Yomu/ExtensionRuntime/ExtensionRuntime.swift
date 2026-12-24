@@ -47,6 +47,10 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     private let lock = NSLock()
     private var jobs: [@Sendable () -> Void] = []
     private let jobAvailable = DispatchSemaphore(value: 0)
+    /// Quick calls of their own thread: opening the runtime screen never waits behind the
+    /// extension loading that may keep every worker busy.
+    private var priorityJobs: [@Sendable () -> Void] = []
+    private let priorityAvailable = DispatchSemaphore(value: 0)
     private var events: [@Sendable () -> Void] = []
     private let eventAvailable = DispatchSemaphore(value: 0)
     private var startTask: Task<Void, Error>?
@@ -59,6 +63,11 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
             thread.qualityOfService = .userInitiated
             thread.start()
         }
+        let priorityThread = Thread { [unowned self] in self.priorityLoop() }
+        priorityThread.name = "ExtensionRuntime-priority"
+        priorityThread.stackSize = Self.workerStackSize
+        priorityThread.qualityOfService = .userInitiated
+        priorityThread.start()
         // Web view events have a thread of their own: every worker may be waiting for one.
         let eventThread = Thread { [unowned self] in self.eventLoop() }
         eventThread.name = "ExtensionRuntime-events"
@@ -86,10 +95,12 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     }
 
     /// Calls a host method (see HostApi in the extension host) and decodes its JSON result.
+    /// With `priority`, the call runs on its own thread instead of behind the worker queue.
     func call<Result: Decodable>(
         _ method: String,
         _ params: [String: String] = [:],
-        as type: Result.Type = Result.self
+        as type: Result.Type = Result.self,
+        priority: Bool = false
     ) async throws -> Result {
         // JavaScript extensions run in their own runtime.
         if ModuleRuntime.handles(params) { return try await ModuleRuntime.shared.call(method, params, as: type) }
@@ -98,7 +109,7 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
             // Foundation's JSON writer is enough for the flat URL-parameter maps the host takes.
             let paramsJSON = (try? JSONSerialization.data(withJSONObject: params))
                 .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
-            let data = await run { Self.take(yomu_jvm_call(method, paramsJSON)) }
+            let data = await run(priority: priority) { Self.take(yomu_jvm_call(method, paramsJSON)) }
             return try Self.decode(Result.self, from: data)
         } catch {
             let message = AppLogMessage.withoutAddresses(error.localizedDescription)
@@ -234,15 +245,32 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
 
     // MARK: - Worker threads
 
-    private func run<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    private func run<T: Sendable>(priority: Bool = false, _ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
-            enqueue { continuation.resume(returning: body()) }
+            if priority {
+                enqueuePriority { continuation.resume(returning: body()) }
+            } else {
+                enqueue { continuation.resume(returning: body()) }
+            }
         }
     }
 
     private func enqueue(_ job: @escaping @Sendable () -> Void) {
         lock.withLock { jobs.append(job) }
         jobAvailable.signal()
+    }
+
+    private func enqueuePriority(_ job: @escaping @Sendable () -> Void) {
+        lock.withLock { priorityJobs.append(job) }
+        priorityAvailable.signal()
+    }
+
+    private func priorityLoop() {
+        while true {
+            priorityAvailable.wait()
+            let job: (@Sendable () -> Void)? = lock.withLock { priorityJobs.isEmpty ? nil : priorityJobs.removeFirst() }
+            job?()
+        }
     }
 
     private func eventLoop() {

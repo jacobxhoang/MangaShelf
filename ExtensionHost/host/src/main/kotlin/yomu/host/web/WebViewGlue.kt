@@ -98,8 +98,13 @@ object WebViewGlue {
             versionCode = (versionName.substringBefore('.').toIntOrNull() ?: 0) * 100_000
         }
 
+    /** The browser agent the app chose (see HostApi.setUserAgent): no Injekt lookup needed here. */
+    @Volatile
+    var userAgentOverride: String? = null
+
     private fun chromeVersion(): String {
-        val agent = runCatching { Injekt.get<NetworkHelper>().defaultUserAgentProvider() }.getOrNull().orEmpty()
+        val agent = userAgentOverride
+            ?: runCatching { Injekt.get<NetworkHelper>().defaultUserAgentProvider() }.getOrNull().orEmpty()
         return Regex("""Chrome/([\d.]+)""").find(agent)?.groupValues?.get(1) ?: "149.0.0.0"
     }
 

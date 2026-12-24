@@ -166,7 +166,7 @@ struct RuntimeHomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Run again") {
-                    run()
+                    run(refreshHostTest: true)
                 }
             }
         }
@@ -179,8 +179,9 @@ struct RuntimeHomeView: View {
         selfTest.filter(\.passed).count
     }
 
-    private func run() {
-        runHostTest()
+    private func run(refreshHostTest: Bool = false) {
+        loadHostTestCache()
+        runHostTest(refresh: refreshHostTest)
 
         let items = store.extensionStore.extensions.map { item in
             (item: item, url: store.extensionStore.packageURL(for: item))
@@ -225,6 +226,11 @@ struct RuntimeHomeView: View {
         let passed: Bool
     }
 
+    /// The host's self-test file: the host build it belongs to and the answer it gave.
+    private struct CachedHostTest: Decodable {
+        let result: [String: HostValue]
+    }
+
     /// Values the host answers with: a check's result can be a string, a flag or a number.
     private enum HostValue: Decodable {
         case text(String)
@@ -259,7 +265,7 @@ struct RuntimeHomeView: View {
         }
     }
 
-    private func runHostTest() {
+    private func runHostTest(refresh: Bool = false) {
         guard ExtensionRuntime.shared.isBundled else { return }
 
         isTestingHost = true
@@ -267,7 +273,15 @@ struct RuntimeHomeView: View {
 
         Task {
             do {
-                let result: [String: HostValue] = try await ExtensionRuntime.shared.call("selfTest")
+                // The host runs these checks at startup and keeps the answer, so without a
+                // refresh this returns it at once; the call has a thread of its own so it never
+                // waits behind extensions loading.
+                let params = refresh ? ["refresh": "true"] : [:]
+                let result: [String: HostValue] = try await ExtensionRuntime.shared.call(
+                    "selfTest",
+                    params,
+                    priority: true
+                )
                 hostTest = result
                     .map { HostCheck(name: $0.key, value: $0.value.text, passed: $0.value.passed) }
                     .sorted { $0.name < $1.name }
@@ -277,5 +291,20 @@ struct RuntimeHomeView: View {
             }
             isTestingHost = false
         }
+    }
+
+    /// The host's last answer for this build, shown at once while this launch's answer comes in.
+    private func loadHostTestCache() {
+        guard hostTest.isEmpty else { return }
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ExtensionHost", isDirectory: true)
+            .appendingPathComponent("selftest.json")
+        guard let url,
+              let data = try? Data(contentsOf: url),
+              let cached = try? JSONDecoder().decode(CachedHostTest.self, from: data)
+        else { return }
+        hostTest = cached.result
+            .map { HostCheck(name: $0.key, value: $0.value.text, passed: $0.value.passed) }
+            .sorted { $0.name < $1.name }
     }
 }
