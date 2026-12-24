@@ -115,6 +115,14 @@ object Sweep {
             val sources = stage(stage) { call("sources", "package" to ext.packageName) }.jsonArray
             val source = sources.map { it.jsonObject }.firstOrNull { it.str("lang") == lang } ?: sources.first().jsonObject
             val sourceId = source.str("id")!!
+            stage = "filters"
+            stage(stage) { call("filters", "source" to sourceId) }
+            if (source.str("supportsLatest") == "true") {
+                stage = "latest"
+                val latest = stage(stage) { call("latest", "source" to sourceId, "page" to "1") }.jsonObject["entries"]
+                if (latest == null) throw StageFailure(stage, "No latest list", "Empty")
+            }
+            stage = "browse"
             val entries = stage(stage) { call("popular", "source" to sourceId) }.jsonObject["entries"]!!.jsonArray
             if (entries.isEmpty()) throw StageFailure(stage, "The popular list is empty", "Empty")
             val entry = entries.first().jsonObject

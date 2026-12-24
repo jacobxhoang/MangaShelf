@@ -85,3 +85,10 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
 the newest iOS runtime). The tests pin the rules the parity work rests on: merging a details
 answer without losing what is known, which chapters count as new, an older settings or library
 file still loading, a filter list read from a source, and a backup written and read back.
+
+The host job runs a smoke test (`Sweep` in `yomu.host`) over a sample of real Keiyoushi manga and
+Aniyomi anime extensions from their published repositories: install, sources, filters, latest and
+popular lists, the combined title update, pages or stream lists, and the first page image or
+playable video, all through the same JSON calls the app makes. It talks to live sites, so it never
+fails the build; each extension's result is a notice annotation and each failure a warning that
+names the stage and error, on the run's check page.
