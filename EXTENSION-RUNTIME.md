@@ -87,8 +87,10 @@ answer without losing what is known, which chapters count as new, an older setti
 file still loading, a filter list read from a source, and a backup written and read back.
 
 The host job runs a smoke test (`Sweep` in `yomu.host`) over a sample of real Keiyoushi manga and
-Aniyomi anime extensions from their published repositories: install, sources, filters, latest and
-popular lists, the combined title update, pages or stream lists, and the first page image or
-playable video, all through the same JSON calls the app makes. It talks to live sites, so it never
-fails the build; each extension's result is a notice annotation and each failure a warning that
-names the stage and error, on the run's check page.
+Aniyomi anime extensions from their published repositories: install, warm-up, sources, filters,
+latest and popular lists, the combined title update, pages or stream lists, and the first page
+image or playable video, all through the same JSON calls the app makes. It talks to live sites, so
+it never fails the build; each extension's result is a notice annotation and each failure a
+warning that names the stage and error, on the run's check page. Beside it, a wider sweep over
+each repository's English extensions reports its pass counts and grouped failure causes in one
+notice, so compatibility gaps across many more sources show up without failing the build.

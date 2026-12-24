@@ -124,8 +124,15 @@ object HostApi {
      * instead of the JVM's wording.
      */
     private fun linkageMessage(e: Throwable, p: Params?): String? {
-        val missing = generateSequence(e) { it.cause }.filterIsInstance<LinkageError>().firstOrNull() ?: return null
-        val what = missing.message?.substringBefore(" (")?.replace('/', '.') ?: missing.javaClass.simpleName
+        val causes = generateSequence(e) { it.cause }.toList()
+        val missing = causes.lastOrNull { it is LinkageError } ?: return null
+        val what = if (missing is ExceptionInInitializerError && missing.cause != null) {
+            val cause = missing.cause!!
+            cause.message?.substringBefore(" (")?.replace('/', '.')?.takeIf { it.isNotBlank() }
+                ?.let { "${cause.javaClass.simpleName}: $it" } ?: cause.javaClass.simpleName
+        } else {
+            missing.message?.substringBefore(" (")?.replace('/', '.') ?: missing.javaClass.simpleName
+        }
         val pkg = p?.stringOrNull("package")
             ?: runCatching { p?.source()?.packageName }.getOrNull()
         val ext = pkg?.let { ExtensionRegistry.installedOrNull(it) }

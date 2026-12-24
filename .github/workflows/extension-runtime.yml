@@ -307,8 +307,9 @@ jobs:
             tail -25 smoke.log | while IFS= read -r line; do echo "::warning title=smoke-log::${line:0:900}"; done
           fi
 
-      # Temporary diagnostic: sweeps a wider sample of each repository's English extensions and
-      # reports the pass count and grouped failures in one notice.
+      # Sweeps a wider sample of each repository's English extensions to catch compatibility
+      # regressions beyond the named smoke set; reports the pass count and grouped failures in
+      # one notice. Live sites fail here from time to time, so it never fails the build.
       - name: Broad extension sweep
         continue-on-error: true
         working-directory: ExtensionHost
@@ -340,12 +341,12 @@ jobs:
                   err = (r.get('error') or '').replace('\n', ' ')
                   sig = re.sub(r'https?://\S+', '<url>', err)
                   sig = re.sub(r'\d+', '#', sig)
-                  sig = re.sub(r"'[^']*'", "'x'", sig)[:70]
+                  sig = re.sub(r"'[^']*'", "'x'", sig)[:140]
                   key = f"{r.get('stage')} | {r.get('errorType')} | {sig}"
                   groups[key] += 1
                   examples.setdefault(key, r.get('name'))
               lines = [f"{os.path.basename(path)}: {ok}/{len(rows)} work"]
-              for key, n in groups.most_common(8):
+              for key, n in groups.most_common(6):
                   lines.append(f"{n}x {key} (e.g. {examples[key]})")
               return " | ".join(lines)
 
