@@ -26,7 +26,7 @@ The first frame draws at once from the defaults: nothing is read on the launch t
   state, so the host answers as soon as it can. What the host last installed and offered is
   read from `host-cache.json` alongside the state, so the extensions and their sources are in
   place while the VM boots.
-- **Optimized Run builds** (`Yomu.xcodeproj`): Debug compiles Swift with `-O` and C with `-O2`,
+- **Optimized Run builds** (`Tachidoku.xcodeproj`): Debug compiles Swift with `-O` and C with `-O2`,
   so the app the Run button builds runs its interpreter, decoders and views at full speed.
 - **State saves** (`AppStore.save`): written on a background queue, one write at a time, with
   the newest state winning; page turns and settings keystrokes never wait on the disk.

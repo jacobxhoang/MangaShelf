@@ -1,6 +1,6 @@
 //
 //  HostSelfTestLoadingView.swift
-//  Yomu
+//  Tachidoku
 //
 //  The screen shown while the extension host runs its self-test as the app starts.
 //
@@ -24,7 +24,7 @@ struct HostSelfTestLoadingView: View {
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
 
             VStack(spacing: Space.tight) {
-                Text("Yomu")
+                Text("Tachidoku")
                     .font(.title2.weight(.semibold))
                 Text("Running the host self-test")
                     .font(.subheadline)
@@ -37,7 +37,7 @@ struct HostSelfTestLoadingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Yomu is starting")
+        .accessibilityLabel("Tachidoku is starting")
         .accessibilityValue("Running the host self-test")
     }
 }

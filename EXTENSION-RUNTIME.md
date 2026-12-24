@@ -22,7 +22,7 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
   libraries and ships `Runtime/java-home.aar` (an Apple Archive of ~12,000 files, unpacked on
   first launch) plus `Runtime/app/*.jar`.
 
-## What Yomu does now
+## What Tachidoku does now
 
 - **The host is wired**: `Sources/YomuRuntimeSource.swift` turns the host's answers (`Dto.kt`)
   into the app's sources, and every call goes through `ExtensionRuntime.shared.call`. A source
@@ -51,7 +51,7 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
 1. **Build pipeline** — `.github/workflows/extension-runtime.yml` builds the JVM (`jvm`) and
    the host JARs (`host`) from this repository's `ExtensionHost/`, using Suwayomi-Server for
    the Android compatibility layer.
-2. **The runtime files** — `Yomu/ExtensionRuntime/` holds `ExtensionRuntime.swift`,
+2. **The runtime files** — `Tachidoku/ExtensionRuntime/` holds `ExtensionRuntime.swift`,
    `YomuJVM.c/.h`, `YomuHostServices.c/.h`, `YomuImageServices.c`, `JNI/jni.h`,
    `HostWebViews.swift`, `HostTls.swift`, `CloudflareSolver.swift`, `CloudflarePrompt.swift`,
    `HostPageScripts.swift`, `ExtensionFailure.swift`, `JavaHome.swift`,
@@ -63,7 +63,7 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
    `host-jars`, packs `lib/` into `Runtime/java-home.aar`, writes the xcconfig that links
    `static/*.a` (`-force_load`, `-export_dynamic`, `STRIP_STYLE=non-global`,
    `DEAD_CODE_STRIPPING=NO`), runs `.github/ios/build-ipa.sh` and uploads
-   `Yomu-unsigned.ipa`. Push this repo to GitHub, run the **Extension runtime** workflow by
+   `Tachidoku-unsigned.ipa`. Push this repo to GitHub, run the **Extension runtime** workflow by
    hand (workflow_dispatch), then install the IPA from the run's artifacts (TrollStore or
    your own signing). The simulator build (Run) stays without the runtime.
 5. **JavaScript/TypeScript extensions** (later) — the module runtime in JavaScriptCore.

@@ -40,7 +40,7 @@ final class ExtensionStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         return ExtensionStore(
-            root: base.appendingPathComponent("Yomu", isDirectory: true)
+            root: base.appendingPathComponent("Tachidoku", isDirectory: true)
                 .appendingPathComponent("Extensions", isDirectory: true)
         )
     }()

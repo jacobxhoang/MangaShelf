@@ -1,11 +1,11 @@
 //
-//  YomuUITestsLaunchTests.swift
-//  YomuUITests
+//  TachidokuUITestsLaunchTests.swift
+//  TachidokuUITests
 //
 
 import XCTest
 
-final class YomuUITestsLaunchTests: XCTestCase {
+final class TachidokuUITestsLaunchTests: XCTestCase {
 
     override class var runsForEachTargetApplicationUIConfiguration: Bool {
         true

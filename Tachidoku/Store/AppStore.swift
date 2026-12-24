@@ -48,7 +48,7 @@ final class AppStore {
     private(set) var scriptedSources: [ScriptedSource] = []
     private(set) var scriptErrors: [String] = []
 
-    /// Extensions the Yomu host installed (its JVM runs their own code), and the sources they
+    /// Extensions the Tachidoku host installed (its JVM runs their own code), and the sources they
     /// provide, the way Mihon lists them on Android.
     private(set) var hostInstalled: [YomuInstalled] = []
     private(set) var hostSources: [YomuRuntimeSource] = []
@@ -69,7 +69,7 @@ final class AppStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
 
-        directory = base.appendingPathComponent("Yomu", isDirectory: true)
+        directory = base.appendingPathComponent("Tachidoku", isDirectory: true)
         Self.adoptLegacyDirectory(in: base)
         stateURL = directory.appendingPathComponent("state.json")
         hostCacheURL = directory.appendingPathComponent("host-cache.json")
@@ -217,30 +217,31 @@ final class AppStore {
         return state
     }
 
-    /// The app was called MangaShelf before: what it kept in that folder — the library, the
-    /// imported extensions, the downloads — moves into the new one the first time it opens.
+    /// The app was called Yomu and, before that, MangaShelf: what it kept in those folders — the
+    /// library, the imported extensions, the downloads — moves into the new one the first time it opens.
     private static func adoptLegacyDirectory(in base: URL) {
         let fileManager = FileManager.default
-        let legacy = base.appendingPathComponent("MangaShelf", isDirectory: true)
-        let current = base.appendingPathComponent("Yomu", isDirectory: true)
-        guard fileManager.fileExists(atPath: legacy.path),
-              !fileManager.fileExists(atPath: current.appendingPathComponent("state.json").path)
-        else { return }
-        if !fileManager.fileExists(atPath: current.path) {
-            try? fileManager.moveItem(at: legacy, to: current)
-            return
-        }
-        // A folder already made under the new name (by the extension store, say) keeps its
-        // places; the rest come over from the old one.
-        let items = (try? fileManager.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
-        for item in items {
-            let target = current.appendingPathComponent(item.lastPathComponent)
-            guard !fileManager.fileExists(atPath: target.path) else { continue }
-            try? fileManager.moveItem(at: item, to: target)
+        let current = base.appendingPathComponent("Tachidoku", isDirectory: true)
+        guard !fileManager.fileExists(atPath: current.appendingPathComponent("state.json").path) else { return }
+        for old in ["Yomu", "MangaShelf"] {
+            let legacy = base.appendingPathComponent(old, isDirectory: true)
+            guard fileManager.fileExists(atPath: legacy.path) else { continue }
+            if !fileManager.fileExists(atPath: current.path) {
+                try? fileManager.moveItem(at: legacy, to: current)
+                continue
+            }
+            // A folder already made under the new name (by the extension store, say) keeps its
+            // places; the rest come over from the old one.
+            let items = (try? fileManager.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil)) ?? []
+            for item in items {
+                let target = current.appendingPathComponent(item.lastPathComponent)
+                guard !fileManager.fileExists(atPath: target.path) else { continue }
+                try? fileManager.moveItem(at: item, to: target)
+            }
         }
     }
 
-    // MARK: - The Yomu host
+    // MARK: - The Tachidoku host
 
     /// What the host last said it installed and offers, kept beside the state so the next
     /// launch shows the extensions and their sources at once while the VM starts.
@@ -1101,7 +1102,7 @@ final class AppStore {
     /// A backup file: the library, where each title was left, the chapters read, the settings
     /// and the history. Files written under the app's old name still restore.
     struct Backup: Codable {
-        var format = "Yomu backup"
+        var format = "Tachidoku backup"
         var version = 1
         var exported = Date()
         var library: [LibraryEntry] = []
@@ -1120,7 +1121,7 @@ final class AppStore {
         case notABackup
 
         var errorDescription: String? {
-            "That file is not a Yomu backup."
+            "That file is not a Tachidoku backup."
         }
     }
 
@@ -1197,7 +1198,7 @@ final class AppStore {
         guard let data = try? backupData() else { return }
 
         let directory = automaticBackupDirectory
-        let url = directory.appendingPathComponent("Yomu auto \(Int(now.timeIntervalSince1970)).json")
+        let url = directory.appendingPathComponent("Tachidoku auto \(Int(now.timeIntervalSince1970)).json")
         let backups = await Task.detached(priority: .utility) { () -> [AutomaticBackup]? in
             let manager = FileManager.default
             try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1251,7 +1252,7 @@ final class AppStore {
     @MainActor
     func restore(from data: Data) throws {
         // Backups written under the app's old name restore too.
-        let formats: Set<String> = ["Yomu backup", "MangaShelf backup"]
+        let formats: Set<String> = ["Tachidoku backup", "Yomu backup", "MangaShelf backup"]
         guard let backup = try? Self.decoder.decode(Backup.self, from: data),
               formats.contains(backup.format)
         else { throw BackupError.notABackup }

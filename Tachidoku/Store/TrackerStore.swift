@@ -669,7 +669,7 @@ final class TrackerStore {
         do {
             return try JSONDecoder().decode(TrackerTokenResponse.self, from: data)
         } catch {
-            throw TrackerError.message("\(service.title) sent a sign-in answer Yomu could not read.")
+            throw TrackerError.message("\(service.title) sent a sign-in answer Tachidoku could not read.")
         }
     }
 
@@ -721,7 +721,7 @@ final class TrackerStore {
         } catch let error as TrackerError {
             throw error
         } catch {
-            throw TrackerError.message("\(service.title) sent an answer Yomu could not read.")
+            throw TrackerError.message("\(service.title) sent an answer Tachidoku could not read.")
         }
     }
 
@@ -812,7 +812,7 @@ final class TrackerStore {
             throw TrackerError.message(error.message)
         }
         guard let payload = envelope.data else {
-            throw TrackerError.message("AniList sent an answer Yomu could not read.")
+            throw TrackerError.message("AniList sent an answer Tachidoku could not read.")
         }
         return payload
     }

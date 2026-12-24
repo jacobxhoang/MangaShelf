@@ -10,14 +10,14 @@
 set -euo pipefail
 
 file="${1:?OpenJDK checkout}/src/hotspot/os/bsd/os_bsd.cpp"
-marker='Yomu: java.home from JAVA_HOME'
+marker='Tachidoku: java.home from JAVA_HOME'
 grep -q "$marker" "$file" && exit 0
 
 # openjdk-mobile.patch leaves "#endif" right before the Apple build's set_java_home; that pair
 # occurs once.
 perl -0pi -e '
   s{(#endif\n)(    Arguments::set_java_home\(buf\);)}{$1#ifdef __IOS__
-    // Yomu: java.home from JAVA_HOME when set, so an app can keep it outside its bundle.
+    // Tachidoku: java.home from JAVA_HOME when set, so an app can keep it outside its bundle.
     {
       const char* app_java_home = ::getenv("JAVA_HOME");
       if (app_java_home != nullptr && app_java_home[0] != 0 && strlen(app_java_home) < bufsize) {

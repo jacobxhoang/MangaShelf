@@ -12,21 +12,21 @@
 			containerPortal = 0A0000000000000000000001 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 0A0000000000000000000006;
-			remoteInfo = Yomu;
+			remoteInfo = Tachidoku;
 		};
 		0A0000000000000000000031 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0A0000000000000000000001 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 0A0000000000000000000006;
-			remoteInfo = Yomu;
+			remoteInfo = Tachidoku;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		0A0000000000000000000003 /* Yomu.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Yomu.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A0000000000000000000023 /* YomuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = YomuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A0000000000000000000033 /* YomuUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = YomuUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0A0000000000000000000003 /* Tachidoku.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tachidoku.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0A0000000000000000000023 /* TachidokuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TachidokuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0A0000000000000000000033 /* TachidokuUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TachidokuUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -35,27 +35,27 @@
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = 0A0000000000000000000006 /* Yomu */;
+			target = 0A0000000000000000000006 /* Tachidoku */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		0A0000000000000000000005 /* Yomu */ = {
+		0A0000000000000000000005 /* Tachidoku */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				0A0000000000000000000011 /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
 			);
-			path = Yomu;
+			path = Tachidoku;
 			sourceTree = "<group>";
 		};
-		0A0000000000000000000025 /* YomuTests */ = {
+		0A0000000000000000000025 /* TachidokuTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = YomuTests;
+			path = TachidokuTests;
 			sourceTree = "<group>";
 		};
-		0A0000000000000000000035 /* YomuUITests */ = {
+		0A0000000000000000000035 /* TachidokuUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = YomuUITests;
+			path = TachidokuUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -88,9 +88,9 @@
 		0A0000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000005 /* Yomu */,
-				0A0000000000000000000025 /* YomuTests */,
-				0A0000000000000000000035 /* YomuUITests */,
+				0A0000000000000000000005 /* Tachidoku */,
+				0A0000000000000000000025 /* TachidokuTests */,
+				0A0000000000000000000035 /* TachidokuUITests */,
 				0A0000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -98,9 +98,9 @@
 		0A0000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				0A0000000000000000000003 /* Yomu.app */,
-				0A0000000000000000000023 /* YomuTests.xctest */,
-				0A0000000000000000000033 /* YomuUITests.xctest */,
+				0A0000000000000000000003 /* Tachidoku.app */,
+				0A0000000000000000000023 /* TachidokuTests.xctest */,
+				0A0000000000000000000033 /* TachidokuUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,9 +108,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		0A0000000000000000000006 /* Yomu */ = {
+		0A0000000000000000000006 /* Tachidoku */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000000E /* Build configuration list for PBXNativeTarget "Yomu" */;
+			buildConfigurationList = 0A000000000000000000000E /* Build configuration list for PBXNativeTarget "Tachidoku" */;
 			buildPhases = (
 				0A0000000000000000000007 /* Sources */,
 				0A0000000000000000000008 /* Frameworks */,
@@ -121,18 +121,18 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				0A0000000000000000000005 /* Yomu */,
+				0A0000000000000000000005 /* Tachidoku */,
 			);
-			name = Yomu;
+			name = Tachidoku;
 			packageProductDependencies = (
 			);
-			productName = Yomu;
-			productReference = 0A0000000000000000000003 /* Yomu.app */;
+			productName = Tachidoku;
+			productReference = 0A0000000000000000000003 /* Tachidoku.app */;
 			productType = "com.apple.product-type.application";
 		};
-		0A0000000000000000000026 /* YomuTests */ = {
+		0A0000000000000000000026 /* TachidokuTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000002E /* Build configuration list for PBXNativeTarget "YomuTests" */;
+			buildConfigurationList = 0A000000000000000000002E /* Build configuration list for PBXNativeTarget "TachidokuTests" */;
 			buildPhases = (
 				0A0000000000000000000027 /* Sources */,
 				0A0000000000000000000028 /* Frameworks */,
@@ -144,18 +144,18 @@
 				0A0000000000000000000022 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				0A0000000000000000000025 /* YomuTests */,
+				0A0000000000000000000025 /* TachidokuTests */,
 			);
-			name = YomuTests;
+			name = TachidokuTests;
 			packageProductDependencies = (
 			);
-			productName = YomuTests;
-			productReference = 0A0000000000000000000023 /* YomuTests.xctest */;
+			productName = TachidokuTests;
+			productReference = 0A0000000000000000000023 /* TachidokuTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		0A0000000000000000000036 /* YomuUITests */ = {
+		0A0000000000000000000036 /* TachidokuUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 0A000000000000000000003E /* Build configuration list for PBXNativeTarget "YomuUITests" */;
+			buildConfigurationList = 0A000000000000000000003E /* Build configuration list for PBXNativeTarget "TachidokuUITests" */;
 			buildPhases = (
 				0A0000000000000000000037 /* Sources */,
 				0A0000000000000000000038 /* Frameworks */,
@@ -167,13 +167,13 @@
 				0A0000000000000000000032 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				0A0000000000000000000035 /* YomuUITests */,
+				0A0000000000000000000035 /* TachidokuUITests */,
 			);
-			name = YomuUITests;
+			name = TachidokuUITests;
 			packageProductDependencies = (
 			);
-			productName = YomuUITests;
-			productReference = 0A0000000000000000000033 /* YomuUITests.xctest */;
+			productName = TachidokuUITests;
+			productReference = 0A0000000000000000000033 /* TachidokuUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
@@ -199,7 +199,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 0A000000000000000000000A /* Build configuration list for PBXProject "Yomu" */;
+			buildConfigurationList = 0A000000000000000000000A /* Build configuration list for PBXProject "Tachidoku" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -213,9 +213,9 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				0A0000000000000000000006 /* Yomu */,
-				0A0000000000000000000026 /* YomuTests */,
-				0A0000000000000000000036 /* YomuUITests */,
+				0A0000000000000000000006 /* Tachidoku */,
+				0A0000000000000000000026 /* TachidokuTests */,
+				0A0000000000000000000036 /* TachidokuUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -271,12 +271,12 @@
 /* Begin PBXTargetDependency section */
 		0A0000000000000000000022 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 0A0000000000000000000006 /* Yomu */;
+			target = 0A0000000000000000000006 /* Tachidoku */;
 			targetProxy = 0A0000000000000000000021 /* PBXContainerItemProxy */;
 		};
 		0A0000000000000000000032 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 0A0000000000000000000006 /* Yomu */;
+			target = 0A0000000000000000000006 /* Tachidoku */;
 			targetProxy = 0A0000000000000000000031 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -410,7 +410,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Yomu/Info.plist;
+				INFOPLIST_FILE = Tachidoku/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -443,7 +443,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Yomu/Info.plist;
+				INFOPLIST_FILE = Tachidoku/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -476,12 +476,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.YomuTests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.TachidokuTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Yomu.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Yomu";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Tachidoku.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Tachidoku";
 			};
 			name = Debug;
 		};
@@ -494,12 +494,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.YomuTests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.TachidokuTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Yomu.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Yomu";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Tachidoku.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Tachidoku";
 			};
 			name = Release;
 		};
@@ -511,12 +511,12 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.YomuUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.TachidokuUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Yomu;
+				TEST_TARGET_NAME = Tachidoku;
 			};
 			name = Debug;
 		};
@@ -528,19 +528,19 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.YomuUITests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.organizationName.TachidokuUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Yomu;
+				TEST_TARGET_NAME = Tachidoku;
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		0A000000000000000000000A /* Build configuration list for PBXProject "Yomu" */ = {
+		0A000000000000000000000A /* Build configuration list for PBXProject "Tachidoku" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000000B /* Debug */,
@@ -549,7 +549,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000000E /* Build configuration list for PBXNativeTarget "Yomu" */ = {
+		0A000000000000000000000E /* Build configuration list for PBXNativeTarget "Tachidoku" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000000F /* Debug */,
@@ -558,7 +558,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000002E /* Build configuration list for PBXNativeTarget "YomuTests" */ = {
+		0A000000000000000000002E /* Build configuration list for PBXNativeTarget "TachidokuTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000002F /* Debug */,
@@ -567,7 +567,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		0A000000000000000000003E /* Build configuration list for PBXNativeTarget "YomuUITests" */ = {
+		0A000000000000000000003E /* Build configuration list for PBXNativeTarget "TachidokuUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0A000000000000000000003F /* Debug */,

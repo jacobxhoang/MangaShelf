@@ -82,7 +82,7 @@ struct BackupView: View {
             } header: {
                 Text("Automatic backups")
             } footer: {
-                Text("Saved when Yomu opens or comes back to the front. The last 5 are kept.")
+                Text("Saved when Tachidoku opens or comes back to the front. The last 5 are kept.")
             }
         }
         .task {
@@ -217,7 +217,7 @@ struct BackupView: View {
     }()
 
     private var filename: String {
-        "Yomu " + Self.filenameDate.string(from: Date())
+        "Tachidoku " + Self.filenameDate.string(from: Date())
     }
 
     private func export() {

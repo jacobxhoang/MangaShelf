@@ -1,4 +1,4 @@
-# Yomu layout
+# Tachidoku layout
 
 ## Anti-Pattern Verdict
 Minor Issues — no manipulative patterns found. One dead-end state was found and fixed.

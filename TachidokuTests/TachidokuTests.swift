@@ -1,6 +1,6 @@
 //
-//  YomuTests.swift
-//  YomuTests
+//  TachidokuTests.swift
+//  TachidokuTests
 //
 //  The rules that decide what a title page shows and what counts as an update: the parts worth
 //  pinning down, since they are what was wrong when authors and tags did not load.
@@ -8,7 +8,7 @@
 
 import Foundation
 import Testing
-@testable import Yomu
+@testable import Tachidoku
 
 struct MangaModelTests {
     private func manga(

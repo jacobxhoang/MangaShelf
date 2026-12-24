@@ -132,7 +132,7 @@ struct MoreView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("App", value: "Yomu")
+                    LabeledContent("App", value: "Tachidoku")
                     LabeledContent("Version", value: Self.bundleValue("CFBundleShortVersionString"))
                     LabeledContent("Build", value: Self.bundleValue("CFBundleVersion"))
                     Text("Everything runs on this device: extensions installed from a repository run on the Java runtime embedded in the app, and JavaScript sources run in JavaScriptCore.")

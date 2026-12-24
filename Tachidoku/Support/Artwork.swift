@@ -335,7 +335,7 @@ enum PageArt {
             .font: UIFont.systemFont(ofSize: 20, weight: .medium),
             .foregroundColor: UIColor(white: 0.55, alpha: 1),
         ]
-        ("Drawn on device by Yomu" as NSString).draw(
+        ("Drawn on device by Tachidoku" as NSString).draw(
             at: CGPoint(x: 110, y: size.height - 90),
             withAttributes: footerAttributes
         )

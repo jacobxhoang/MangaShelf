@@ -1,11 +1,11 @@
 //
-//  YomuUITests.swift
-//  YomuUITests
+//  TachidokuUITests.swift
+//  TachidokuUITests
 //
 
 import XCTest
 
-final class YomuUITests: XCTestCase {
+final class TachidokuUITests: XCTestCase {
 
     override func setUpWithError() throws {
         // In UI tests it is usually best to stop immediately when a failure occurs.

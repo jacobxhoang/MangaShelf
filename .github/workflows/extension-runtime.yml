@@ -72,10 +72,10 @@ jobs:
           # Only the unit tests: the template UI tests launch the app to measure its launch
           # time, which says nothing about the rules these tests pin and takes minutes.
           xcodebuild test \
-            -project Yomu.xcodeproj \
-            -scheme Yomu \
+            -project Tachidoku.xcodeproj \
+            -scheme Tachidoku \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
-            -only-testing:YomuTests \
+            -only-testing:TachidokuTests \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | tail -40
 
@@ -285,7 +285,7 @@ jobs:
           tar xzf artifacts/jvm-ios-device.tar.gz -C "$jvm"
           # java.home (~12,000 files) ships as one Apple Archive that the app unpacks on first
           # launch: on-device signers sign every file in the app and crash on that many. The
-          # host's JARs stay as files in Yomu.app/Runtime/app.
+          # host's JARs stay as files in Tachidoku.app/Runtime/app.
           aa archive -d "$jvm/lib" -o runtime/java-home.aar
           cp artifacts/host-jars/*.jar runtime/app/
           # Links the VM into the app. -export_dynamic keeps its symbols findable with dlsym (the
@@ -319,7 +319,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: yomu-ipa
-          path: build/ipa/Yomu-unsigned.ipa
+          name: tachidoku-ipa
+          path: build/ipa/Tachidoku-unsigned.ipa
           if-no-files-found: error
           retention-days: 7

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds an unsigned IPA of Yomu with the extension runtime inside: the Java VM's static
+# Builds an unsigned IPA of Tachidoku with the extension runtime inside: the Java VM's static
 # libraries linked into the app (the xcconfig says which), and Runtime/ copied into the app
 # bundle (java-home.aar, unpacked on first launch, and the extension host's JARs in app/).
 #
@@ -8,13 +8,13 @@
 # Needs RUNTIME_XCCONFIG (links the static libraries) and RUNTIME_DIR (what goes in Runtime/).
 set -euo pipefail
 
-PROJECT="${PROJECT:-Yomu.xcodeproj}"
-SCHEME="${SCHEME:-Yomu}"
+PROJECT="${PROJECT:-Tachidoku.xcodeproj}"
+SCHEME="${SCHEME:-Tachidoku}"
 CONFIGURATION="${CONFIGURATION:-Release}"
 OUTPUT_DIR="${1:-build/ipa}"
 RUNTIME_XCCONFIG="${RUNTIME_XCCONFIG:?the xcconfig that links the runtime}"
 RUNTIME_DIR="${RUNTIME_DIR:?the Runtime folder: java-home.aar and app/*.jar}"
-APP_NAME="Yomu"
+APP_NAME="Tachidoku"
 IPA_PATH="$OUTPUT_DIR/${APP_NAME}-unsigned.ipa"
 ARCHIVE_PATH="$OUTPUT_DIR/${SCHEME}.xcarchive"
 STAGING_DIR="$OUTPUT_DIR/staging"
@@ -53,7 +53,7 @@ fi
 cp -R "$APP_PATH" "$STAGING_DIR/Payload/${APP_NAME}.app"
 PACKAGED_APP="$STAGING_DIR/Payload/${APP_NAME}.app"
 
-# Yomu.app/Runtime: java-home.aar (unpacked on first launch) and the host's JARs in app/.
+# Tachidoku.app/Runtime: java-home.aar (unpacked on first launch) and the host's JARs in app/.
 # The VM finds its natives with dlsym, so they must stay exported.
 mkdir -p "$PACKAGED_APP/Runtime"
 cp -R "$RUNTIME_DIR/." "$PACKAGED_APP/Runtime/"

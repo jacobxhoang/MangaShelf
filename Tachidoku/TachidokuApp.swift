@@ -1,12 +1,12 @@
 //
-//  YomuApp.swift
-//  Yomu
+//  TachidokuApp.swift
+//  Tachidoku
 //
 
 import SwiftUI
 
 @main
-struct YomuApp: App {
+struct TachidokuApp: App {
     @State private var store = AppStore()
 
     var body: some Scene {

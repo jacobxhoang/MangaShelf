@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="Yomu/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="144" alt="Yomu app icon">
+<img src="Tachidoku/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="144" alt="Tachidoku app icon">
 
-# Yomu
+# Tachidoku
 
 **Manga, read your way.**
 
@@ -34,14 +34,14 @@ and Aniyomi extensions on device — no server required.
 | **Search everywhere** | Search inside a source with its own filters, search every source at once with results grouped by source, or tap a genre tag to search the source it came from. |
 | **Your history and statistics** | Every opened chapter is kept with the page reached; reopen it straight in the reader. Reading time is tracked by day, with totals for today, this week and all time. |
 | **Progress tracking** | Link a title to MyAnimeList or AniList from its page, see the score and progress the service holds, and send chapter progress as you read. |
-| **Backup and restore** | Export the library, progress, read marks, categories, history and settings as one JSON file to Files, restore it on another device, or let Yomu keep daily or weekly automatic backups in the app with the last five kept. |
+| **Backup and restore** | Export the library, progress, read marks, categories, history and settings as one JSON file to Files, restore it on another device, or let Tachidoku keep daily or weekly automatic backups in the app with the last five kept. |
 | **Private by design** | State, downloads, caches and extension packages live in the app's container. There is no account and no backend service; optional tracker tokens stay in the Keychain. |
 
 ---
 
 ## How it works
 
-Yomu speaks the source model Mihon and Aniyomi extensions use. A source can list popular and
+Tachidoku speaks the source model Mihon and Aniyomi extensions use. A source can list popular and
 latest titles, search with filters, load details and chapter or episode lists, and resolve page
 images or video streams. The app gives that model three ways to run:
 
@@ -77,8 +77,8 @@ flowchart LR
 
 ## Getting started
 
-Yomu targets **iOS 26** and is built as a standard Xcode project (`Yomu.xcodeproj`, scheme
-`Yomu`). It has no third-party Swift package dependencies.
+Tachidoku targets **iOS 26** and is built as a standard Xcode project (`Tachidoku.xcodeproj`, scheme
+`Tachidoku`). It has no third-party Swift package dependencies.
 
 ### Run in the app
 
@@ -91,15 +91,15 @@ The embedded JVM is built and packaged by the **Extension runtime** workflow
 (`.github/workflows/extension-runtime.yml`):
 
 1. Open the repository on GitHub and run **Actions → Extension runtime → Run workflow**.
-2. When the run finishes, download the `Yomu-unsigned.ipa` artifact.
+2. When the run finishes, download the `Tachidoku-unsigned.ipa` artifact.
 3. Sign and install it with your preferred method (for example TrollStore or your own signing).
 
 The workflow also runs the unit tests on every push to `main`.
 
 ### From Xcode
 
-1. Open `Yomu.xcodeproj` in Xcode 26 or newer.
-2. Select the **Yomu** scheme and an iOS 26 simulator or device.
+1. Open `Tachidoku.xcodeproj` in Xcode 26 or newer.
+2. Select the **Tachidoku** scheme and an iOS 26 simulator or device.
 3. Run.
 
 To make the embedded extension host part of a local device build, link the static libraries and
@@ -112,8 +112,8 @@ pieces.
 
 ```text
 MangaShelf/
-├── Yomu/
-│   ├── YomuApp.swift              App entry point
+├── Tachidoku/
+│   ├── TachidokuApp.swift              App entry point
 │   ├── Views/                     SwiftUI screens (Library, Browse, Reader, More, …)
 │   ├── Store/                     AppStore: library, progress, settings, persistence
 │   ├── Sources/                   Source implementations, extension store, downloads, caches
@@ -124,8 +124,8 @@ MangaShelf/
 │   ├── Resources/                 Bundled catalogue and custom resources
 │   └── Assets.xcassets/           App icon and accent color
 ├── ExtensionHost/                 Extension host: Kotlin/JVM Gradle project
-├── YomuTests/                     Unit tests
-├── YomuUITests/                   UI tests
+├── TachidokuTests/                     Unit tests
+├── TachidokuUITests/                   UI tests
 └── .github/                       Device build workflow and runtime scripts
 ```
 
@@ -153,7 +153,7 @@ Everything on the roadmap has been built.
 | --- | --- |
 | [EXTENSION-RUNTIME.md](EXTENSION-RUNTIME.md) | The embedded JVM extension host, how it is built and wired to the app |
 | [PERFORMANCE.md](PERFORMANCE.md) | Launch, reader, list and extension performance work and the rules behind it |
-| [MIHON-PARITY.md](MIHON-PARITY.md) | What Yomu matches in Mihon, deliberate gaps and where each feature lives |
+| [MIHON-PARITY.md](MIHON-PARITY.md) | What Tachidoku matches in Mihon, deliberate gaps and where each feature lives |
 
 ---
 
