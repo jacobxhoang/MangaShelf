@@ -28,6 +28,7 @@ val syncSuwayomiSources by tasks.registering(Sync::class) {
         exclude("eu/kanade/tachiyomi/source/model/SChapter.kt")
         exclude("eu/kanade/tachiyomi/source/model/SChapterImpl.kt")
         exclude("eu/kanade/tachiyomi/source/model/SMangaUpdate.kt")
+        exclude("eu/kanade/tachiyomi/source/model/Page.kt")
 
         // Helpers those files import, plus the APK conversion pieces.
         include("suwayomi/tachidesk/manga/impl/util/lang/JsonObject.kt")

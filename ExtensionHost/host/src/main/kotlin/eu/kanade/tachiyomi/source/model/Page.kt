@@ -1,0 +1,46 @@
+package eu.kanade.tachiyomi.source.model
+
+import android.net.Uri
+import eu.kanade.tachiyomi.network.ProgressListener
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * One page of a chapter. Alongside the legacy `(index, url, imageUrl, uri)` constructor used by
+ * Mihon extensions, the newer `(url, imageUrl, musicKey)` constructor from tachiyomix 1.7 is
+ * accepted, so sources built against either stub construct pages here.
+ */
+open class Page(
+    val index: Int,
+    val url: String = "",
+    var imageUrl: String? = null,
+    // Deprecated but can't be deleted due to extensions
+    @Transient var uri: Uri? = null,
+) : ProgressListener {
+    /** Key of the music playing on this page (tachiyomix 1.7); null is silence. */
+    var musicKey: String? = null
+
+    constructor(
+        url: String,
+        imageUrl: String? = null,
+        musicKey: String? = null,
+    ) : this(0, url, imageUrl, null) {
+        this.musicKey = musicKey
+    }
+
+    private val _progress = MutableStateFlow(0)
+    val progress = _progress.asStateFlow()
+
+    override fun update(
+        bytesRead: Long,
+        contentLength: Long,
+        done: Boolean,
+    ) {
+        _progress.value =
+            if (contentLength > 0) {
+                (100 * bytesRead / contentLength).toInt()
+            } else {
+                -1
+            }
+    }
+}
