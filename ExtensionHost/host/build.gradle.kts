@@ -22,6 +22,7 @@ val syncSuwayomiSources by tasks.registering(Sync::class) {
         // Replaced by the host's Requests.kt, which adds Aniyomi's suspend request helpers.
         exclude("eu/kanade/tachiyomi/network/Requests.kt")
         // Replaced by the host's copies, which add tachiyomix 1.7's model members and lazy updates.
+        exclude("eu/kanade/tachiyomi/source/CatalogueSource.kt")
         exclude("eu/kanade/tachiyomi/source/model/SManga.kt")
         exclude("eu/kanade/tachiyomi/source/model/SMangaImpl.kt")
         exclude("eu/kanade/tachiyomi/source/model/SChapter.kt")

@@ -1,3 +1,5 @@
+package eu.kanade.tachiyomi.source.model
+
 class SMangaUpdate(
     val manga: suspend () -> SManga,
     val chapters: suspend () -> List<SChapter>,

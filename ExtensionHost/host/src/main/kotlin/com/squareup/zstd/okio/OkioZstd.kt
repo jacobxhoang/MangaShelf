@@ -7,8 +7,6 @@ import io.airlift.compress.zstd.ZstdOutputStream
 import okio.Sink
 import okio.Source
 import okio.buffer
-import okio.inputStream
-import okio.outputStream
 import okio.sink
 import okio.source
 

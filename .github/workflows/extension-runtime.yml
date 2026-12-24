@@ -246,7 +246,7 @@ jobs:
           fi
           [ -f host-build.log ] || exit 0
           if grep -qE "^e: " host-build.log; then
-            grep -nE "^e: " host-build.log | head -30 | while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
+            grep -nE "^e: " host-build.log | head -80 | while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
           else
             grep -nE "error:|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -12 |
               while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
