@@ -1450,7 +1450,11 @@ object HostApi {
     /** The video with its address: extensions may leave finding it until the video is chosen. */
     private suspend fun resolve(source: AnimeHttpSource, video: Video): Video? {
         // "null" marks the extension-lib 14 way, where the address comes from a page of its own.
-        val addressed = if (video.videoUrl == "null") video.copy(videoUrl = source.getVideoUrl(video)) else video
+        val addressed = if (video.videoUrl == "null") {
+            runCatching { video.copy(videoUrl = source.getVideoUrl(video)) }.getOrElse { video }
+        } else {
+            video
+        }
         // A failure keeps the original; null is a video the extension rejects.
         val resolved = if (addressed.initialized) addressed else runCatching { source.resolveVideo(addressed) }.getOrElse { addressed }
         return resolved?.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }

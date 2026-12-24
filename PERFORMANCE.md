@@ -52,6 +52,14 @@ Each page is one image, and for extension sources one call through the host:
   screen move (`.onAppear`, `onScrollTargetVisibilityChange`), not only when the scroll
   settles; the chapter list (needed only at the last page) loads alongside the width scan
   instead of before it.
+- **No list twice** (`ReaderView.loadChapters`): a chapter list the title page just read is
+  reused by the reader for the next-chapter offer, so opening a chapter does not ask the
+  extension for the same list again while its pages are loading.
+- **Title pages in one call** (`MangaDetailView.loadTitle`, `HostApi.titleUpdate`): the details
+  and chapter/episode/season list are fetched through the extension's combined update
+  (`getMangaUpdate`, `getAnimeEpisodeUpdate`/`getAnimeSeasonUpdate`), so a source that reads
+  both from one page makes one request; if the combined call fails, the two halves are asked
+  separately so one error does not hide the other.
 
 ## Lists and search
 
@@ -77,6 +85,12 @@ Each page is one image, and for extension sources one call through the host:
   typing stops (an emptied field searches at once), an answer a newer search replaced is
   dropped, and a reload shows a thin bar over the list that is already there.
 - **A source's filters** are asked for after its titles are on screen, not before.
+- **Listings in hand** (`AppStore.cachedListing`, `SourceBrowserView`): a source's popular or
+  latest list is kept for the session, so reopening a source or a sub-source shows its titles
+  at once while the source is asked for a fresh list behind the thin progress bar.
+- **Covers that need the extension** (`ImageStore.coverImage`, `HostApi.cover`): cover requests
+  carry the source's headers (Referer, user agent) first; a site that still refuses is asked
+  through the extension's own client, which writes straight into the app's image cache.
 
 ## Extensions
 
@@ -111,6 +125,14 @@ Each page is one image, and for extension sources one call through the host:
 - **Warm machines** (`RuntimeSource.warmUp`): builds without the VM make each installed
   extension's machine and source in the background after the first screen, so the first time
   a source is opened it does not wait for them.
+- **Anime lazy hosters** (`HostApi.videos`): servers whose stream list is not embedded are
+  returned as lazy choices, so the first playable server is resolved as soon as it is picked
+  instead of every server being resolved before playback can start.
+- **Anime extension-lib 17 and Keiyoushi** (`AniSource`, `HostApi.titleUpdate`): combined
+  updates, entry/episode/video/hoster memos, `AniSource`'s local stream proxy
+  (`createHttpServer` + `http://localhost:1` placeholders) and the `tachiyomi.core.common` /
+  `logcat` helpers extensions link against are all provided by the host, so newer anime
+  extensions load, list episodes and play proxied streams without falling back.
 
 ## The embedded JVM
 

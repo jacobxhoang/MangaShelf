@@ -30,7 +30,13 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
   the extension's own client when the reader shows them: `ImageStore` and `DownloadStore`).
   Anime extensions also list seasons and episodes, resolve hosters and video streams, and play
   them in `AnimePlayerView`; their repositories from the EverythingMoe guide are offered by
-  name in Extensions. Repositories install and remove extensions through the host (`RepositoryView`,
+  name in Extensions. Details and chapter/episode/season lists arrive in one combined host
+  call (`HostApi.titleUpdate`), hosters resolve lazily on selection, and streams an extension
+  serves through its own local proxy (`createHttpServer` with `http://localhost:1`
+  placeholders) are pointed at that server's port before playback. Extensions built against
+  Aniyomi extension-lib 17 and Keiyoushi's bundled `AniSource` helpers (combined updates,
+  memos, `tachiyomi.core.common` utilities, `logcat`, request helpers) are served by the host's
+  API stand-ins. Repositories install and remove extensions through the host (`RepositoryView`,
   `ExtensionsView`), which checks the repository's signature (the key comes from repo.json when
   the index leaves it out) and converts the package itself.
   The app keeps the host's last installed/sources lists in `host-cache.json` so they show
