@@ -242,7 +242,7 @@ jobs:
         working-directory: nobu/ExtensionHost
         run: |
           if [ ! -f host-build.log ] && [ -f patch.log ]; then
-            tail -12 patch.log |
+            { grep -nE "FAILED|fuzz|malformed|can't find|rejects|No such file|error" patch.log | tail -8; tail -4 patch.log; } |
               while IFS= read -r line; do echo "::error title=patch::${line:0:1000}"; done
           fi
           [ -f host-build.log ] || exit 0

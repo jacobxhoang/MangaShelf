@@ -85,18 +85,7 @@
 +    private val HEX = "0123456789abcdef".toCharArray()
  
      /**
-@@ -456,7 +471,8 @@
-         client.newCall(Request.Builder().url(address).headers(headers).build()).execute().use { response ->
-             if (!response.isSuccessful) error("The cover returned HTTP ${response.code}.")
-             val type = response.body.contentType()
-             val file = File(dir, "cover-${sha1(loaded.id.toString() + url)}.${type?.subtype ?: "img"}")
--            file.outputStream().use { response.body.byteStream().copyTo(it) }
-+            file.outputStream().buffered(COPY_BUFFER).use { out ->
-+                response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
-+            }
-             return ImageDto(file.absolutePath, type?.toString(), file.length())
-         }
-@@ -914,4 +930,13 @@
+@@ -914,4 +929,13 @@
          fun filters(): List<FilterDto> =
              stringOrNull("filters")?.let { json.decodeFromString<List<FilterDto>>(it) }.orEmpty()
 -        fun source(): LoadedSource = ExtensionRegistry.source(string("source").toLong())
