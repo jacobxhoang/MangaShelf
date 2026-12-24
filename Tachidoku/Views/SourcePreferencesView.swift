@@ -225,6 +225,8 @@ struct SourcePreferencesView: View {
                 preferences = updated
                 syncTextDrafts(updated)
                 saveError = nil
+                // A setting can change a source's address or what it provides: read them again.
+                await store.refreshHost()
             } catch {
                 saveError = error.localizedDescription
             }
