@@ -137,6 +137,7 @@ final class AppStore {
             lastBackup = state.lastBackup
             categories = state.categories ?? []
             readingTime.restore(state.readingTime ?? [:])
+            lastAutomaticBackup = state.lastAutomaticBackup
         }
 
         if state != nil {
@@ -171,6 +172,8 @@ final class AppStore {
         await downloads.loadIfNeeded()
         await readingTime.loadIfNeeded()
         await extensionRepositories.loadSaved()
+        await refreshAutomaticBackups()
+        await runScheduledBackupIfNeeded()
     }
 
     /// Builds each on-device extension's machine after the first screen, so the first time
@@ -997,6 +1000,93 @@ final class AppStore {
         save()
     }
 
+    // MARK: - Automatic backups
+
+    /// One backup the app wrote on its schedule into its own folder.
+    struct AutomaticBackup: Identifiable, Hashable, Sendable {
+        let url: URL
+        let date: Date
+        let size: Int64
+
+        var id: String { url.path }
+    }
+
+    private(set) var automaticBackups: [AutomaticBackup] = []
+    private var lastAutomaticBackup: Date?
+    private static let automaticBackupLimit = 5
+
+    private var automaticBackupDirectory: URL {
+        directory.appendingPathComponent("Backups", isDirectory: true)
+    }
+
+    /// Refreshes the list of automatic backups from the app's folder.
+    @MainActor
+    func refreshAutomaticBackups() async {
+        let directory = automaticBackupDirectory
+        automaticBackups = await Task.detached(priority: .utility) {
+            Self.automaticBackupFiles(in: directory)
+        }.value
+    }
+
+    /// Writes a backup when the chosen interval has passed since the last one. The app can't
+    /// run in the background, so this is asked as it opens and as it comes back to the front.
+    @MainActor
+    func runScheduledBackupIfNeeded(now: Date = Date()) async {
+        guard isLoaded, let interval = settings.backupSchedule.interval else { return }
+        if let last = lastAutomaticBackup, now.timeIntervalSince(last) < interval { return }
+        guard let data = try? backupData() else { return }
+
+        let directory = automaticBackupDirectory
+        let url = directory.appendingPathComponent("Yomu auto \(Int(now.timeIntervalSince1970)).json")
+        let backups = await Task.detached(priority: .utility) { () -> [AutomaticBackup]? in
+            let manager = FileManager.default
+            try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+            let list = Self.automaticBackupFiles(in: directory)
+            for old in list.dropFirst(Self.automaticBackupLimit) {
+                try? manager.removeItem(at: old.url)
+            }
+            return Array(list.prefix(Self.automaticBackupLimit))
+        }.value
+        guard let backups else { return }
+
+        automaticBackups = backups
+        lastAutomaticBackup = now
+        save()
+    }
+
+    /// Deletes one automatic backup from the app's folder.
+    func removeAutomaticBackup(_ backup: AutomaticBackup) {
+        automaticBackups.removeAll { $0.id == backup.id }
+        let url = backup.url
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private nonisolated static func automaticBackupFiles(in directory: URL) -> [AutomaticBackup] {
+        let manager = FileManager.default
+        guard let urls = try? manager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        return urls
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .compactMap { url -> AutomaticBackup? in
+                guard let values = try? url.resourceValues(
+                    forKeys: [.contentModificationDateKey, .fileSizeKey]
+                ) else { return nil }
+                return AutomaticBackup(
+                    url: url,
+                    date: values.contentModificationDate ?? .distantPast,
+                    size: Int64(values.fileSize ?? 0)
+                )
+            }
+            .sorted { $0.date > $1.date }
+    }
+
     /// Replaces the library, progress, settings and history with what a backup holds.
     @MainActor
     func restore(from data: Data) throws {
@@ -1039,6 +1129,7 @@ final class AppStore {
         var history: [HistoryEntry]? = nil
         var recentSearches: [String]? = nil
         var lastBackup: Date? = nil
+        var lastAutomaticBackup: Date? = nil
         var categories: [LibraryCategory]? = nil
         var readingTime: [String: Double]? = nil
     }
@@ -1064,6 +1155,7 @@ final class AppStore {
             history: history.isEmpty ? nil : history,
             recentSearches: recentSearches.isEmpty ? nil : recentSearches,
             lastBackup: lastBackup,
+            lastAutomaticBackup: lastAutomaticBackup,
             categories: categories.isEmpty ? nil : categories,
             readingTime: readingTime.days.isEmpty ? nil : readingTime.days
         )

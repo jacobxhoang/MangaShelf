@@ -19,6 +19,8 @@ struct BackupView: View {
     @State private var note: String?
 
     var body: some View {
+        @Bindable var store = store
+
         Form {
             Section {
                 Text("A backup holds your library, reading progress and read marks, and settings.")
@@ -63,6 +65,28 @@ struct BackupView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            Section {
+                Picker("Schedule", selection: $store.settings.backupSchedule) {
+                    ForEach(BackupSchedule.allCases) { schedule in
+                        Text(schedule.title).tag(schedule)
+                    }
+                }
+                .onChange(of: store.settings.backupSchedule) {
+                    Task { await store.runScheduledBackupIfNeeded() }
+                }
+
+                ForEach(store.automaticBackups) { backup in
+                    automaticBackupRow(backup)
+                }
+            } header: {
+                Text("Automatic backups")
+            } footer: {
+                Text("Saved when Yomu opens or comes back to the front. The last 5 are kept.")
+            }
+        }
+        .task {
+            await store.refreshAutomaticBackups()
         }
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
@@ -127,6 +151,54 @@ struct BackupView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private func automaticBackupRow(_ backup: AppStore.AutomaticBackup) -> some View {
+        Button {
+            loadRestoreData(from: backup.url)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(backup.date.formatted(date: .abbreviated, time: .shortened))
+                    Text(ByteCountFormatter.string(fromByteCount: backup.size, countStyle: .file))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .foregroundStyle(.primary)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) {
+                store.removeAutomaticBackup(backup)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                store.removeAutomaticBackup(backup)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func loadRestoreData(from url: URL) {
+        Task {
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: url)
+            }.value
+            if let data {
+                pendingRestore = data
+            } else {
+                errorMessage = "That backup could not be read."
+            }
         }
     }
 

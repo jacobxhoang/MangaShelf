@@ -325,6 +325,39 @@ enum ReaderTapLayout: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// How often the app writes an automatic backup into its own folder.
+enum BackupSchedule: String, Codable, CaseIterable, Identifiable {
+    case off
+    case daily
+    case weekly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .daily: return "Daily"
+        case .weekly: return "Weekly"
+        }
+    }
+
+    /// How long passes between backups; nil when they are off.
+    var interval: TimeInterval? {
+        switch self {
+        case .off: return nil
+        case .daily: return 24 * 60 * 60
+        case .weekly: return 7 * 24 * 60 * 60
+        }
+    }
+
+    /// Whether a backup has never been made or the interval has passed.
+    func isDue(last: Date?, now: Date = Date()) -> Bool {
+        guard let interval else { return false }
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= interval
+    }
+}
+
 /// The colour behind a page in the reader (Mihon's reader background).
 enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
     case black
@@ -436,6 +469,8 @@ struct Settings: Codable, Hashable {
     var readerBackground: ReaderBackground = .black
     /// Where taps in the paged reader go; remembered between launches.
     var readerTapLayout: ReaderTapLayout = .edgesAndCenter
+    /// How often the app keeps an automatic backup in its own folder.
+    var backupSchedule: BackupSchedule = .off
 
     init() {}
 
@@ -452,6 +487,7 @@ struct Settings: Codable, Hashable {
         case libraryDisplay
         case readerBackground
         case readerTapLayout
+        case backupSchedule
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -469,6 +505,7 @@ struct Settings: Codable, Hashable {
         libraryDisplay = try container.decodeIfPresent(LibraryDisplayMode.self, forKey: .libraryDisplay) ?? .covers
         readerBackground = try container.decodeIfPresent(ReaderBackground.self, forKey: .readerBackground) ?? .black
         readerTapLayout = try container.decodeIfPresent(ReaderTapLayout.self, forKey: .readerTapLayout) ?? .edgesAndCenter
+        backupSchedule = try container.decodeIfPresent(BackupSchedule.self, forKey: .backupSchedule) ?? .off
     }
 }
 

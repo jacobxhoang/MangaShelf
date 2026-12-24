@@ -38,8 +38,13 @@ struct RootView: View {
             store.save()
         }
         .onChange(of: scenePhase) { _, phase in
-            // A change made just before the app is put away is written out too.
-            if phase != .active {
+            switch phase {
+            case .active:
+                // The app cannot run in the background, so a scheduled backup is written
+                // when it comes back to the front.
+                Task { await store.runScheduledBackupIfNeeded() }
+            default:
+                // A change made just before the app is put away is written out too.
                 store.flush()
             }
         }

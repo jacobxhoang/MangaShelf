@@ -153,6 +153,7 @@ struct SettingsDecodingTests {
         #expect(settings.readerBackground == .black)
         #expect(settings.webtoonNextChapter == true)
         #expect(settings.readerTapLayout == .edgesAndCenter)
+        #expect(settings.backupSchedule == .off)
     }
 
     @Test func settingsSurviveARoundTrip() throws {
@@ -164,11 +165,28 @@ struct SettingsDecodingTests {
         settings.libraryDisplay = .list
         settings.readerBackground = .dim
         settings.readerTapLayout = .reversed
+        settings.backupSchedule = .daily
 
         let data = try JSONEncoder().encode(settings)
         let restored = try JSONDecoder().decode(Settings.self, from: data)
 
         #expect(restored == settings)
+    }
+
+    @Test func aBackupIsDueOnlyAfterItsSchedulePasses() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let day: TimeInterval = 24 * 60 * 60
+
+        #expect(!BackupSchedule.off.isDue(last: nil, now: now))
+        #expect(!BackupSchedule.off.isDue(last: now.addingTimeInterval(-day * 30), now: now))
+
+        #expect(BackupSchedule.daily.isDue(last: nil, now: now))
+        #expect(!BackupSchedule.daily.isDue(last: now.addingTimeInterval(-day + 60), now: now))
+        #expect(BackupSchedule.daily.isDue(last: now.addingTimeInterval(-day), now: now))
+
+        #expect(BackupSchedule.weekly.isDue(last: nil, now: now))
+        #expect(!BackupSchedule.weekly.isDue(last: now.addingTimeInterval(-day * 6), now: now))
+        #expect(BackupSchedule.weekly.isDue(last: now.addingTimeInterval(-day * 7), now: now))
     }
 
     @Test func aLibraryEntryFromAnOlderFileLoads() throws {
