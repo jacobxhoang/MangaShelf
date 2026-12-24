@@ -1299,6 +1299,15 @@ final class AppStore {
         try Self.encoder.encode(backupSnapshot(exported: Date()))
     }
 
+    /// The backup encoded on a thread of its own, so exporting a large library does not hold
+    /// up the screen that asked for it.
+    func exportBackupData() async throws -> Data {
+        let snapshot = backupSnapshot(exported: Date())
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.encoder.encode(snapshot)
+        }.value
+    }
+
     /// The whole of what the app holds as a backup value, ready to encode on any thread.
     private func backupSnapshot(exported: Date = Date()) -> Backup {
         Backup(
@@ -1416,7 +1425,25 @@ final class AppStore {
         guard let backup = try? Self.decoder.decode(Backup.self, from: data),
               formats.contains(backup.format)
         else { throw BackupError.notABackup }
+        apply(backup)
+    }
 
+    /// Replaces what the app holds with a backup, decoded on a thread of its own first so a
+    /// large file does not pause the screen while it is read.
+    @MainActor
+    func restoreFromBackupData(_ data: Data) async throws {
+        let formats: Set<String> = ["Tachidoku backup", "Yomu backup", "MangaShelf backup"]
+        let backup = try await Task.detached(priority: .userInitiated) { () throws -> Backup in
+            guard let backup = try? Self.decoder.decode(Backup.self, from: data),
+                  formats.contains(backup.format)
+            else { throw BackupError.notABackup }
+            return backup
+        }.value
+        apply(backup)
+    }
+
+    @MainActor
+    private func apply(_ backup: Backup) {
         library = backup.library
         progress = backup.progress
         readChapters = backup.readChapters

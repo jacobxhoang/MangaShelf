@@ -57,6 +57,9 @@ struct ReaderView: View {
 
     /// The title's chapters, for the way on from the last page. Empty when it could not be read.
     @State private var chapters: [Chapter] = []
+    /// The same chapters in reading order, sorted once when the list arrives instead of on
+    /// every next-chapter check.
+    @State private var orderedChapters: [Chapter] = []
     @State private var didLoadOnce = false
 
     /// Width over height of a page's image, once it has loaded.
@@ -134,15 +137,20 @@ struct ReaderView: View {
         return index
     }
 
-    /// The chapter after the one given, in reading order. A source that numbers every chapter
-    /// the same (-1) has no order by number: those fall back to when they came out.
-    private func nextChapter(after current: Chapter) -> Chapter? {
-        let ordered = chapters.sorted { left, right in
+    private func setChapters(_ list: [Chapter]) {
+        chapters = list
+        orderedChapters = list.sorted { left, right in
             guard abs(left.number - right.number) > 0.0001 else {
                 return left.dateUpload < right.dateUpload
             }
             return left.number < right.number
         }
+    }
+
+    /// The chapter after the one given, in reading order. A source that numbers every chapter
+    /// the same (-1) has no order by number: those fall back to when they came out.
+    private func nextChapter(after current: Chapter) -> Chapter? {
+        let ordered = orderedChapters.isEmpty ? chapters : orderedChapters
         guard let index = ordered.firstIndex(where: { $0.id == current.id }),
               ordered.indices.contains(index + 1)
         else { return nil }
@@ -965,7 +973,7 @@ struct ReaderView: View {
 
     private func requestNextWebtoonIfNearEnd() {
         guard mode == .webtoon, webtoonNextChapter, !pages.isEmpty else { return }
-        if currentSpreadIndex >= max(spreads.count - 3, 0) {
+        if currentIndex >= max(pages.count - 3, 0) {
             loadNextWebtoonSectionIfNeeded()
         }
     }
@@ -1001,11 +1009,21 @@ struct ReaderView: View {
     /// on screen — so scrolling or turning to them finds them already in hand. The
     /// pages asked for before are dropped from the queue; any still downloading carry on.
     private func preloadUpcoming(after spreadIndex: Int? = nil) {
-        let ordered = spreads
-        let start = (spreadIndex ?? currentSpreadIndex) + 1
-        guard start < ordered.count else { return }
-        let ahead = mode == .webtoon ? Self.pagesAhead : Self.spreadsAhead
-        let upcoming = ordered[start..<min(start + ahead, ordered.count)].flatMap(\.pages)
+        let upcoming: [PageRef]
+        if mode == .webtoon {
+            // A webtoon shows one page per spread: the page index is the spread index, and the
+            // spreads list does not need building for every scroll step.
+            let start = (spreadIndex ?? currentIndex) + 1
+            guard start < pages.count else { return }
+            let end = min(start + Self.pagesAhead, pages.count)
+            upcoming = Array(pages[start..<end])
+        } else {
+            let ordered = spreads
+            let start = (spreadIndex ?? currentSpreadIndex) + 1
+            guard start < ordered.count else { return }
+            let end = min(start + Self.spreadsAhead, ordered.count)
+            upcoming = ordered[start..<end].flatMap(\.pages)
+        }
         let pending = upcoming.filter {
             ImageStore.shared.cachedPageImage(for: $0, manga: manga, chapter: chapter) == nil
         }
@@ -1152,7 +1170,7 @@ struct ReaderView: View {
         // What was kept from before shows the way on at once; the source is asked after.
         var cachedAt: Date?
         if let cached = await store.chaptersCache.entry(for: manga.id), !cached.chapters.isEmpty {
-            chapters = cached.chapters
+            setChapters(cached.chapters)
             cachedAt = cached.updated
         }
 
@@ -1160,7 +1178,7 @@ struct ReaderView: View {
         if chapters.isEmpty {
             let downloaded = store.downloads.entries(for: manga.id)
             if !downloaded.isEmpty {
-                chapters = downloaded.map { entry in
+                setChapters(downloaded.map { entry in
                     Chapter(
                         mangaID: manga.id,
                         url: entry.chapterURL,
@@ -1168,7 +1186,7 @@ struct ReaderView: View {
                         number: entry.chapterNumber,
                         dateUpload: entry.dateUpload
                     )
-                }
+                })
             }
         }
 
@@ -1186,7 +1204,7 @@ struct ReaderView: View {
             if !fresh {
                 Task {
                     if let list = try? await source.chapters(for: manga), !list.isEmpty {
-                        chapters = list
+                        setChapters(list)
                         store.chaptersCache.update(mangaID: manga.id, chapters: list)
                         store.recordChapterList(list, for: manga)
                         requestNextWebtoonIfNearEnd()
@@ -1197,7 +1215,7 @@ struct ReaderView: View {
         }
 
         if let list = try? await source.chapters(for: manga), !list.isEmpty {
-            chapters = list
+            setChapters(list)
             store.chaptersCache.update(mangaID: manga.id, chapters: list)
         }
         if !chapters.isEmpty { store.recordChapterList(chapters, for: manga) }

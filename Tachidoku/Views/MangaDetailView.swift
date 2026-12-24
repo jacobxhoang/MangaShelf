@@ -588,9 +588,11 @@ struct MangaDetailView: View {
     }
 
     private var chapterSection: some View {
-        // Sorted and filtered once per redraw, not once per use: a title can have hundreds
-        // of chapters.
+        // Sorted, filtered and counted once per redraw, not once per use: a title can have
+        // hundreds of chapters.
         let visible = visibleChapters
+        let read = readCount
+        let unread: [Chapter] = isAnime ? [] : unreadChapters
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.snug) {
@@ -599,15 +601,15 @@ struct MangaDetailView: View {
                         .font(.headline)
                     if !isLoading, chapters.count > 0 {
                         if isAnime {
-                            Text(readCount == 0
+                            Text(read == 0
                                  ? "\(chapters.count) episodes"
-                                 : "\(readCount) of \(chapters.count) watched")
+                                 : "\(read) of \(chapters.count) watched")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text(readCount == 0
+                            Text(read == 0
                                  ? "\(chapters.count) chapters"
-                                 : "\(readCount) of \(chapters.count) read")
+                                 : "\(read) of \(chapters.count) read")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -625,14 +627,14 @@ struct MangaDetailView: View {
             }
             .padding(.bottom, Space.inline)
 
-            if !isAnime, !unreadChapters.isEmpty {
+            if !isAnime, !unread.isEmpty {
                 Button {
-                    store.downloads.enqueue(chapters: unreadChapters, manga: shown)
+                    store.downloads.enqueue(chapters: unread, manga: shown)
                 } label: {
                     Label(
-                        unreadChapters.count == 1
+                        unread.count == 1
                             ? "Download unread chapter"
-                            : "Download \(unreadChapters.count) unread chapters",
+                            : "Download \(unread.count) unread chapters",
                         systemImage: "arrow.down.circle"
                     )
                     .font(.subheadline.weight(.medium))

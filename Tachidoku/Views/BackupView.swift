@@ -221,11 +221,13 @@ struct BackupView: View {
     }
 
     private func export() {
-        do {
-            document = BackupDocument(data: try store.backupData())
-            isExporting = true
-        } catch {
-            errorMessage = "The backup could not be written: \(error.localizedDescription)"
+        Task {
+            do {
+                document = BackupDocument(data: try await store.exportBackupData())
+                isExporting = true
+            } catch {
+                errorMessage = "The backup could not be written: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -233,13 +235,15 @@ struct BackupView: View {
         guard let data = pendingRestore else { return }
         pendingRestore = nil
 
-        do {
-            try store.restore(from: data)
-            note = "Backup restored."
-            errorMessage = nil
-        } catch {
-            note = nil
-            errorMessage = error.localizedDescription
+        Task {
+            do {
+                try await store.restoreFromBackupData(data)
+                note = "Backup restored."
+                errorMessage = nil
+            } catch {
+                note = nil
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

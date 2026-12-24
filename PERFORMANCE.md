@@ -64,11 +64,18 @@ Each page is one image, and for extension sources one call through the host:
   instead of before them.
 - **Page lists in hand** (`AppStore.cachedPages`, `ReaderView.load`): the pages a chapter
   answered with are kept for the session (24 chapters), so coming back to a chapter or moving
-  into the next one shows its pages immediately instead of asking the extension again.
-- **No list twice** (`ReaderView.loadChapters`): a chapter list the title page just read is
+  into the next one shows its pages immediately instead of asking the extension again. In
+  webtoon mode prefetch and the next-chapter request use the page index directly instead of
+  building the paged spreads list on every scroll step.
+- **Backups off the main thread** (`AppStore.exportBackupData`, `restoreFromBackupData`): a
+  backup is encoded when exported and decoded when restored on a thread of its own, so a large
+  library does not pause the Backup screen.
+- **No list twice** (`ReaderView.loadChapters`, `setChapters`): a chapter list the title page just read is
   reused by the reader for the next-chapter offer, so opening a chapter does not ask the
-  extension for the same list again while its pages are loading. Recording the same title's
-  list again skips encoding and writing an unchanged cache file (`ChapterCache.update`).
+  extension for the same list again while its pages are loading. A title's chapter list is
+  sorted into reading order once when it arrives instead of on every next-chapter check.
+  Recording the same title's list again skips encoding and writing an unchanged cache file
+  (`ChapterCache.update`).
 - **Title pages in one call** (`MangaDetailView.loadTitle`, `HostApi.titleUpdate`): the details
   and chapter/episode/season list are fetched through the extension's combined update
   (`getMangaUpdate`, `getAnimeEpisodeUpdate`/`getAnimeSeasonUpdate`), so a source that reads
@@ -230,6 +237,10 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
   waits behind extension loading.
 - **JNI boundaries**: string parameters that are ASCII use `NewStringUTF` directly; TLS reads
   and writes under 8 KiB use a C stack buffer instead of malloc/free for every OkHttp read.
+- **JavaScript modules** (`ModuleRuntime`): parameters are encoded with `JSONSerialization`, a
+  wrapped result is decoded once instead of trying an error shape first, and an image is written
+  straight to the cache path the reader asked for rather than a temporary file the app copies
+  again.
 - **Swift around the host** (`ExtensionRuntime`): flat string parameter maps are encoded with
   `JSONSerialization` (no Codable encoder setup per call), and the host's `{"error":` prefix is
   checked before trying the error struct, so successful results are decoded once instead of

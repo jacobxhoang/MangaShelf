@@ -69,7 +69,8 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
 
     private func plainCall<Result: Decodable>(_ method: String, _ params: [String: String], as type: Result.Type) async throws -> Result {
         do {
-            let paramsJSON = String(bytes: try JSONEncoder().encode(params), encoding: .utf8) ?? "{}"
+            let paramsJSON = (try? JSONSerialization.data(withJSONObject: params))
+                .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
             let data = await send(method, paramsJSON)
             return try Self.decode(Result.self, from: data)
         } catch {
@@ -100,9 +101,21 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
         guard (200..<300).contains(status) else {
             throw ExtensionRuntime.RuntimeError.host(message: String(localized: "The image didn't load (HTTP \(status))."), type: "IOException")
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("module-image-\(UUID().uuidString)")
-        try data.write(to: file)
-        let image = ExtensionImage(path: file.path, contentType: response.mimeType, size: Int64(data.count))
+        let destination: URL
+        if let cachePath = params["cachePath"], !cachePath.isEmpty {
+            // Straight to the cache file the reader asked for, the same way the extension host
+            // writes it: no temporary copy sits beside it for the app to read and copy again.
+            destination = URL(fileURLWithPath: cachePath)
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+        } else {
+            destination = FileManager.default.temporaryDirectory
+                .appendingPathComponent("module-image-\(UUID().uuidString)")
+        }
+        try data.write(to: destination, options: .atomic)
+        let image = ExtensionImage(path: destination.path, contentType: response.mimeType, size: Int64(data.count))
         let encoded = try JSONEncoder().encode(image)
         return try JSONDecoder().decode(Result.self, from: encoded)
     }
@@ -117,8 +130,20 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
         let result: Value
     }
 
+    private static let resultPrefix = Data(#"{"result":"#.utf8)
+
     private static func decode<Result: Decodable>(_ type: Result.Type, from data: Data) throws -> Result {
         let decoder = JSONDecoder()
+        // A successful answer is wrapped in "result": decode it once, without trying to read
+        // it as an error first.
+        if data.starts(with: resultPrefix) {
+            do {
+                return try decoder.decode(ResultBox<Result>.self, from: data).result
+            } catch {
+                let preview = String(bytes: data.prefix(300), encoding: .utf8) ?? ""
+                throw ExtensionRuntime.RuntimeError.invalidResponse("\(error.localizedDescription) \(preview)")
+            }
+        }
         if let answer = try? decoder.decode(ModuleAnswer.self, from: data), let message = answer.error {
             if answer.type == "CloudflareChallengeException", let url = answer.url.flatMap({ URL(string: $0) }) {
                 throw ExtensionRuntime.RuntimeError.cloudflare(url: url, message: message)
