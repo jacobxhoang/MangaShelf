@@ -253,6 +253,37 @@ jobs:
           fi
           tail -4 host-build.log | while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
 
+      # Runs a few real extensions end to end (install, browse, combined update, pages or streams)
+      # through the same JSON path the app uses. It talks to live sites, so a failure here is a
+      # warning, never a red build: its annotations say where each extension stopped and why.
+      - name: Smoke test extensions
+        continue-on-error: true
+        working-directory: ExtensionHost
+        run: |
+          set -uo pipefail
+          timeout 420 bash ./gradlew :host:run --no-daemon --console=plain \
+            --args="--data smoke-data sweep repos=https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json,https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json packages=eu.kanade.tachiyomi.extension.all.mangadex,eu.kanade.tachiyomi.extension.en.mangapill,eu.kanade.tachiyomi.animeextension.en.anikoto timeout=100 threads=3 out=smoke.jsonl" \
+            > smoke.log 2>&1
+          status=$?
+          echo "sweep exited $status"
+          if [ ! -f smoke.jsonl ] || [ "$status" -ne 0 ]; then
+            tail -25 smoke.log | while IFS= read -r line; do echo "::warning title=smoke-log::${line:0:900}"; done
+          fi
+          [ -f smoke.jsonl ] || exit 0
+          python3 - <<'EOF'
+          import json
+          for line in open('smoke.jsonl'):
+              line = line.strip()
+              if not line:
+                  continue
+              r = json.loads(line)
+              if r.get('ok'):
+                  print(f"smoke ok: {r.get('name')} {r.get('kind')} in {r.get('millis')} ms")
+              else:
+                  msg = f"{r.get('name')} stopped at {r.get('stage')}: {r.get('error')} ({r.get('errorType')})"
+                  print(f"::warning title=smoke::{msg.replace(chr(10), ' ')[:900]}")
+          EOF
+
       - uses: actions/upload-artifact@v7
         if: steps.build.outcome == 'success'
         with:

@@ -125,14 +125,45 @@ object Sweep {
                 entry.str("memo")?.let { "memo" to it },
             )
 
-            stage = "details"
-            stage(stage) { call("details", *entryParams.toTypedArray()) }
-
-            stage = "items"
             val isManga = ext.kind == ExtensionKind.MANGA
-            val items = stage(stage) { call(if (isManga) "chapters" else "episodes", *entryParams.toTypedArray()) }.jsonArray
-            if (items.isEmpty()) throw StageFailure(stage, "No ${if (isManga) "chapters" else "episodes"}", "Empty")
-            val item = items.first().jsonObject
+            // The title page asks for details and the chapter or episode list together, the way
+            // the app does, through the combined update.
+            stage = "update"
+            val wantsSeasons = !isManga && entry.str("hasSeasons") == "true"
+            val updateParams = entryParams + listOfNotNull(
+                if (!isManga) "seasons" to wantsSeasons.toString() else null,
+            )
+            val update = stage(stage) { call("titleUpdate", *updateParams.toTypedArray()) }.jsonObject
+            update.str("detailsError")?.let { throw StageFailure(stage, it, "DetailsError") }
+            update.str("itemsError")?.let { throw StageFailure(stage, it, "ItemsError") }
+            update.str("seasonsError")?.let { throw StageFailure(stage, it, "SeasonsError") }
+            if (update["details"] == null) throw StageFailure(stage, "No details", "Empty")
+            var items = update["items"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+            if (items.isEmpty()) {
+                // A title that lists seasons holds its episodes on each season's own page.
+                val seasons = update["seasons"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+                if (seasons.isNotEmpty()) {
+                    val season = seasons.first()
+                    val seasonParams = listOfNotNull(
+                        "source" to sourceId,
+                        "url" to season.str("url")!!,
+                        "title" to season.str("title")!!,
+                        season.str("memo")?.let { "memo" to it },
+                    )
+                    val seasonUpdate = stage(stage) { call("titleUpdate", *seasonParams.toTypedArray()) }.jsonObject
+                    seasonUpdate.str("detailsError")?.let { throw StageFailure(stage, it, "DetailsError") }
+                    seasonUpdate.str("itemsError")?.let { throw StageFailure(stage, it, "ItemsError") }
+                    items = seasonUpdate["items"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+                }
+            }
+            if (items.isEmpty()) {
+                stage = "items"
+                items = stage(stage) {
+                    call(if (isManga) "chapters" else "episodes", *entryParams.toTypedArray())
+                }.jsonArray.map { it.jsonObject }
+            }
+            if (items.isEmpty()) throw StageFailure("items", "No ${if (isManga) "chapters" else "episodes"}", "Empty")
+            val item = items.first()
 
             stage = "content"
             if (isManga) {
