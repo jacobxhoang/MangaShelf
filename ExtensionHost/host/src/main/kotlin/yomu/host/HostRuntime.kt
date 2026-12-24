@@ -126,6 +126,7 @@ object HostRuntime {
                 Json {
                     ignoreUnknownKeys = true
                     explicitNulls = false
+                    coerceInputValues = true
                 }
             }
             single<XML> {
