@@ -40,14 +40,12 @@ interface LogcatLogger {
         }
 
         @Deprecated("Use install()")
-        @JvmStatic
         fun install(logger: LogcatLogger) {
             installed = true
             loggers += logger
         }
 
         @Deprecated("Kept for older inline logcat calls")
-        @JvmStatic
         val logger: LogcatLogger
             get() = object : LogcatLogger {
                 override fun log(priority: LogPriority, tag: String, message: String) {

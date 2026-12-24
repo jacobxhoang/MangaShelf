@@ -245,7 +245,7 @@ jobs:
               while IFS= read -r line; do echo "::error title=patch::${line:0:1000}"; done
           fi
           [ -f host-build.log ] || exit 0
-          { grep -nE "error|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -8; tail -4 host-build.log; } |
+          { grep -nE "^e: |error:|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -12; tail -4 host-build.log; } |
             while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done
 
       - uses: actions/upload-artifact@v7

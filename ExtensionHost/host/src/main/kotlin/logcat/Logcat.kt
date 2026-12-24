@@ -2,6 +2,8 @@
 
 package logcat
 
+import logcat.internal.outerClassSimpleName
+
 /** Square logcat's entry points, matching the methods extension bytecode calls. */
 fun Any.logcat(
     priority: LogPriority = LogPriority.DEBUG,
@@ -9,7 +11,7 @@ fun Any.logcat(
     message: () -> String,
 ) {
     if (!LogcatLogger.isInstalled) return
-    val tagOrCaller = tag ?: logcat.internal.outerClassSimpleName(this)
+    val tagOrCaller = tag ?: outerClassSimpleName(this)
     val iterator = LogcatLogger.loggers.iterator()
     val firstLogger = findFirstLogger(tagOrCaller, priority, iterator) ?: return
     val evaluatedMessage = message()
@@ -26,7 +28,7 @@ fun logcat(
 
 @PublishedApi
 @JvmName("internalDoNotCall_findFirstLogger")
-fun findFirstLogger(
+internal fun findFirstLogger(
     tag: String,
     priority: LogPriority,
     iterator: Iterator<LogcatLogger>,
@@ -40,7 +42,7 @@ fun findFirstLogger(
 
 @PublishedApi
 @JvmName("internalDoNotCall_sendToLoggers")
-fun sendToLoggers(
+internal fun sendToLoggers(
     tag: String,
     priority: LogPriority,
     message: String,
