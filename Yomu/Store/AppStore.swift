@@ -175,9 +175,7 @@ final class AppStore {
         if let hostCache = await hostCacheTask?.value,
            hostInstalled.isEmpty, hostSources.isEmpty {
             hostInstalled = hostCache.installed
-            hostSources = hostCache.sources
-                .filter { $0.kind == .manga }
-                .map { NobuRuntimeSource(info: $0) }
+            hostSources = hostCache.sources.map { NobuRuntimeSource(info: $0) }
         }
         await extensionStore.loadIfNeeded()
         if !nobu_jvm_is_bundled() {
@@ -297,7 +295,7 @@ final class AppStore {
             // of this list. A package whose installed build hasn't changed keeps its cached
             // sources, and the host loads that extension's classes only when its source is first
             // used. Only new or updated packages are built here.
-            let packages = installedItems.filter { $0.kind == .manga }.map(\.packageName)
+            let packages = installedItems.map(\.packageName)
             let installedByPackage = Dictionary(
                 installedItems.map { ($0.packageName, $0) },
                 uniquingKeysWith: { _, latest in latest }
@@ -321,8 +319,7 @@ final class AppStore {
             }
 
             // A package at a time lets several load side by side instead of one after another,
-            // in batches of four so other calls still have workers to run on; anime extensions
-            // are skipped since the app lists manga only.
+            // in batches of four so other calls still have workers to run on.
             for start in stride(from: 0, to: needsLoading.count, by: 4) {
                 let batch = needsLoading[start..<min(start + 4, needsLoading.count)]
                 await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
@@ -341,7 +338,7 @@ final class AppStore {
                 }
             }
 
-            let sources = packages.flatMap { byPackage[$0] ?? [] }.filter { $0.kind == .manga }
+            let sources = packages.flatMap { byPackage[$0] ?? [] }
             let changed = installedItems != previousInstalled
                 || hostSources.count != sources.count
                 || zip(hostSources, sources).contains { pair in pair.0.info != pair.1 }
@@ -385,12 +382,18 @@ final class AppStore {
         // The view may have been opened before the index named the repository's key.
         let current = extensionRepositories.repositories.first { $0.id == repository.id } ?? repository
         var params = ["repo": current.urlString, "package": entry.packageName]
-        guard let apkURL = entry.apkURL, apkURL != entry.jarURL,
-              let signingKey = current.signingKey, !signingKey.isEmpty
-        else { return params }
+        if let name = current.name, !name.isEmpty { params["repoName"] = name }
+        if let signingKey = current.signingKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !signingKey.isEmpty {
+            params["signingKey"] = signingKey
+        } else {
+            // Classic Aniyomi repositories that publish no key: the user added this repository,
+            // so its signer is trusted the way Mihon asks to trust a repository without one.
+            params["trust"] = "true"
+        }
+        guard let apkURL = entry.apkURL, apkURL != entry.jarURL else { return params }
 
         params["apkUrl"] = apkURL.absoluteString
-        params["signingKey"] = signingKey
         params["name"] = entry.name
         params["versionName"] = entry.version
         params["versionCode"] = String(entry.versionCode)
@@ -427,6 +430,8 @@ final class AppStore {
         let hosted = Set(hostSources.map(\.packageName))
 
         for item in extensionStore.extensions where !hosted.contains(item.packageName) {
+            // The interpreter is a manga runtime: anime extensions run on the Nobu host.
+            guard !item.packageName.contains(".animeextension.") else { continue }
             guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
             items.append(RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item)))
         }

@@ -7,6 +7,12 @@
 
 import Foundation
 
+/// Whether a source serves manga chapters or anime episodes.
+enum SourceKind: String, Codable, Hashable, Sendable {
+    case manga
+    case anime
+}
+
 protocol MangaSource {
     var id: String { get }
     var name: String { get }
@@ -16,6 +22,8 @@ protocol MangaSource {
     var language: String { get }
     /// The extension package a source belongs to, when it comes from one.
     var packageName: String { get }
+    /// Manga chapters with pages, or anime episodes with streams.
+    var kind: SourceKind { get }
 
     func popular() async throws -> [Manga]
     /// The source's newest titles, the second half of Browse in Mihon; its popular list when
@@ -33,6 +41,12 @@ protocol MangaSource {
     func details(for manga: Manga) async throws -> Manga
     func chapters(for manga: Manga) async throws -> [Chapter]
     func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef]
+    /// An anime title whose seasons each hold their own episodes (Aniyomi extension-lib 16).
+    func seasons(for manga: Manga) async throws -> [Manga]
+    /// The servers and streams an anime episode can be watched from.
+    func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster]
+    /// Asks a lazy server for its streams once the user picks it.
+    func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster
 
     /// A cover that already exists on disk, if the source has one.
     func coverURL(for manga: Manga) -> URL?
@@ -48,6 +62,10 @@ protocol MangaSource {
 extension MangaSource {
     var language: String { "" }
     var packageName: String { "" }
+    var kind: SourceKind { .manga }
+    func seasons(for manga: Manga) async throws -> [Manga] { [] }
+    func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] { [] }
+    func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster { hoster }
     func coverURL(for manga: Manga) -> URL? { nil }
     /// A source with no latest list of its own shows its popular one.
     func latest() async throws -> [Manga] { try await popular() }
@@ -86,6 +104,7 @@ struct SourceSummary: Identifiable, Hashable {
     let language: String
     let packageName: String
     let itemCount: Int
+    let kind: SourceKind
 
     init(source: MangaSource, itemCount: Int, language: String? = nil) {
         self.id = source.id
@@ -96,5 +115,6 @@ struct SourceSummary: Identifiable, Hashable {
         self.language = override.isEmpty ? source.language : override
         self.packageName = source.packageName
         self.itemCount = itemCount
+        self.kind = source.kind
     }
 }

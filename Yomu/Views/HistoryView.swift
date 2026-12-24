@@ -22,7 +22,7 @@ struct HistoryView: View {
                 ContentUnavailableView {
                     Label("Nothing read yet", systemImage: "clock.arrow.circlepath")
                 } description: {
-                    Text("Every chapter you open lands here, with the page you stopped on.")
+                    Text("Every chapter or episode you open lands here, with where you stopped.")
                 }
             } else {
                 list
@@ -52,7 +52,11 @@ struct HistoryView: View {
             Text("Your library, progress and read marks stay.")
         }
         .fullScreenCover(item: $reading) { request in
-            ReaderView(manga: request.manga, chapter: request.chapter)
+            if store.source(id: request.manga.sourceID)?.kind == .anime {
+                AnimePlayerView(manga: request.manga, episode: request.chapter)
+            } else {
+                ReaderView(manga: request.manga, chapter: request.chapter)
+            }
         }
     }
 
@@ -76,7 +80,13 @@ struct HistoryView: View {
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
-        HStack(spacing: Space.snug) {
+        let isAnime = store.source(id: entry.manga.sourceID)?.kind == .anime
+        let date = entry.date.formatted(date: .abbreviated, time: .shortened)
+        let detail = isAnime
+            ? "Watched · \(date)"
+            : "Page \(entry.page + 1) of \(entry.total) · \(date)"
+
+        return HStack(spacing: Space.snug) {
             MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
                 .frame(width: 44)
 
@@ -91,7 +101,7 @@ struct HistoryView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                Text("Page \(entry.page + 1) of \(entry.total) · \(entry.date.formatted(date: .abbreviated, time: .shortened))")
+                Text(detail)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -102,7 +112,7 @@ struct HistoryView: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.chapter.name), \(entry.manga.title), page \(entry.page + 1) of \(entry.total), \(entry.date.formatted(date: .abbreviated, time: .shortened))")
+        .accessibilityLabel("\(entry.chapter.name), \(entry.manga.title), \(detail)")
     }
 }
 

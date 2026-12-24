@@ -62,6 +62,10 @@ nonisolated struct NobuEntry: Codable, Sendable, Hashable {
     let initialized: Bool
     /// Data the extension keeps with the title; passed back unchanged.
     let memo: String?
+    /// The anime has seasons, each an entry of its own with episodes (extension-lib 16).
+    let hasSeasons: Bool?
+    /// Which season this entry is, when the source says.
+    let seasonNumber: Double?
 }
 
 nonisolated struct NobuEntriesPage: Codable, Sendable {
@@ -100,6 +104,8 @@ nonisolated struct NobuItem: Codable, Sendable, Hashable {
     let summary: String?
     let previewUrl: String?
     let memo: String?
+    /// Whether an anime source marks the episode as filler.
+    let filler: Bool?
 }
 
 /// A page of a chapter (PageDto). `url` and `imageUrl` are opaque: passed back unchanged.
@@ -207,7 +213,7 @@ final class NobuRuntimeSource: MangaSource {
     let id: String
     let name: String
     let summary: String
-    let symbol = "shippingbox"
+    let symbol: String
 
     let info: NobuSourceInfo
 
@@ -215,14 +221,18 @@ final class NobuRuntimeSource: MangaSource {
     var sourceID: String { info.id }
     var packageName: String { info.packageName }
     var language: String { info.lang }
+    var kind: SourceKind { info.kind == .anime ? .anime : .manga }
     /// Whether the extension has a latest list worth a switch in Browse.
     var supportsLatest: Bool { info.supportsLatest }
+
+    private var isAnime: Bool { info.kind == .anime }
 
     init(info: NobuSourceInfo) {
         self.info = info
         id = "nobu:\(info.id)"
         name = info.name
         summary = ""
+        symbol = info.kind == .anime ? "play.rectangle" : "shippingbox"
     }
 
     // MARK: - MangaSource
@@ -268,19 +278,21 @@ final class NobuRuntimeSource: MangaSource {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
         let entry: NobuEntry = try await sourceCall("details", params)
-        guard let fresh = self.manga(from: entry) else { return manga }
+        guard var fresh = self.manga(from: entry) else { return manga }
+        // A season entry holds episodes, even if its source marks every anime as having seasons.
+        if manga.seasonNumber != nil { fresh.hasSeasons = nil }
         return manga.merging(fresh)
     }
 
     func chapters(for manga: Manga) async throws -> [Chapter] {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
-        let items: NobuList<NobuItem> = try await sourceCall("chapters", params)
+        let items: NobuList<NobuItem> = try await sourceCall(isAnime ? "episodes" : "chapters", params)
         return items.items.compactMap { item in
             guard !item.url.isEmpty else { return nil }
-            let name = item.name.isEmpty ? "Chapter" : item.name
-            // The host works the number out from the name the way Mihon does; a chapter it
-            // still couldn't number is tried again here.
+            let name = item.name.isEmpty ? (isAnime ? "Episode" : "Chapter") : item.name
+            // The host works the number out from the name the way Mihon and Aniyomi do; a title
+            // it still couldn't number is tried again here.
             let number = ChapterNumberParser.parse(title: manga.title, name: name, number: item.number)
             return Chapter(
                 mangaID: manga.id,
@@ -291,9 +303,49 @@ final class NobuRuntimeSource: MangaSource {
                     ? Date(timeIntervalSince1970: TimeInterval(item.dateUpload) / 1000)
                     : Date(),
                 scanlator: item.scanlator?.isEmpty == false ? item.scanlator : nil,
-                memo: item.memo?.isEmpty == false ? item.memo : nil
+                memo: item.memo?.isEmpty == false ? item.memo : nil,
+                summary: item.summary?.isEmpty == false ? item.summary : nil,
+                previewURL: item.previewUrl.flatMap { $0.isEmpty ? nil : URL(string: $0) },
+                filler: item.filler == true ? true : nil
             )
         }
+    }
+
+    /// The seasons an Aniyomi extension lists instead of episodes (extension-lib 16).
+    func seasons(for manga: Manga) async throws -> [Manga] {
+        let list: NobuList<NobuEntry> = try await sourceCall(
+            "seasons",
+            ["url": manga.url, "title": manga.title]
+        )
+        return list.items.compactMap { entry in
+            guard var season = self.manga(from: entry) else { return nil }
+            // A season holds episodes, not another list of seasons.
+            season.hasSeasons = nil
+            return season
+        }
+    }
+
+    /// The servers and streams an anime episode can be watched from.
+    func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] {
+        var params = [
+            "url": episode.url,
+            "name": episode.name,
+            "number": String(episode.number),
+            "dateUpload": String(Int64(episode.dateUpload.timeIntervalSince1970 * 1000)),
+        ]
+        if let scanlator = episode.scanlator, !scanlator.isEmpty { params["scanlator"] = scanlator }
+        if let summary = episode.summary, !summary.isEmpty { params["summary"] = summary }
+        if let preview = episode.previewURL?.absoluteString, !preview.isEmpty { params["previewUrl"] = preview }
+        if let memo = episode.memo, !memo.isEmpty { params["memo"] = memo }
+
+        let list: NobuList<VideoHoster> = try await sourceCall("videos", params)
+        return list.items
+    }
+
+    /// Asks a lazy server for its streams once the user picks it.
+    func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster {
+        guard let lazyKey = hoster.lazyKey, !lazyKey.isEmpty else { return hoster }
+        return try await sourceCall("hoster", ["hoster": lazyKey])
     }
 
     func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef] {
@@ -379,6 +431,8 @@ final class NobuRuntimeSource: MangaSource {
         }
         // Passed back with the next calls: extension-lib 1.6 sources keep data in it.
         if let memo = entry.memo, !memo.isEmpty { manga.memo = memo }
+        if entry.hasSeasons == true { manga.hasSeasons = true }
+        if let season = entry.seasonNumber { manga.seasonNumber = season }
         return manga
     }
 }

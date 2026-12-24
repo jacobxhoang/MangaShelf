@@ -138,6 +138,7 @@ struct RepositoryView: View {
 
     private func subtitle(for entry: RepositoryExtension) -> String {
         var pieces: [String] = []
+        if entry.isAnime { pieces.append("Anime") }
         if !entry.language.isEmpty { pieces.append(entry.language.uppercased()) }
         pieces.append(entry.version)
         if entry.sourceCount > 0 {

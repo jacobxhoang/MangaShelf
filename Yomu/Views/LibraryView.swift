@@ -253,7 +253,11 @@ struct LibraryView: View {
                 }
             }
             .fullScreenCover(item: $reading, onDismiss: { resort() }) { request in
-                ReaderView(manga: request.manga, chapter: request.chapter)
+                if store.source(id: request.manga.sourceID)?.kind == .anime {
+                    AnimePlayerView(manga: request.manga, episode: request.chapter)
+                } else {
+                    ReaderView(manga: request.manga, chapter: request.chapter)
+                }
             }
             .sheet(item: Binding(
                 get: { filingSelection.map(SelectionBox.init) },
@@ -398,7 +402,8 @@ struct LibraryView: View {
         // Straight back to the page it was left on, without the title page
         // in between: the history holds the chapter that was open.
         if let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
-            Button("Continue reading", systemImage: "book") {
+            let isAnime = store.source(id: entry.manga.sourceID)?.kind == .anime
+            Button(isAnime ? "Continue watching" : "Continue reading", systemImage: isAnime ? "play" : "book") {
                 reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
             }
         }

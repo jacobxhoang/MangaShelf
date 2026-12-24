@@ -658,6 +658,74 @@ struct PageCacheTests {
     }
 }
 
+/// Aniyomi anime extensions and the streams their episodes play.
+struct AnimeExtensionTests {
+    @Test func readsAnAniyomiIndexWithItsPrefixedNameAndAnimePackage() throws {
+        let json = """
+        [{"name":"Aniyomi: AnimePahe","pkg":"eu.kanade.tachiyomi.animeextension.en.animepahe","apk":"apk/aniyomi-en.animepahe-v16.61.apk","lang":"en","code":61,"version":"16.61","sources":[{"name":"AnimePahe","lang":"en"}]}]
+        """
+
+        let entries = try ExtensionRepositories.jsonIndex(
+            data: Data(json.utf8),
+            baseURL: URL(string: "https://example.com/repo/index.min.json")!
+        )
+
+        let entry = try #require(entries.first)
+        #expect(entry.name == "AnimePahe")
+        #expect(entry.isAnime)
+        #expect(entry.language == "en")
+        #expect(entry.apkURL?.absoluteString == "https://example.com/repo/apk/aniyomi-en.animepahe-v16.61.apk")
+        #expect(ExtensionRepositories.aniyomiSuggestions.count == 5)
+        #expect(ExtensionRepositories.aniyomiSuggestions.contains { $0.urlString.contains("yuzono") })
+    }
+
+    @Test func readsHostersAndStreamsFromTheHost() throws {
+        let json = """
+        [
+          {"name":"Server 1","url":"https://a","videos":[
+            {"url":"https://cdn.example/video.m3u8","quality":"1080p","headers":{"Referer":"https://a"},"preferred":true,"subtitles":[{"url":"https://a/en.vtt","lang":"en"}]}
+          ]},
+          {"name":"Lazy","url":"https://b","videos":[],"lazyKey":"{\\"hosterName\\":\\"Lazy\\"}"}
+        ]
+        """
+
+        let list = try JSONDecoder().decode(NobuList<VideoHoster>.self, from: Data(json.utf8))
+        #expect(list.items.count == 2)
+
+        let server = try #require(list.items.first)
+        #expect(server.name == "Server 1")
+        #expect(server.error == nil)
+        let video = try #require(server.videos.first)
+        #expect(video.url == "https://cdn.example/video.m3u8")
+        #expect(video.qualityLabel == "1080p")
+        #expect(video.headers["Referer"] == "https://a")
+        #expect(video.preferred)
+        #expect(video.subtitles.first?.lang == "en")
+        #expect(video.audio.isEmpty)
+
+        let lazy = try #require(list.items.last)
+        #expect(lazy.videos.isEmpty)
+        #expect(lazy.lazyKey != nil)
+    }
+
+    @Test func entriesAndChaptersWithoutAnimeFieldsStillDecode() throws {
+        let entryJSON = """
+        {"url":"/anime/one","title":"One","genres":[],"status":0,"initialized":false}
+        """
+        let entry = try JSONDecoder().decode(NobuEntry.self, from: Data(entryJSON.utf8))
+        #expect(entry.hasSeasons == nil)
+        #expect(entry.seasonNumber == nil)
+
+        let chapterJSON = """
+        {"mangaID":"nobu:1|/one","url":"/chapter/1","name":"Chapter 1","number":1,"dateUpload":700000000}
+        """
+        let chapter = try JSONDecoder().decode(Chapter.self, from: Data(chapterJSON.utf8))
+        #expect(chapter.summary == nil)
+        #expect(chapter.previewURL == nil)
+        #expect(chapter.filler == nil)
+    }
+}
+
 /// An index is what a repository is added by: either shape must read into the same listing.
 struct ExtensionIndexTests {
     @Test func readsTheArrayShapeRepositoriesUsedToPublish() throws {

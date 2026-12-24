@@ -21,6 +21,11 @@ struct MangaDetailView: View {
     @State private var showsCategories = false
     @State private var showsMigrate = false
     @State private var linkingService: TrackerService?
+    @State private var seasons: [Manga] = []
+    @State private var seasonsError: String?
+    @State private var isLoadingSeasons = false
+    @State private var didLoadSeasons = false
+    @State private var selectedSeason: Manga?
 
     /// Heights of the summary at full length and at three lines, measured to know whether
     /// the preview cuts it off, whatever the screen width and text size.
@@ -36,6 +41,16 @@ struct MangaDetailView: View {
         return manga
     }
 
+    private var source: (any MangaSource)? { store.source(id: shown.sourceID) }
+
+    private var isAnime: Bool { source?.kind == .anime }
+
+    private var hasSeasons: Bool { isAnime && shown.hasSeasons == true }
+
+    private var nextSeason: Manga? {
+        seasons.min { ($0.seasonNumber ?? 0) < ($1.seasonNumber ?? 0) }
+    }
+
     /// The chapters the list shows: the chapter settings' order, and only the unread or the
     /// downloaded ones when a filter is on.
     private var visibleChapters: [Chapter] {
@@ -43,7 +58,8 @@ struct MangaDetailView: View {
         switch store.settings.chapterFilter {
         case .all: filtered = chapters
         case .unread: filtered = chapters.filter { !store.isRead($0) }
-        case .downloaded: filtered = chapters.filter { store.downloads.state(of: $0) == .downloaded }
+        case .downloaded:
+            filtered = isAnime ? chapters : chapters.filter { store.downloads.state(of: $0) == .downloaded }
         }
 
         return filtered.sorted {
@@ -73,9 +89,15 @@ struct MangaDetailView: View {
                 if !shown.summary.isEmpty {
                     summary
                 }
-                downloadsRow
-                trackingSection
-                chapterSection
+                if !isAnime {
+                    downloadsRow
+                    trackingSection
+                }
+                if hasSeasons {
+                    seasonSection
+                } else {
+                    chapterSection
+                }
             }
             .padding(Space.edge)
         }
@@ -97,7 +119,7 @@ struct MangaDetailView: View {
                     Menu {
                         categoriesButton
                         migrateButton
-                        autoDownloadButton
+                        if !isAnime { autoDownloadButton }
                         ShareLink(item: link) {
                             Label("Share", systemImage: "square.and.arrow.up")
                         }
@@ -113,7 +135,7 @@ struct MangaDetailView: View {
                     Menu {
                         categoriesButton
                         migrateButton
-                        autoDownloadButton
+                        if !isAnime { autoDownloadButton }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
                     }
@@ -121,11 +143,14 @@ struct MangaDetailView: View {
             }
         }
         .task {
-            if chapters.isEmpty {
+            if chapters.isEmpty && seasons.isEmpty {
                 await showCached()
                 await load()
             }
             await store.refreshTrackerLinks(for: shown)
+        }
+        .navigationDestination(item: $selectedSeason) { season in
+            MangaDetailView(manga: season)
         }
         .navigationDestination(item: $tagSearch) { search in
             TagSearchView(
@@ -144,7 +169,11 @@ struct MangaDetailView: View {
             TrackerLinkView(manga: shown, service: service)
         }
         .fullScreenCover(item: $reading) { chapter in
-            ReaderView(manga: shown, chapter: chapter)
+            if isAnime {
+                AnimePlayerView(manga: shown, episode: chapter)
+            } else {
+                ReaderView(manga: shown, chapter: chapter)
+            }
         }
     }
 
@@ -290,14 +319,18 @@ struct MangaDetailView: View {
     private var actionRow: some View {
         HStack(spacing: 10) {
             Button {
-                reading = resumeChapter
+                if hasSeasons {
+                    selectedSeason = nextSeason
+                } else {
+                    reading = resumeChapter
+                }
             } label: {
-                Label(primaryTitle, systemImage: "book.fill")
+                Label(primaryTitle, systemImage: isAnime ? "play.fill" : "book.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(chapters.isEmpty)
+            .disabled(hasSeasons ? seasons.isEmpty : chapters.isEmpty)
 
             Button {
                 if store.isInLibrary(shown) {
@@ -352,11 +385,12 @@ struct MangaDetailView: View {
     }
 
     private var primaryTitle: String {
+        if hasSeasons { return "Choose a season" }
         if let saved = store.readingProgress(for: manga),
            chapters.contains(where: { $0.url == saved.chapterURL }) {
-            return "Continue"
+            return isAnime ? "Continue watching" : "Continue"
         }
-        return "Start reading"
+        return isAnime ? "Start watching" : "Start reading"
     }
 
     // MARK: - Downloads
@@ -491,13 +525,15 @@ struct MangaDetailView: View {
 
             Picker("Show", selection: chapterFilter) {
                 ForEach(ChapterFilter.allCases) { filter in
-                    Text(filter.title).tag(filter)
+                    if !(isAnime && filter == .downloaded) {
+                        Text(filterTitle(filter)).tag(filter)
+                    }
                 }
             }
 
             Divider()
 
-            Button("Mark all read", systemImage: "checkmark.circle") {
+            Button(isAnime ? "Mark all watched" : "Mark all read", systemImage: "checkmark.circle") {
                 store.markAllRead(chapters, manga: manga)
             }
             .disabled(chapters.allSatisfy(store.isRead))
@@ -507,7 +543,16 @@ struct MangaDetailView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("Chapter order and filter")
+        .accessibilityLabel(isAnime ? "Episode order and filter" : "Chapter order and filter")
+    }
+
+    private func filterTitle(_ filter: ChapterFilter) -> String {
+        guard isAnime else { return filter.title }
+        switch filter {
+        case .all: return "All episodes"
+        case .unread: return "Unwatched"
+        case .downloaded: return "Downloaded"
+        }
     }
 
     private var chapterSection: some View {
@@ -518,14 +563,22 @@ struct MangaDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.snug) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Chapters")
+                    Text(isAnime ? "Episodes" : "Chapters")
                         .font(.headline)
                     if !isLoading, chapters.count > 0 {
-                        Text(readCount == 0
-                             ? "\(chapters.count) chapters"
-                             : "\(readCount) of \(chapters.count) read")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        if isAnime {
+                            Text(readCount == 0
+                                 ? "\(chapters.count) episodes"
+                                 : "\(readCount) of \(chapters.count) watched")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(readCount == 0
+                                 ? "\(chapters.count) chapters"
+                                 : "\(readCount) of \(chapters.count) read")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -540,7 +593,7 @@ struct MangaDetailView: View {
             }
             .padding(.bottom, Space.inline)
 
-            if !unreadChapters.isEmpty {
+            if !isAnime, !unreadChapters.isEmpty {
                 Button {
                     store.downloads.enqueue(chapters: unreadChapters, manga: manga)
                 } label: {
@@ -561,7 +614,9 @@ struct MangaDetailView: View {
             if let loadError {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(
-                        chapters.isEmpty ? "Chapters could not be loaded" : "Could not refresh chapters",
+                        chapters.isEmpty
+                            ? (isAnime ? "Episodes could not be loaded" : "Chapters could not be loaded")
+                            : "Could not refresh \(isAnime ? "episodes" : "chapters")",
                         systemImage: "exclamationmark.triangle"
                     )
                     .font(.subheadline.weight(.medium))
@@ -579,12 +634,12 @@ struct MangaDetailView: View {
             }
 
             if !isLoading && chapters.isEmpty && loadError == nil {
-                Text("This source returned no chapters.")
+                Text(isAnime ? "This source returned no episodes." : "This source returned no chapters.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 10)
             } else if !isLoading && visible.isEmpty {
-                Text("No chapter matches the filter.")
+                Text(isAnime ? "No episode matches the filter." : "No chapter matches the filter.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 10)
@@ -606,27 +661,29 @@ struct MangaDetailView: View {
                         .buttonStyle(PressedButtonStyle())
                         .contextMenu {
                             if store.isRead(chapter) {
-                                Button("Mark unread", systemImage: "circle") {
+                                Button(isAnime ? "Mark unwatched" : "Mark unread", systemImage: "circle") {
                                     store.markUnread(chapter)
                                 }
                             } else {
-                                Button("Mark read", systemImage: "checkmark.circle") {
+                                Button(isAnime ? "Mark watched" : "Mark read", systemImage: "checkmark.circle") {
                                     store.markRead(chapter, manga: manga)
                                 }
                             }
 
-                            if store.downloads.state(of: chapter) == .downloaded {
-                                Button("Remove download", systemImage: "trash", role: .destructive) {
-                                    store.downloads.remove(key: chapter.id)
-                                }
-                            } else if store.downloads.canDownload(chapter) {
-                                Button("Download chapter", systemImage: "arrow.down.circle") {
-                                    store.downloads.enqueue(chapter, manga: manga)
+                            if !isAnime {
+                                if store.downloads.state(of: chapter) == .downloaded {
+                                    Button("Remove download", systemImage: "trash", role: .destructive) {
+                                        store.downloads.remove(key: chapter.id)
+                                    }
+                                } else if store.downloads.canDownload(chapter) {
+                                    Button("Download chapter", systemImage: "arrow.down.circle") {
+                                        store.downloads.enqueue(chapter, manga: manga)
+                                    }
                                 }
                             }
 
                             let earlier = earlierChapters(than: chapter)
-                            Button("Mark previous as read", systemImage: "checkmark.circle") {
+                            Button(isAnime ? "Mark previous as watched" : "Mark previous as read", systemImage: "checkmark.circle") {
                                 store.markAllRead(earlier, manga: manga)
                             }
                             .disabled(earlier.isEmpty)
@@ -672,14 +729,14 @@ struct MangaDetailView: View {
 
             Spacer(minLength: 0)
 
-            if let saved = store.readingProgress(for: manga), saved.chapterURL == chapter.url {
+            if !isAnime, let saved = store.readingProgress(for: manga), saved.chapterURL == chapter.url {
                 Text("p. \(saved.pageIndex + 1)")
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
 
-            if let state = store.downloads.state(of: chapter) {
+            if !isAnime, let state = store.downloads.state(of: chapter) {
                 DownloadBadge(state: state)
             }
         }
@@ -705,10 +762,112 @@ struct MangaDetailView: View {
         return Array(visibleChapters.prefix(index))
     }
 
+    // MARK: - Seasons
+
+    private var seasonSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.snug) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Seasons")
+                        .font(.headline)
+                    if !seasons.isEmpty {
+                        Text(seasons.count == 1 ? "1 season" : "\(seasons.count) seasons")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if isLoadingSeasons && !seasons.isEmpty {
+                    ProgressView()
+                }
+            }
+            .padding(.bottom, Space.inline)
+
+            if let seasonsError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Seasons could not be loaded", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.orange)
+                    Text(seasonsError)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Try again") {
+                        guard let source else { return }
+                        didLoadSeasons = false
+                        Task { await loadSeasons(source) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 10)
+            } else if isLoadingSeasons && seasons.isEmpty {
+                ChapterPlaceholders(count: 4)
+                    .padding(.top, Space.tight)
+            } else if !isLoading && seasons.isEmpty {
+                Text("This source returned no seasons.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(seasons) { season in
+                        NavigationLink {
+                            MangaDetailView(manga: season)
+                        } label: {
+                            seasonRow(season)
+                        }
+                        .buttonStyle(PressedButtonStyle())
+
+                        if season.id != seasons.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func seasonRow(_ season: Manga) -> some View {
+        HStack(spacing: 12) {
+            MangaCover(manga: season, source: source)
+                .frame(width: 40)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(season.title)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let number = season.seasonNumber,
+                   !season.title.localizedCaseInsensitiveContains("season") {
+                    Text(seasonText(number))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+
+    private func seasonText(_ number: Double) -> String {
+        if abs(number.rounded() - number) < 0.001 { return "Season \(Int(number.rounded()))" }
+        return "Season \(String(format: "%.1f", number))"
+    }
+
     // MARK: - Loading
 
     private func reload() async {
         loadError = nil
+        didLoadSeasons = false
         await load()
     }
 
@@ -745,13 +904,14 @@ struct MangaDetailView: View {
     private func load() async {
         guard let source = store.source(id: manga.sourceID) else {
             isLoading = false
-            if chapters.isEmpty {
+            if chapters.isEmpty && seasons.isEmpty {
                 loadError = DownloadError.noSource.localizedDescription
             }
             return
         }
 
         isLoading = true
+        loadError = nil
 
         let detailsTask = Task { @MainActor in
             do {
@@ -765,32 +925,60 @@ struct MangaDetailView: View {
                 detailsError = error.localizedDescription
             }
         }
-        let chaptersTask = Task { @MainActor in
-            do {
-                let list = try await source.chapters(for: manga)
-                chapters = list
-                loadError = nil
-                // A title moved from another source gets its read marks and place back now that
-                // its chapter list is here.
-                store.applyMigratedState(list, manga: shown)
-                store.chaptersCache.update(mangaID: manga.id, chapters: list, details: details ?? shown)
-                store.recordChapterList(list, for: manga)
-            } catch {
-                let saved = downloadedChapters
-                if chapters.isEmpty, !saved.isEmpty {
-                    // Offline: the chapters that are kept here are still readable.
-                    chapters = saved
-                    loadError = nil
-                } else {
-                    // Say what went wrong; a list from before stays under the notice.
-                    loadError = error.localizedDescription
-                }
+        let listTask = Task { @MainActor in
+            if isAnime, (details ?? manga).hasSeasons == true {
+                await loadSeasons(source)
+            } else {
+                await loadChapters(source)
             }
-            isLoading = false
         }
 
+        await listTask.value
         await detailsTask.value
-        await chaptersTask.value
+
+        // The listing left seasons out but the details page says the anime has them: ask for them.
+        if isAnime, (details ?? manga).hasSeasons == true, !didLoadSeasons {
+            await loadSeasons(source)
+        }
+        isLoading = false
+    }
+
+    private func loadChapters(_ source: any MangaSource) async {
+        do {
+            let list = try await source.chapters(for: manga)
+            chapters = list
+            loadError = nil
+            // A title moved from another source gets its read marks and place back now that
+            // its chapter list is here.
+            store.applyMigratedState(list, manga: shown)
+            store.chaptersCache.update(mangaID: manga.id, chapters: list, details: details ?? shown)
+            store.recordChapterList(list, for: manga)
+        } catch {
+            let saved = downloadedChapters
+            if chapters.isEmpty, !saved.isEmpty {
+                // Offline: the chapters that are kept here are still readable.
+                chapters = saved
+                loadError = nil
+            } else {
+                // Say what went wrong; a list from before stays under the notice.
+                loadError = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadSeasons(_ source: any MangaSource) async {
+        didLoadSeasons = true
+        isLoadingSeasons = true
+        defer { isLoadingSeasons = false }
+
+        do {
+            let list = try await source.seasons(for: manga)
+            seasons = list
+            seasonsError = nil
+            loadError = nil
+        } catch {
+            seasonsError = error.localizedDescription
+        }
     }
 
     /// Only the title's own record, for the notice's Try again. A second failure says why too.

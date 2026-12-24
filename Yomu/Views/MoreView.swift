@@ -35,7 +35,7 @@ struct MoreView: View {
                 } header: {
                     Text("Extensions")
                 } footer: {
-                    Text("Add extensions from a repository, or import a Mihon/Tachiyomi .apk or .jar. The app reads the package’s manifest, icon and sources; its code runs on the extension runtime inside the app, and Browse lists every source it provides.")
+                    Text("Add extensions from a repository, or import a Mihon/Tachiyomi or Aniyomi .apk or .jar. The app reads the package’s manifest, icon and sources; its code runs on the extension runtime inside the app, and Browse lists every manga and anime source it provides.")
                 }
 
                 Section {

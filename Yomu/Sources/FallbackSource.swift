@@ -24,6 +24,7 @@ final class FallbackSource: MangaSource {
     var symbol: String { primary.symbol }
     var language: String { primary.language }
     var packageName: String { primary.packageName }
+    var kind: SourceKind { primary.kind }
 
     func popular() async throws -> [Manga] {
         try await first(
@@ -51,6 +52,28 @@ final class FallbackSource: MangaSource {
             { try await primary.pages(for: chapter, in: manga) },
             { try await fallback.pages(for: chapter, in: manga) }
         )
+    }
+
+    func seasons(for manga: Manga) async throws -> [Manga] {
+        try await first(
+            { try await primary.seasons(for: manga) },
+            { try await fallback.seasons(for: manga) }
+        )
+    }
+
+    func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] {
+        try await first(
+            { try await primary.hosters(for: episode, in: manga) },
+            { try await fallback.hosters(for: episode, in: manga) }
+        )
+    }
+
+    func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster {
+        do {
+            return try await primary.resolve(hoster: hoster, in: manga)
+        } catch {
+            return try await fallback.resolve(hoster: hoster, in: manga)
+        }
     }
 
     func coverURL(for manga: Manga) -> URL? {

@@ -41,6 +41,10 @@ struct Manga: Codable, Hashable, Identifiable {
     /// The extension inside a source that holds several,
     /// so its tags can be searched in the extension they came from.
     var subSourceID: String? = nil
+    /// An anime source that lists seasons before episodes (Aniyomi extension-lib 16).
+    var hasSeasons: Bool? = nil
+    /// Which season an anime season entry is, when the source says.
+    var seasonNumber: Double? = nil
 
     /// Stable identity across sessions: source plus the source-side url.
     var id: String { "\(sourceID)|\(url)" }
@@ -128,6 +132,8 @@ struct Manga: Codable, Hashable, Identifiable {
         if let thumbnail = fresh.thumbnailURL { merged.thumbnailURL = thumbnail }
         if let memo = fresh.memo, !memo.isEmpty { merged.memo = memo }
         if let subSource = fresh.subSourceID { merged.subSourceID = subSource }
+        if fresh.hasSeasons == true { merged.hasSeasons = true }
+        if let season = fresh.seasonNumber { merged.seasonNumber = season }
         return merged
     }
 }
@@ -143,6 +149,12 @@ struct Chapter: Codable, Hashable, Identifiable {
     var scanlator: String? = nil
     /// The extension's own notes on the chapter, as JS object text.
     var memo: String? = nil
+    /// An episode's description, when an anime source provides one.
+    var summary: String? = nil
+    /// An episode's preview picture, when the source provides one.
+    var previewURL: URL? = nil
+    /// Whether an anime source marks the episode as filler.
+    var filler: Bool? = nil
 
     var id: String { "\(mangaID)|\(url)" }
 }
@@ -155,6 +167,79 @@ extension Chapter {
         if abs(number.rounded() - number) < 0.001 { return String(Int(number.rounded())) }
         let text = String(format: "%.2f", number)
         return text.hasSuffix("0") ? String(text.dropLast()) : text
+    }
+}
+
+// MARK: - Video
+
+/// One subtitle or audio track an anime extension offers with a stream.
+struct VideoTrack: Codable, Hashable, Sendable {
+    let url: String
+    let lang: String
+}
+
+/// An opening, ending or recap in an episode, in seconds.
+struct VideoTimestamp: Codable, Hashable, Sendable {
+    let start: Double
+    let end: Double
+    let name: String
+    let type: String
+}
+
+/// One video stream of an episode, as the host's VideoDto describes it.
+struct VideoStream: Codable, Hashable, Sendable, Identifiable {
+    let url: String
+    let quality: String
+    let resolution: Int?
+    let headers: [String: String]
+    let subtitles: [VideoTrack]
+    let audio: [VideoTrack]
+    let preferred: Bool
+    let timestamps: [VideoTimestamp]
+    let playerOptions: [String: String]
+
+    var id: String { "\(url)|\(quality)" }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(String.self, forKey: .url)
+        quality = try container.decodeIfPresent(String.self, forKey: .quality) ?? ""
+        resolution = try container.decodeIfPresent(Int.self, forKey: .resolution)
+        headers = try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+        subtitles = try container.decodeIfPresent([VideoTrack].self, forKey: .subtitles) ?? []
+        audio = try container.decodeIfPresent([VideoTrack].self, forKey: .audio) ?? []
+        preferred = try container.decodeIfPresent(Bool.self, forKey: .preferred) ?? false
+        timestamps = try container.decodeIfPresent([VideoTimestamp].self, forKey: .timestamps) ?? []
+        playerOptions = try container.decodeIfPresent([String: String].self, forKey: .playerOptions) ?? [:]
+    }
+
+    /// A readable label for the quality menu.
+    var qualityLabel: String {
+        let trimmed = quality.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let resolution, resolution > 0 { return "\(resolution)p" }
+        return "Stream"
+    }
+}
+
+/// A server an anime extension found streams on (the host's HosterDto).
+struct VideoHoster: Codable, Hashable, Sendable, Identifiable {
+    let name: String
+    let url: String
+    let videos: [VideoStream]
+    let error: String?
+    /// A server only asked when chosen: pass this back to the host for its videos.
+    let lazyKey: String?
+
+    var id: String { "\(name)|\(url)" }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Server"
+        url = try container.decodeIfPresent(String.self, forKey: .url) ?? ""
+        videos = try container.decodeIfPresent([VideoStream].self, forKey: .videos) ?? []
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        lazyKey = try container.decodeIfPresent(String.self, forKey: .lazyKey)
     }
 }
 

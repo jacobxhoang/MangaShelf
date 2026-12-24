@@ -19,6 +19,7 @@ struct ExtensionsView: View {
     @State private var isAddingRepository = false
     @State private var repositoryAddress = ""
     @State private var updatingPackage: String?
+    @State private var addingRepository: String?
 
     private var packageTypes: [UTType] {
         var types: [UTType] = [.zip, .archive, .data]
@@ -45,10 +46,68 @@ struct ExtensionsView: View {
         }
     }
 
+    private var suggestedURLs: Set<String> {
+        Set(ExtensionRepositories.aniyomiSuggestions.map(\.urlString))
+    }
+
+    private var otherRepositories: [ExtensionRepositories.Repository] {
+        store.extensionRepositories.repositories.filter { !suggestedURLs.contains($0.urlString) }
+    }
+
+    private func existingRepository(for suggestion: SuggestedRepository) -> ExtensionRepositories.Repository? {
+        store.extensionRepositories.repositories.first { $0.urlString == suggestion.urlString }
+    }
+
+    @ViewBuilder
+    private func aniyomiRepositoryRow(_ suggestion: SuggestedRepository) -> some View {
+        if let repository = existingRepository(for: suggestion) {
+            repositoryRow(repository)
+                .contextMenu {
+                    Button("Remove repository", systemImage: "trash", role: .destructive) {
+                        store.extensionRepositories.remove(repository)
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        store.extensionRepositories.remove(repository)
+                    }
+                }
+        } else {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(suggestion.name)
+                        .font(.body)
+                        .lineLimit(1)
+                    Text(suggestion.note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                if addingRepository == suggestion.urlString {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 22)
+                } else {
+                    Button("Add") {
+                        addSuggested(suggestion)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Add \(suggestion.name)")
+                }
+            }
+        }
+    }
+
     var body: some View {
         List {
             Section {
-                ForEach(store.extensionRepositories.repositories) { repository in
+                ForEach(otherRepositories) { repository in
                     if repository.isBuiltIn {
                         repositoryRow(repository)
                     } else {
@@ -72,7 +131,17 @@ struct ExtensionsView: View {
             } header: {
                 Text("Repositories")
             } footer: {
-                Text("The Keiyoushi repository is built in, so its catalogue is there on first launch. Add another Mihon extension repository by the address of its index.")
+                Text("The Keiyoushi repository is built in, so its catalogue is there on first launch. Add another Mihon or Aniyomi extension repository by the address of its index.")
+            }
+
+            Section {
+                ForEach(ExtensionRepositories.aniyomiSuggestions) { suggestion in
+                    aniyomiRepositoryRow(suggestion)
+                }
+            } header: {
+                Text("Aniyomi repositories")
+            } footer: {
+                Text("Extension repositories for Aniyomi anime extensions. Add one to browse and install its extensions; their sources appear under Anime sources in Browse.")
             }
 
             if ExtensionRuntime.shared.isBundled {
@@ -216,8 +285,7 @@ struct ExtensionsView: View {
             }
         } message: {
             Text("Paste the address of a repository’s index (index.min.json, index.json or index.pb).")
-        }
-        .alert(
+        }        .alert(
             "Something went wrong",
             isPresented: Binding(
                 get: { errorMessage != nil },
@@ -242,6 +310,18 @@ struct ExtensionsView: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func addSuggested(_ suggestion: SuggestedRepository) {
+        addingRepository = suggestion.urlString
+        Task {
+            do {
+                try await store.extensionRepositories.add(suggestion.urlString)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            addingRepository = nil
         }
     }
 

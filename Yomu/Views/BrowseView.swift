@@ -43,6 +43,14 @@ struct BrowseView: View {
         store.sourceSummaries.filter { !($0.id.hasPrefix("js:")) }
     }
 
+    private var animeSources: [SourceSummary] {
+        otherSources.filter { $0.kind == .anime }
+    }
+
+    private var mangaSources: [SourceSummary] {
+        otherSources.filter { $0.kind != .anime }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -110,15 +118,29 @@ struct BrowseView: View {
                     }
                 }
 
-                if !otherSources.isEmpty {
+                if !animeSources.isEmpty {
                     Section {
-                        ForEach(otherSources) { item in
+                        ForEach(animeSources) { item in
                             NavigationLink(value: SourceRoute(id: item.id)) {
                                 SourceRow(item: item)
                             }
                         }
                     } header: {
-                        Text("Sources")
+                        Text("Anime sources")
+                    } footer: {
+                        Text("Aniyomi extensions run on the app’s runtime; their episodes play in the app.")
+                    }
+                }
+
+                if !mangaSources.isEmpty {
+                    Section {
+                        ForEach(mangaSources) { item in
+                            NavigationLink(value: SourceRoute(id: item.id)) {
+                                SourceRow(item: item)
+                            }
+                        }
+                    } header: {
+                        Text(animeSources.isEmpty ? "Sources" : "Manga sources")
                     } footer: {
                         Text("Extensions you install run on the app's own runtime.")
                     }

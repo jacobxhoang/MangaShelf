@@ -27,9 +27,10 @@ struct MigrateView: View {
         _query = State(initialValue: manga.title)
     }
 
-    /// Every source but the one the title is on now.
+    /// Every source of the same kind but the one the title is on now.
     private var targets: [SourceSummary] {
-        store.sourceSummaries.filter { $0.id != manga.sourceID }
+        let kind = store.source(id: manga.sourceID)?.kind ?? .manga
+        return store.sourceSummaries.filter { $0.id != manga.sourceID && $0.kind == kind }
     }
 
     private var selectedSource: (any MangaSource)? {
@@ -75,7 +76,7 @@ struct MigrateView: View {
                     } header: {
                         Text("Find \(manga.title) in")
                     } footer: {
-                        Text("The title's place in the library and its categories move with it. Chapters read are marked read again by number as soon as the new source's chapter list loads.")
+                        Text("The title's place in the library and its categories move with it. What was read comes back as marked read by number as soon as the new source's list loads.")
                     }
 
                     if let errorMessage {

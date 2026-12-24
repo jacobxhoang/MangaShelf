@@ -31,8 +31,11 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
   into the app's sources, and every call goes through `ExtensionRuntime.shared.call`. A source
   lists, searches, gets chapters and pages (`pages` come back as `.hosted`, downloaded through
   the extension's own client when the reader shows them: `ImageStore` and `DownloadStore`).
-  Repositories install and remove extensions through the host (`RepositoryView`,
-  `ExtensionsView`), which checks the repository's signature and converts the package itself.
+  Anime extensions also list seasons and episodes, resolve hosters and video streams, and play
+  them in `AnimePlayerView`; their repositories from the EverythingMoe guide are offered by
+  name in Extensions. Repositories install and remove extensions through the host (`RepositoryView`,
+  `ExtensionsView`), which checks the repository's signature (the key comes from repo.json when
+  the index leaves it out) and converts the package itself.
   The app keeps the host's last installed/sources lists in `host-cache.json` so they show
   while the VM starts, loads the installed extensions' sources side by side, and passes each
   install's APK/JAR addresses and signing key along: the host job applies

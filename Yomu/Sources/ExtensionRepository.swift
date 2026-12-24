@@ -24,6 +24,18 @@ struct RepositoryExtension: Identifiable, Hashable {
     let jarURL: URL?
     /// The extension's icon on the repository, when it publishes one.
     let iconURL: URL?
+
+    /// An Aniyomi anime extension (its package names the animeextension segment).
+    var isAnime: Bool { packageName.contains(".animeextension.") }
+}
+
+/// An Aniyomi extension repository the guide recommends, offered in the Extensions screen.
+struct SuggestedRepository: Identifiable, Hashable, Sendable {
+    var id: String { urlString }
+
+    let name: String
+    let urlString: String
+    let note: String
 }
 
 enum RepositoryError: LocalizedError {
@@ -50,6 +62,8 @@ final class ExtensionRepositories {
 
         let urlString: String
         var addedAt: Date
+        /// The name the repository gives itself in its repo.json, when it has one.
+        var name: String? = nil
         /// The key the repository signs its packages with, as its index names it: the
         /// extension host checks each package against it.
         var signingKey: String? = nil
@@ -63,13 +77,58 @@ final class ExtensionRepositories {
         }
 
         var title: String {
-            isBuiltIn ? "Keiyoushi" : hostLine
+            if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return name
+            }
+            if isBuiltIn { return "Keiyoushi" }
+            if let suggested = ExtensionRepositories.aniyomiSuggestions.first(where: { $0.urlString == urlString }) {
+                return suggested.name
+            }
+            guard let url = URL(string: urlString) else { return urlString }
+            let pieces = url.pathComponents.filter { $0 != "/" }
+            if let host = url.host,
+               host.contains("github") || host.contains("codeberg"),
+               pieces.count >= 2 {
+                return "\(pieces[0])/\(pieces[1])"
+            }
+            return url.host ?? urlString
         }
     }
 
     /// The repository the app carries: its catalogue is embedded, so it is
     /// there on the first launch without being added.
     static let defaultAddress = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
+
+    /// Aniyomi extension repositories from the EverythingMoe Aniyomi repo guide, offered by name
+    /// with their index addresses: adding one takes a tap, and its anime extensions appear
+    /// alongside manga ones.
+    static let aniyomiSuggestions: [SuggestedRepository] = [
+        SuggestedRepository(
+            name: "Yūzōnō",
+            urlString: "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json",
+            note: "Aniyomi anime extensions, all languages"
+        ),
+        SuggestedRepository(
+            name: "salmanbappi",
+            urlString: "https://raw.githubusercontent.com/salmanbappi/extensions-repo/main/index.min.json",
+            note: "Aniyomi anime extensions, all languages"
+        ),
+        SuggestedRepository(
+            name: "Secozzi",
+            urlString: "https://raw.githubusercontent.com/Secozzi/aniyomi-extensions/repo/index.min.json",
+            note: "Aniyomi extensions"
+        ),
+        SuggestedRepository(
+            name: "hollow (FR)",
+            urlString: "https://codeberg.org/hollow/aniyomi-extensions-fr/raw/branch/repo/index.min.json",
+            note: "French anime extensions"
+        ),
+        SuggestedRepository(
+            name: "Claudemirovsky (PT, TR)",
+            urlString: "https://raw.githubusercontent.com/Claudemirovsky/cursedyomi-extensions/repo/index.min.json",
+            note: "Portuguese and Turkish anime extensions"
+        ),
+    ]
 
     private(set) var repositories: [Repository] = []
     private(set) var entries: [String: [RepositoryExtension]] = [:]
@@ -162,6 +221,10 @@ final class ExtensionRepositories {
         guard entries[Self.defaultAddress] == nil, let builtInTask else { return }
         if let bundled = await builtInTask.value {
             entries[Self.defaultAddress] = bundled.entries
+            if let index = repositories.firstIndex(where: { $0.id == Self.defaultAddress }),
+               repositories[index].name != "Keiyoushi" {
+                repositories[index].name = "Keiyoushi"
+            }
             if let signingKey = bundled.signingKey,
                let index = repositories.firstIndex(where: { $0.id == Self.defaultAddress }),
                repositories[index].signingKey != signingKey {
@@ -225,13 +288,20 @@ final class ExtensionRepositories {
 
         let fetched = try await Self.fetchIndex(url: url)
         var repository = Repository(urlString: address, addedAt: Date())
+        repository.name = fetched.name
         repository.signingKey = fetched.signingKey
 
         if let existing = repositories.firstIndex(where: { $0.id == repository.id }) {
+            var changed = false
+            if let name = fetched.name, repositories[existing].name != name {
+                repositories[existing].name = name
+                changed = true
+            }
             if fetched.signingKey != nil, repositories[existing].signingKey != fetched.signingKey {
                 repositories[existing].signingKey = fetched.signingKey
-                save()
+                changed = true
             }
+            if changed { save() }
         } else {
             repositories.append(repository)
             save()
@@ -254,12 +324,18 @@ final class ExtensionRepositories {
         do {
             let fetched = try await Self.fetchIndex(url: url)
             entries[repository.id] = fetched.entries
-            if let signingKey = fetched.signingKey,
-               let index = repositories.firstIndex(where: { $0.id == repository.id }),
-               repositories[index].signingKey != signingKey {
-                repositories[index].signingKey = signingKey
-                save()
+            var changed = false
+            if let index = repositories.firstIndex(where: { $0.id == repository.id }) {
+                if let name = fetched.name, repositories[index].name != name {
+                    repositories[index].name = name
+                    changed = true
+                }
+                if let signingKey = fetched.signingKey, repositories[index].signingKey != signingKey {
+                    repositories[index].signingKey = signingKey
+                    changed = true
+                }
             }
+            if changed { save() }
             errors[repository.id] = nil
             refreshedAt[repository.id] = Date()
             packageIndex = nil
@@ -297,9 +373,13 @@ final class ExtensionRepositories {
     struct RepositoryIndex {
         let entries: [RepositoryExtension]
         let signingKey: String?
+        let name: String?
     }
 
     static func fetchIndex(url: URL) async throws -> RepositoryIndex {
+        let base = url.deletingLastPathComponent()
+        async let metadataTask = repositoryMetadata(baseURL: base)
+
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         request.setValue(
@@ -320,18 +400,46 @@ final class ExtensionRepositories {
             throw RepositoryError.badResponse(http.statusCode)
         }
 
+        let metadata = await metadataTask
+
         // Repositories publish index.json or index.min.json, or index.pb — a protobuf
         // catalogue, sometimes gzipped. Pick the reader by what actually arrived.
         if Gzip.isGzip(data) || isProtobuf(data) {
             return RepositoryIndex(
-                entries: try protobufIndex(data: data, baseURL: url.deletingLastPathComponent()),
-                signingKey: protobufSigningKey(data: data)
+                entries: try protobufIndex(data: data, baseURL: base),
+                signingKey: protobufSigningKey(data: data) ?? metadata.signingKey,
+                name: metadata.name
             )
         }
 
+        let jsonName = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["name"] as? String
         return RepositoryIndex(
             entries: try jsonIndex(data: data, baseURL: url),
-            signingKey: jsonSigningKey(data: data)
+            signingKey: jsonSigningKey(data: data) ?? metadata.signingKey,
+            name: metadata.name ?? jsonName
+        )
+    }
+
+    /// A repository's repo.json names it and gives the key it signs its packages with: classic
+    /// Aniyomi repositories keep the key there rather than in their index.
+    private static func repositoryMetadata(baseURL: URL) async -> (name: String?, signingKey: String?) {
+        let metaURL = baseURL.appendingPathComponent("repo.json")
+        var request = URLRequest(url: metaURL)
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let meta = root["meta"] as? [String: Any]
+        else { return (nil, nil) }
+
+        let name = (meta["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = (meta["signingKeyFingerprint"] as? String)?.lowercased()
+        return (
+            name?.isEmpty == false ? name : nil,
+            key?.isEmpty == false ? key : nil
         )
     }
 
@@ -364,7 +472,8 @@ final class ExtensionRepositories {
                 guard let packageName = entry["pkg"] as? String ?? entry["packageName"] as? String,
                       !packageName.isEmpty else { return nil }
 
-                let name = (entry["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? packageName
+                let rawName = (entry["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? packageName
+                let name = displayName(rawName) ?? packageName
                 let version = entry["version"] as? String ?? entry["versionName"] as? String ?? ""
                 let versionCode = integer(entry["code"]) ?? integer(entry["versionCode"]) ?? 0
 
@@ -479,7 +588,7 @@ final class ExtensionRepositories {
 
                 guard let packageName = text(CatalogueField.package) else { return nil }
 
-                let name = text(CatalogueField.name) ?? packageName
+                let name = displayName(text(CatalogueField.name) ?? packageName) ?? packageName
                 let hosts = fields.filter { $0.number == CatalogueField.hosts }
                 let host = hosts.first?.fields ?? []
 
@@ -536,6 +645,16 @@ final class ExtensionRepositories {
         if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
         guard let base else { return nil }
         return URL(string: value, relativeTo: base)?.absoluteURL
+    }
+
+    /// The name an extension shows under: Mihon and Aniyomi indexes prefix it with the app it is
+    /// for ("Tachiyomi: ..." or "Aniyomi: ..."), which the repo list leaves off.
+    private static func displayName(_ raw: String) -> String? {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Tachiyomi: ", "Aniyomi: "] where name.hasPrefix(prefix) {
+            name = String(name.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return name.isEmpty ? nil : name
     }
 
     /// The language a repository lists an extension under. Newer indexes leave it out

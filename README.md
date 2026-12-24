@@ -6,8 +6,8 @@
 
 **Manga, read your way.**
 
-A native SwiftUI manga reader for iPhone and iPad that runs Mihon and Tachiyomi extensions
-on device — no server required.
+A native SwiftUI manga reader and anime player for iPhone and iPad that runs Mihon, Tachiyomi
+and Aniyomi extensions on device — no server required.
 
 ![Platform](https://img.shields.io/badge/platform-iOS%2026-1d1d1f?style=for-the-badge&logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-5-F05138?style=for-the-badge&logo=swift&logoColor=white)
@@ -28,7 +28,8 @@ on device — no server required.
 | **Updates** | Check the library for new chapters, see per-title counts on the tab badge, mark chapters read or unread, and optionally download new chapters automatically. |
 | **Reader built for long sessions** | Paged left-to-right or right-to-left, double-page spreads that keep wide pages alone, pinch-to-zoom with panning and double-tap zoom, and a webtoon scroll that carries straight into the next chapter under a titled divider. |
 | **Thoughtful reading controls** | Liquid Glass chrome on iOS 26, page slider, chapter sheet, page-number and keep-screen-on settings, black/dim/white backgrounds, and a download action without leaving the chapter. |
-| **Mihon extensions on device** | The Keiyoushi repository is built in. Add any repository by its `index.min.json`, `index.json` or `index.pb` address, install extensions with signature checks, update them individually or all at once, and see each source's icon and language in Browse. |
+| **Mihon and Aniyomi extensions on device** | The Keiyoushi repository is built in, and the Aniyomi repositories from the EverythingMoe guide (Yūzōnō, salmanbappi, Secozzi, hollow FR, Claudemirovsky) are one tap away. Add any repository by its `index.min.json`, `index.json` or `index.pb` address, install extensions with signature checks, update them individually or all at once, and see each source's icon and language in Browse. |
+| **Anime sources and player** | Install Aniyomi anime extensions, browse and search their catalogues, pick seasons, episodes, server and quality, and watch in the built-in player with the headers the extension needs. Watched episodes join history and continue watching. |
 | **Offline downloads** | Download a chapter or every unread chapter of a title, see queued, downloading, downloaded and failed states, retry failures, read downloaded chapters in airplane mode, and manage storage from Downloads. |
 | **Search everywhere** | Search inside a source with its own filters, search every source at once with results grouped by source, or tap a genre tag to search the source it came from. |
 | **Your history and statistics** | Every opened chapter is kept with the page reached; reopen it straight in the reader. Reading time is tracked by day, with totals for today, this week and all time. |
@@ -40,9 +41,9 @@ on device — no server required.
 
 ## How it works
 
-Yomu speaks the source model Mihon extensions use. A source can list popular and latest titles,
-search with filters, load details and chapter lists, and resolve page images. The app gives that
-model three ways to run:
+Yomu speaks the source model Mihon and Aniyomi extensions use. A source can list popular and
+latest titles, search with filters, load details and chapter or episode lists, and resolve page
+images or video streams. The app gives that model three ways to run:
 
 ```mermaid
 flowchart LR
@@ -136,6 +137,7 @@ Built and working today:
 - Library browsing, sorting, filtering, categories, updates and list/grid layout
 - Paged and webtoon reader with double page, zoom, continuous next-chapter scroll and tap layouts
 - On-device extension runtime, repository installs, updates and JavaScript sources
+- Aniyomi anime repositories, anime catalogues, seasons, episodes and the in-app video player
 - Offline downloads, global search with recent searches, reading history, statistics and backups
 - Scheduled automatic backups kept in the app with restore and delete
 - MyAnimeList and AniList progress tracking from the title page
