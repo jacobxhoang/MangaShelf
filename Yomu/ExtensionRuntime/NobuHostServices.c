@@ -181,25 +181,29 @@ static jstring JNICALL tls_open(JNIEnv *env, jclass cls, jstring address, jint p
     return result;
 }
 
+/// Reads up to [length] bytes into a buffer, waiting at most [timeout] ms.
 static jint JNICALL tls_read(JNIEnv *env, jclass cls, jlong handle, jbyteArray buffer, jint offset, jint length, jint timeout) {
     if (length <= 0) return 0;
     if (length > TLS_READ_CHUNK) length = TLS_READ_CHUNK;
     // Read into our own memory: the call can wait a long time, and Java's array may move meanwhile.
-    jbyte *chunk = malloc((size_t)length);
+    // Most reads are OkHttp's 8 KiB chunks: a stack buffer avoids a malloc/free for every read.
+    jbyte stack[TLS_READ_CHUNK / 8];
+    jbyte *chunk = length <= (jint)sizeof(stack) ? stack : malloc((size_t)length);
     if (!chunk) return -3;
     int count = tls_read_handler((int64_t)handle, chunk, (int)length, (int)timeout);
     if (count > 0) (*env)->SetByteArrayRegion(env, buffer, offset, count, chunk);
-    free(chunk);
+    if (chunk != stack) free(chunk);
     return (jint)count;
 }
 
 static jint JNICALL tls_write(JNIEnv *env, jclass cls, jlong handle, jbyteArray buffer, jint offset, jint length) {
     if (length <= 0) return 0;
-    jbyte *chunk = malloc((size_t)length);
+    jbyte stack[TLS_READ_CHUNK / 8];
+    jbyte *chunk = length <= (jint)sizeof(stack) ? stack : malloc((size_t)length);
     if (!chunk) return -1;
     (*env)->GetByteArrayRegion(env, buffer, offset, length, chunk);
     int result = tls_write_handler((int64_t)handle, chunk, (int)length);
-    free(chunk);
+    if (chunk != stack) free(chunk);
     return (jint)result;
 }
 

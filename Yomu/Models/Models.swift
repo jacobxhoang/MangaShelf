@@ -169,8 +169,9 @@ struct PageRef: Identifiable, Hashable {
         /// An image served over the network.
         case remote(URL)
         /// A page an extension downloads itself on the Nobu host: its client, headers, cookies
-        /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls.
-        case hosted(sourceID: String, index: Int, url: String, imageUrl: String?)
+        /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls;
+        /// `packageName` lets the host load only that extension's classes when it is asked for.
+        case hosted(sourceID: String, packageName: String, index: Int, url: String, imageUrl: String?)
     }
 
     let id: String

@@ -289,16 +289,42 @@ final class AppStore {
                 ["userAgent": extensionStore.userAgent]
             )
             let installed: NobuList<NobuInstalled> = try await ExtensionRuntime.shared.call("installed")
-            hostInstalled = installed.items
+            let previousInstalled = hostInstalled
+            let installedItems = installed.items
+            hostInstalled = installedItems
 
-            // Building an extension's sources is loading its classes on the embedded VM: the
-            // slow part of this list. A package at a time lets several load side by side
-            // instead of one after another, in batches of four so other calls still have
-            // workers to run on; anime extensions are skipped since the app lists manga only.
-            let packages = installed.items.filter { $0.kind == .manga }.map(\.packageName)
+            // Building an extension's sources loads its classes on the embedded VM: the slow part
+            // of this list. A package whose installed build hasn't changed keeps its cached
+            // sources, and the host loads that extension's classes only when its source is first
+            // used. Only new or updated packages are built here.
+            let packages = installedItems.filter { $0.kind == .manga }.map(\.packageName)
+            let installedByPackage = Dictionary(
+                installedItems.map { ($0.packageName, $0) },
+                uniquingKeysWith: { _, latest in latest }
+            )
+            let previousByPackage = Dictionary(
+                previousInstalled.map { ($0.packageName, $0) },
+                uniquingKeysWith: { _, latest in latest }
+            )
+            let cachedByPackage = Dictionary(grouping: hostSources, by: \.packageName).mapValues { sources in
+                sources.map(\.info)
+            }
             var byPackage: [String: [NobuSourceInfo]] = [:]
-            for start in stride(from: 0, to: packages.count, by: 4) {
-                let batch = packages[start..<min(start + 4, packages.count)]
+            var needsLoading: [String] = []
+            for package in packages {
+                if let cached = cachedByPackage[package], !cached.isEmpty,
+                   previousByPackage[package] == installedByPackage[package] {
+                    byPackage[package] = cached
+                } else {
+                    needsLoading.append(package)
+                }
+            }
+
+            // A package at a time lets several load side by side instead of one after another,
+            // in batches of four so other calls still have workers to run on; anime extensions
+            // are skipped since the app lists manga only.
+            for start in stride(from: 0, to: needsLoading.count, by: 4) {
+                let batch = needsLoading[start..<min(start + 4, needsLoading.count)]
                 await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
                     for package in batch {
                         group.addTask {
@@ -316,9 +342,12 @@ final class AppStore {
             }
 
             let sources = packages.flatMap { byPackage[$0] ?? [] }.filter { $0.kind == .manga }
+            let changed = installedItems != previousInstalled
+                || hostSources.count != sources.count
+                || zip(hostSources, sources).contains { pair in pair.0.info != pair.1 }
             hostSources = sources.map { NobuRuntimeSource(info: $0) }
             hostError = nil
-            saveHostCache(HostCache(installed: hostInstalled, sources: sources))
+            if changed { saveHostCache(HostCache(installed: hostInstalled, sources: sources)) }
         } catch {
             hostError = error.localizedDescription
         }

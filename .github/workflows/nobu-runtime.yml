@@ -213,8 +213,10 @@ jobs:
           # The app passes the entry's own addresses and the repository's key with an install,
           # so the host does not download and parse the whole index again on the JVM for it;
           # the registry keeps the installed list and source lookup between calls.
-          for file in host-direct-install.patch host-registry-cache.patch; do
-            patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/$file"
+          : > patch.log
+          for file in host-direct-install.patch host-registry-cache.patch host-speed.patch; do
+            echo "Applying $file" | tee -a patch.log
+            patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/$file" 2>&1 | tee -a patch.log
           done
 
       - name: Build host JARs
@@ -239,6 +241,10 @@ jobs:
         if: failure()
         working-directory: nobu/ExtensionHost
         run: |
+          if [ ! -f host-build.log ] && [ -f patch.log ]; then
+            tail -12 patch.log |
+              while IFS= read -r line; do echo "::error title=patch::${line:0:1000}"; done
+          fi
           [ -f host-build.log ] || exit 0
           { grep -nE "error|Error|ERROR|FAILED|fail|No such|not found|Undefined symbols" host-build.log | tail -8; tail -4 host-build.log; } |
             while IFS= read -r line; do echo "::error title=host::${line:0:1000}"; done

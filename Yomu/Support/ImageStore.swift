@@ -121,7 +121,7 @@ final class ImageStore: @unchecked Sendable {
                 chapterName: chapter.name
             )
 
-        case .hosted(let sourceID, let index, let url, let imageUrl):
+        case .hosted(let sourceID, let packageName, let index, let url, let imageUrl):
             let key = "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString
             if let cached = cache.object(forKey: key) {
                 return cached
@@ -130,6 +130,7 @@ final class ImageStore: @unchecked Sendable {
             // Downloaded by the extension itself on the Nobu host, with its headers and cookies.
             if let image = await hostedPageImage(
                 sourceID: sourceID,
+                packageName: packageName,
                 index: index,
                 url: url,
                 imageUrl: imageUrl,
@@ -158,7 +159,7 @@ final class ImageStore: @unchecked Sendable {
             return cache.object(forKey: "file|\(url.path)" as NSString)
         case .remote(let url):
             return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
-        case .hosted(let sourceID, let index, let url, let imageUrl):
+        case .hosted(let sourceID, _, let index, let url, let imageUrl):
             return cache.object(forKey: "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString)
         }
     }
@@ -290,9 +291,11 @@ final class ImageStore: @unchecked Sendable {
     }
 
     /// A page the extension downloads itself on the host: its client, headers, cookies and
-    /// unscrambling. The bytes stay on disk, so turning back to a page costs no network.
+    /// unscrambling. The host writes the image straight into the app's cache folder, so the
+    /// reader decodes it without a second file, and turning back costs no network.
     private func hostedPageImage(
         sourceID: String,
+        packageName: String,
         index: Int,
         url: String,
         imageUrl: String?,
@@ -303,15 +306,32 @@ final class ImageStore: @unchecked Sendable {
             if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: Self.pageWidth) {
                 return image
             }
-            guard let data = try? await NobuPageImage.data(
-                sourceID: sourceID,
-                index: index,
-                url: url,
-                imageUrl: imageUrl
-            ), let image = self.prepared(data, maxWidth: Self.pageWidth) else { return nil }
-            try? data.write(to: file, options: .atomic)
-            self.noteWrite()
-            return image
+            do {
+                let downloaded = try await NobuPageImage.file(
+                    sourceID: sourceID,
+                    packageName: packageName,
+                    index: index,
+                    url: url,
+                    imageUrl: imageUrl,
+                    destination: file
+                )
+                let source = downloaded.standardizedFileURL == file.standardizedFileURL ? file : downloaded
+                guard let data = try? Data(contentsOf: source),
+                      let image = self.prepared(data, maxWidth: Self.pageWidth) else {
+                    if source == file { try? FileManager.default.removeItem(at: file) }
+                    return nil
+                }
+                if source != file {
+                    // A host without the direct destination still works: keep its bytes here.
+                    try? data.write(to: file, options: .atomic)
+                }
+                self.noteWrite()
+                return image
+            } catch {
+                // Don't leave a partial download where the next open would mistake it for cached.
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
         }
     }
 

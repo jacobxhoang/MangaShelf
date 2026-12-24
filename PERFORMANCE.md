@@ -112,6 +112,41 @@ Each page is one image, and for extension sources one call through the host:
   extension's machine and source in the background after the first screen, so the first time
   a source is opened it does not wait for them.
 
+## The embedded JVM
+
+The iOS JVM is OpenJDK's Zero interpreter: it generates no machine code (iOS forbids it), so
+these paths cut work on the interpreter rather than expecting a JIT to warm it away.
+
+- **Lazy extension classes** (`AppStore.loadHost`, `NobuRuntimeSource`, `NobuPageImage`,
+  `HostApi.Params.source`): the app sends each request's package name, and on launch keeps the
+  cached source list for every installed build that has not changed. The host creates a
+  package's source objects only when that source is first used; only a new or updated package
+  is built during a host refresh. Sources no longer class-load all extensions at once on every
+  launch. `setUserAgent` sets the flow directly (`NetworkHelper.setUserAgent`) instead of
+  forcing the OkHttp client to be built at launch.
+- **JVM options** (`NobuJVM.c`): Serial GC, a 128 MB initial heap, no PerfData, and remote
+  bytecode verification off (extension JARs come from signed repositories through dex2jar and
+  FrameFixer; host JARs are kotlinc output). Verification would otherwise run the Zero verifier
+  over every class loaded from a URL class loader.
+- **One JSON encoding** (`HostApi.call`/`dispatch`): every result is encoded straight from its
+  DTO to a string (`out.encodeToString(value)`) instead of first building a `JsonElement` tree
+  and then encoding that tree. Errors still use the same `ErrorDto` shape.
+- **Images straight to their destination** (`HostApi.image`, `NobuPageImage.file`,
+  `ImageStore.hostedPageImage`, `DownloadStore.write`): the app passes the cache or download
+  path with the page request, so the host writes the image there once. The reader no longer
+  reads the host's file just to write an identical copy into its cache; downloads skip the copy
+  as well. Image file copies use 64 KiB buffers, and fallback cache names use a hex table
+  instead of formatting every byte.
+- **Network concurrency** (`NetworkHelper` patch): the shared OkHttp dispatcher allows 16 calls
+  per host instead of five, matching the app's eight extension workers, and the BASIC HTTP
+  logging interceptor is off. It formatted every request and response on the interpreter.
+- **JNI boundaries**: string parameters that are ASCII use `NewStringUTF` directly; TLS reads
+  and writes under 8 KiB use a C stack buffer instead of malloc/free for every OkHttp read.
+- **Swift around the host** (`ExtensionRuntime`): flat string parameter maps are encoded with
+  `JSONSerialization` (no Codable encoder setup per call), and the host's `{"error":` prefix is
+  checked before trying the error struct, so successful results are decoded once instead of
+  twice.
+
 ## UI rules that go with the above
 
 - Taps answer within the moment: plain buttons use `PressedButtonStyle` (dim and ease, no

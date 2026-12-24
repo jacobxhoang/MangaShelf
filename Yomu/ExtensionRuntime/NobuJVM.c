@@ -99,6 +99,13 @@ static char *utf8_from_java(JNIEnv *env, jstring s) {
 static jstring java_from_utf8(JNIEnv *env, const char *utf8) {
     const unsigned char *s = (const unsigned char *)utf8;
     size_t n = strlen(utf8);
+    // Most calls carry ASCII (method names and URL parameters): JNI's NewStringUTF is exact for
+    // it, with no UTF-16 buffer to build.
+    bool ascii = true;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] >= 0x80) { ascii = false; break; }
+    }
+    if (ascii) return (*env)->NewStringUTF(env, utf8);
     jchar *buffer = malloc((n + 1) * sizeof(jchar));
     size_t count = 0;
     for (size_t i = 0; i < n;) {
@@ -183,6 +190,17 @@ char *nobu_jvm_start(const char *class_path, const char *data_dir, const char *t
         // Threads the JVM starts (network, video lookups). The interpreter uses more stack per call
         // than a desktop JVM; 2 MB overflowed on some extensions' deep parsing.
         { .optionString = "-Xss4m" },
+        // The VM is interpreter-only on iOS (Zero, no generated code). Serial GC is its collector;
+        // an initial heap keeps the first listings from growing the heap in repeated steps.
+        { .optionString = "-Xms128m" },
+        { .optionString = "-XX:+UseSerialGC" },
+        // No perfdata mmap/file: there is no jstat or JMX consumer in the app.
+        { .optionString = "-XX:-UsePerfData" },
+        // Extension JARs come from signed repositories and dex2jar/FrameFixer output; verifying
+        // every class in the slow Zero verifier costs startup and first-open time. Host JARs are
+        // compiled by kotlinc. Unlocking diagnostic options is required for this product flag.
+        { .optionString = "-XX:+UnlockDiagnosticVMOptions" },
+        { .optionString = "-XX:-BytecodeVerificationRemote" },
         { .optionString = "-Dfile.encoding=UTF-8" },
         { .optionString = "-Dsun.stdout.encoding=UTF-8" },
     };

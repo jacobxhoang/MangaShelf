@@ -95,7 +95,9 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
         if ModuleRuntime.handles(params) { return try await ModuleRuntime.shared.call(method, params, as: type) }
         do {
             try await start()
-            let paramsJSON = String(bytes: try JSONEncoder().encode(params), encoding: .utf8) ?? "{}"
+            // Foundation's JSON writer is enough for the flat URL-parameter maps the host takes.
+            let paramsJSON = (try? JSONSerialization.data(withJSONObject: params))
+                .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
             let data = await run { Self.take(nobu_jvm_call(method, paramsJSON)) }
             return try Self.decode(Result.self, from: data)
         } catch {
@@ -107,7 +109,8 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
 
     /// Sends the host an event, in order, and passes its JSON answer to `then` on the event thread.
     func postEvent(_ method: String, _ params: [String: String], then: @escaping @Sendable (String) -> Void) {
-        let json = (try? JSONEncoder().encode(params)).flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
+        let json = (try? JSONSerialization.data(withJSONObject: params))
+            .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
         lock.withLock {
             events.append {
                 let data = Self.take(nobu_jvm_call(method, json))
@@ -179,9 +182,14 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
         let url: String?
     }
 
+    /// Every host error starts with this pair (`error` is the first ErrorDto field). Checking it
+    /// first avoids trying to decode every successful result as an error before decoding it.
+    private static let errorPrefix = Data(#"{"error":"#.utf8)
+
     private static func decode<Result: Decodable>(_ type: Result.Type, from data: Data) throws -> Result {
         let decoder = JSONDecoder()
-        if let error = try? decoder.decode(HostError.self, from: data) {
+        if data.starts(with: Self.errorPrefix),
+           let error = try? decoder.decode(HostError.self, from: data) {
             if error.type == "CloudflareChallengeException", let url = error.url.flatMap({ URL(string: $0) }) {
                 throw RuntimeError.cloudflare(url: url, message: error.error)
             }

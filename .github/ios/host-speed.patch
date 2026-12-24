@@ -1,0 +1,152 @@
+--- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
++++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
+@@ -96,12 +96,12 @@
+     fun call(method: String, params: String): String {
+         var p: Params? = null
+         return try {
+             val parsed = Params(if (params.isBlank()) JsonObject(emptyMap()) else json.decodeFromString<JsonObject>(params))
+             p = parsed
+-            out.encodeToString(JsonElement.serializer(), runBlocking { dispatch(method, parsed) })
++            runBlocking { dispatch(method, parsed) }
+         } catch (e: Throwable) {
+             // A short trace says where an extension failed, for bug reports from the app.
+             val trace = shortTrace(e)
+             val challenge = generateSequence(e) { it.cause }.filterIsInstance<CloudflareChallengeException>().firstOrNull()
+             val shown = challenge ?: e
+             val message = linkageMessage(e, p) ?: shown.message ?: shown.toString()
+@@ -144,3 +144,3 @@
+-    private suspend fun dispatch(method: String, p: Params): JsonElement =
++    private suspend fun dispatch(method: String, p: Params): String =
+         when (method) {
+             "repo" -> encode(RepoIndex(network.client, json).load(p.string("url")))
+@@ -169,6 +169,4 @@
+             "setUserAgent" -> {
+-                network.client // builds the client, and with it the interceptor that changes the user agent
+-                val setter = CloudflareInterceptor.userAgentSetter ?: error("The network client isn't ready.")
+-                setter(p.string("userAgent"))
++                network.setUserAgent(p.string("userAgent"))
+                 encode(network.defaultUserAgentProvider())
+             }
+@@ -219,6 +217,7 @@
+             "image" -> encode(
+                 image(
+                     p.mangaSource(),
+                     Page(p.int("index"), p.stringOrNull("url").orEmpty(), p.stringOrNull("imageUrl")),
++                    p.stringOrNull("cachePath"),
+                 ),
+             )
+@@ -234,3 +233,3 @@
+-            "webViewEvent" -> HostWebViews.event(p.string("id"), p.string("type"), json.parseToJsonElement(p.string("data")).jsonObject)
+-            "selfTest" -> selfTest()
++            "webViewEvent" -> out.encodeToString(JsonElement.serializer(), HostWebViews.event(p.string("id"), p.string("type"), json.parseToJsonElement(p.string("data")).jsonObject))
++            "selfTest" -> out.encodeToString(JsonElement.serializer(), selfTest())
+             else -> error("Unknown method '$method'.")
+@@ -238,3 +237,3 @@
+ 
+-    private inline fun <reified T> encode(value: T): JsonElement = out.encodeToJsonElement(value)
++    private inline fun <reified T> encode(value: T): String = out.encodeToString(value)
+ 
+@@ -404,12 +403,16 @@
+-    private suspend fun image(loaded: LoadedSource.Manga, page: Page): ImageDto {
++    private suspend fun image(loaded: LoadedSource.Manga, page: Page, cachePath: String? = null): ImageDto {
+         val source = loaded.source as? HttpSource ?: error("${loaded.name} doesn't serve images over HTTP.")
+         if (page.imageUrl.isNullOrEmpty()) page.imageUrl = source.getImageUrl(page)
+ 
+-        val dir = File(HostRuntime.dataDir, "cache/images").also { it.mkdirs() }
++        val dir = File(HostRuntime.dataDir, "cache/images")
+         source.getImage(page).use { response ->
+             val type = response.body.contentType()
+-            val file = File(dir, "${sha1(source.id.toString() + page.imageUrl)}.${type?.subtype ?: "img"}")
+-            file.outputStream().use { response.body.byteStream().copyTo(it) }
++            val file = cachePath?.takeIf { it.isNotEmpty() }?.let(::File)
++                ?: File(dir, "${sha1(source.id.toString() + page.imageUrl)}.${type?.subtype ?: "img"}").also { it.parentFile?.mkdirs() }
++            file.parentFile?.mkdirs()
++            file.outputStream().buffered(COPY_BUFFER).use { out ->
++                response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
++            }
+             return ImageDto(file.absolutePath, type?.toString(), file.length())
+         }
+     }
+@@ -420,4 +423,16 @@
+ 
+-    private fun sha1(s: String) = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
++    private fun sha1(s: String): String {
++        val bytes = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
++        val chars = CharArray(bytes.size * 2)
++        for (i in bytes.indices) {
++            val value = bytes[i].toInt() and 0xFF
++            chars[i * 2] = HEX[value ushr 4]
++            chars[i * 2 + 1] = HEX[value and 0x0F]
++        }
++        return chars.concatToString()
++    }
++
++    private const val COPY_BUFFER = 64 * 1024
++    private val HEX = "0123456789abcdef".toCharArray()
+ 
+     /**
+@@ -456,7 +471,8 @@
+         client.newCall(Request.Builder().url(address).headers(headers).build()).execute().use { response ->
+             if (!response.isSuccessful) error("The cover returned HTTP ${response.code}.")
+             val type = response.body.contentType()
+             val file = File(dir, "cover-${sha1(loaded.id.toString() + url)}.${type?.subtype ?: "img"}")
+-            file.outputStream().use { response.body.byteStream().copyTo(it) }
++            file.outputStream().buffered(COPY_BUFFER).use { out ->
++                response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
++            }
+             return ImageDto(file.absolutePath, type?.toString(), file.length())
+         }
+@@ -914,4 +930,13 @@
+         fun filters(): List<FilterDto> =
+             stringOrNull("filters")?.let { json.decodeFromString<List<FilterDto>>(it) }.orEmpty()
+-        fun source(): LoadedSource = ExtensionRegistry.source(string("source").toLong())
++        fun source(): LoadedSource {
++            val id = string("source").toLong()
++            // The app names the package it got the source from: load only that extension's
++            // classes instead of every installed extension's the first time a source is used.
++            stringOrNull("package")?.let { pkg ->
++                runCatching { ExtensionRegistry.sources(pkg) }.getOrNull()
++                    ?.firstOrNull { it.id == id }?.let { return it }
++            }
++            return ExtensionRegistry.source(id)
++        }
+         fun mangaSource(): LoadedSource.Manga = source() as? LoadedSource.Manga ?: error("Not a manga source.")
+--- a/vendor/suwayomi/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
++++ b/vendor/suwayomi/server/src/main/kotlin/eu/kanade/tachiyomi/network/NetworkHelper.kt
+@@ -58,3 +58,8 @@
+     fun defaultUserAgentProvider(): String = userAgent.value
+ 
++    /** Changes the agent without building the network client (it is built on the first request). */
++    fun setUserAgent(agent: String) {
++        userAgent.value = agent
++    }
++
+     init {
+@@ -83,3 +88,9 @@
+                     ).addInterceptor(UncaughtExceptionInterceptor())
+                     .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
++                    .dispatcher(
++                        okhttp3.Dispatcher().apply {
++                            maxRequests = 64
++                            maxRequestsPerHost = 16
++                        },
++                    )
+ 
+@@ -86,15 +97,2 @@
+-            // if (preferences.verboseLogging().get()) {
+-            val httpLoggingInterceptor =
+-                HttpLoggingInterceptor(
+-                    object : HttpLoggingInterceptor.Logger {
+-                        val logger = KotlinLogging.logger { }
+-
+-                        override fun log(message: String) {
+-                            logger.debug { message }
+-                        }
+-                    },
+-                ).apply {
+-                    level = HttpLoggingInterceptor.Level.BASIC
+-                }
+-            builder.addNetworkInterceptor(httpLoggingInterceptor)
+-            // }
++            // HTTP logging stays off: formatting every request and response costs interpreted
++            // bytecode on the embedded JVM, which has no JIT to make that free.

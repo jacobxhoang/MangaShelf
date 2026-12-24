@@ -334,11 +334,9 @@ final class DownloadStore {
             let written = try await withThrowingTaskGroup(of: Int64.self) { group -> Int64 in
                 for position in start..<end {
                     let page = pages[position]
+                    let file = folder.appendingPathComponent(Self.fileName(for: position))
                     group.addTask { [self] in
-                        let data = try await self.content(of: page, manga: job.manga, chapter: job.chapter)
-                        let file = folder.appendingPathComponent(Self.fileName(for: position))
-                        try data.write(to: file, options: .atomic)
-                        return Int64(data.count)
+                        try await self.write(page, manga: job.manga, chapter: job.chapter, to: file)
                     }
                 }
                 var total: Int64 = 0
@@ -373,6 +371,31 @@ final class DownloadStore {
         )
     }
 
+    /// Writes one page to its offline file. Extension pages go straight there through the host,
+    /// so the bytes are written once and never duplicated in the host's cache.
+    private func write(_ page: PageRef, manga: Manga, chapter: Chapter, to file: URL) async throws -> Int64 {
+        if case let .hosted(sourceID, packageName, index, url, imageUrl) = page.kind {
+            let downloaded = try await NobuPageImage.file(
+                sourceID: sourceID,
+                packageName: packageName,
+                index: index,
+                url: url,
+                imageUrl: imageUrl,
+                destination: file
+            )
+            if downloaded.standardizedFileURL != file.standardizedFileURL {
+                let data = try Data(contentsOf: downloaded)
+                try data.write(to: file, options: .atomic)
+                return Int64(data.count)
+            }
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return Int64(size)
+        }
+        let data = try await content(of: page, manga: manga, chapter: chapter)
+        try data.write(to: file, options: .atomic)
+        return Int64(data.count)
+    }
+
     private func content(of page: PageRef, manga: Manga, chapter: Chapter) async throws -> Data {
         switch page.kind {
         case .remote(let url):
@@ -385,9 +408,10 @@ final class DownloadStore {
         case .file(let url):
             return try Data(contentsOf: url)
 
-        case .hosted(let sourceID, let index, let url, let imageUrl):
+        case .hosted(let sourceID, let packageName, let index, let url, let imageUrl):
             return try await NobuPageImage.data(
                 sourceID: sourceID,
+                packageName: packageName,
                 index: index,
                 url: url,
                 imageUrl: imageUrl

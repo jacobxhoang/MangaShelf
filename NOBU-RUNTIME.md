@@ -39,7 +39,9 @@ Nobuyomi (https://github.com/Shojoian/Nobu, MPL-2.0) runs Mihon/Aniyomi extensio
   `.github/ios/host-direct-install.patch` so the host skips reading the repository index again
   for an install.
   Pages' Cloudflare checks pass through `CloudflareSolver`/`CloudflarePrompt` (cookies and the
-  web view's user agent go to the host).
+  web view's user agent go to the host). Requests carry their package and the app keeps cached
+  source lists for unchanged packages, so the host class-loads an extension only when one of
+  its sources is first used. `PERFORMANCE.md` lists the JVM flags and host-side speed rules.
 - The app still keeps its own package store and Dalvik interpreter (`Support/`,
   `RuntimeSource.swift`): builds without the runtime use it, and it runs any imported APK the
   host doesn't have.

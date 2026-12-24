@@ -164,13 +164,39 @@ nonisolated func nobuSourceCall<Result: Decodable>(
 }
 
 /// Downloads one page through the extension on the host: its client, headers, cookies and any
-/// unscrambling, as Mihon does. The host writes the image into its cache; this returns its bytes.
+/// unscrambling, as Mihon does. With a destination the host writes the image there directly,
+/// so a page is written and read once instead of landing in two caches.
 enum NobuPageImage {
-    nonisolated static func data(sourceID: String, index: Int, url: String, imageUrl: String?) async throws -> Data {
-        var params = ["source": sourceID, "index": String(index), "url": url]
+    nonisolated static func file(
+        sourceID: String,
+        packageName: String,
+        index: Int,
+        url: String,
+        imageUrl: String?,
+        destination: URL? = nil
+    ) async throws -> URL {
+        var params = ["source": sourceID, "package": packageName, "index": String(index), "url": url]
         if let imageUrl, !imageUrl.isEmpty { params["imageUrl"] = imageUrl }
+        if let destination { params["cachePath"] = destination.path }
         let image: NobuImage = try await nobuSourceCall("image", params)
-        return try Data(contentsOf: URL(fileURLWithPath: image.path))
+        return URL(fileURLWithPath: image.path)
+    }
+
+    nonisolated static func data(
+        sourceID: String,
+        packageName: String,
+        index: Int,
+        url: String,
+        imageUrl: String?
+    ) async throws -> Data {
+        let image = try await file(
+            sourceID: sourceID,
+            packageName: packageName,
+            index: index,
+            url: url,
+            imageUrl: imageUrl
+        )
+        return try Data(contentsOf: image)
     }
 }
 
@@ -183,7 +209,7 @@ final class NobuRuntimeSource: MangaSource {
     let summary: String
     let symbol = "shippingbox"
 
-    private let info: NobuSourceInfo
+    let info: NobuSourceInfo
 
     /// What the host calls `source`: its own id for the source.
     var sourceID: String { info.id }
@@ -287,7 +313,13 @@ final class NobuRuntimeSource: MangaSource {
             PageRef(
                 id: "\(chapter.id)|\(page.index)",
                 index: page.index,
-                kind: .hosted(sourceID: info.id, index: page.index, url: page.url, imageUrl: page.imageUrl)
+                kind: .hosted(
+                    sourceID: info.id,
+                    packageName: info.packageName,
+                    index: page.index,
+                    url: page.url,
+                    imageUrl: page.imageUrl
+                )
             )
         }
     }
@@ -311,6 +343,7 @@ final class NobuRuntimeSource: MangaSource {
     private func sourceCall<Result: Decodable>(_ method: String, _ params: [String: String] = [:]) async throws -> Result {
         var body = params
         body["source"] = info.id
+        body["package"] = info.packageName
         return try await nobuSourceCall(method, body)
     }
 
