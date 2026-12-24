@@ -36,7 +36,11 @@ Run the extension's own Kotlin bytecode on a real JVM, embedded in the app.
   placeholders) are pointed at that server's port before playback. Extensions built against
   Aniyomi extension-lib 17 and Keiyoushi's bundled `AniSource` helpers (combined updates,
   memos, `tachiyomi.core.common` utilities, `logcat`, request helpers) are served by the host's
-  API stand-ins. Repositories install and remove extensions through the host (`RepositoryView`,
+  API stand-ins. Manga extensions built against tachiyomix 1.7 (Keiyoushi's `KeiSource` and its
+  bundled `keiyoushi.*` classes) get the newer `SManga`/`SChapter` members, callback-based
+  `SMangaUpdate` updates invoked by the app, related-manga hooks, and the host's pure-Java
+  `OkioZstd` stand-in for their compressed filter cache. Repositories install and remove
+  extensions through the host (`RepositoryView`,
   `ExtensionsView`), which checks the repository's signature (the key comes from repo.json when
   the index leaves it out) and converts the package itself.
   The app keeps the host's last installed/sources lists in `host-cache.json` so they show

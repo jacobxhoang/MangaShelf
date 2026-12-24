@@ -594,7 +594,14 @@ object HostApi {
         }
         val address = url.toHttpUrlOrNull() ?: base.toHttpUrl().resolve(url) ?: error("Not an address: $url")
         val dir = File(HostRuntime.dataDir, "cache/images").also { it.mkdirs() }
-        client.newCall(Request.Builder().url(address).headers(headers).build()).execute().use { response ->
+        // no-store marks a cover request, as the apps make them: Keiyoushi's KeiSource sends its
+        // image request headers for it.
+        val coverRequest = Request.Builder()
+            .url(address)
+            .headers(headers)
+            .cacheControl(okhttp3.CacheControl.Builder().noStore().build())
+            .build()
+        client.newCall(coverRequest).execute().use { response ->
             if (!response.isSuccessful) error("The cover returned HTTP ${response.code}.")
             val type = response.body.contentType()
             val file = cachePath?.takeIf { it.isNotEmpty() }?.let(::File)
@@ -1136,77 +1143,100 @@ object HostApi {
         }.toDto()
         fun message(e: Throwable): String = e.message ?: e.toString()
 
-        var combinedError: Throwable? = null
-        val combined = try {
-            loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = true)
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            if (isCloudflare(e)) throw e
-            combinedError = e
-            null
-        }
-        if (combined != null) {
-            // Newer (tachiyomix 1.7) updates hand back suspend callbacks: run the details and the
-            // chapter list alongside each other, each with its own error.
-            val (detailsResult, chaptersResult) = kotlinx.coroutines.supervisorScope {
-                val detailJob = async<Result<EntryDto>>(Dispatchers.IO) {
-                    try {
-                        Result.success(finish(combined.manga.invoke()))
-                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        Result.failure(e)
-                    }
-                }
-                val chapterJob = async<Result<List<ItemDto>>>(Dispatchers.IO) {
-                    try {
-                        Result.success(chapterItems(title, combined.chapters.invoke()))
-                    } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        Result.failure(e)
-                    }
-                }
-                detailJob.await() to chapterJob.await()
+        val slot = mangaUpdates.computeIfAbsent("${loaded.source.id}|$url") { MangaUpdateSlot() }
+        return slot.lock.withLock {
+            slot.update?.takeIf { System.currentTimeMillis() - slot.at < MANGA_UPDATE_REUSE_MS }?.let { reused ->
+                slot.update = null // Used once: a later refresh asks the site again.
+                return@withLock fromMangaUpdate(reused, url, title, null)
             }
-            if (detailsResult.isSuccess && chaptersResult.isSuccess) {
-                return TitleUpdateDto(details = detailsResult.getOrThrow(), items = chaptersResult.getOrThrow())
+            var combinedError: Throwable? = null
+            val combined = try {
+                loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = true)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (isCloudflare(e)) throw e
+                combinedError = e
+                null
             }
-            if (detailsResult.isFailure && chaptersResult.isFailure) {
-                throw detailsResult.exceptionOrNull() ?: combinedError ?: chaptersResult.exceptionOrNull()!!
+            if (combined != null) {
+                return@withLock fromMangaUpdate(combined, url, title, combinedError)
             }
-            return TitleUpdateDto(
-                details = detailsResult.getOrNull(),
-                detailsError = detailsResult.exceptionOrNull()?.let(::message),
-                items = chaptersResult.getOrDefault(emptyList()),
-                itemsError = chaptersResult.exceptionOrNull()?.let(::message),
+            var details: EntryDto? = null
+            var detailsError: String? = null
+            var chapters: List<ItemDto> = emptyList()
+            var chaptersError: String? = null
+            try {
+                details = finish(loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga.invoke())
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                detailsError = message(e)
+            }
+            try {
+                chapters = chapterItems(title, loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true).chapters.invoke())
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                chaptersError = message(e)
+            }
+            if (detailsError != null && chaptersError != null) combinedError?.let { throw it }
+            TitleUpdateDto(
+                details = details,
+                detailsError = detailsError,
+                items = chapters,
+                itemsError = chaptersError,
             )
         }
-        var details: EntryDto? = null
-        var detailsError: String? = null
-        var chapters: List<ItemDto> = emptyList()
-        var chaptersError: String? = null
-        try {
-            details = finish(loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = false).manga.invoke())
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            detailsError = message(e)
+    }
+
+    /**
+     * Runs both halves of a combined update. Newer (tachiyomix 1.7) updates hand back suspend
+     * callbacks; the details and the chapter list run alongside each other, each with its own error.
+     */
+    private suspend fun fromMangaUpdate(
+        update: SMangaUpdate,
+        url: String,
+        title: String,
+        combinedError: Throwable?,
+    ): TitleUpdateDto {
+        fun finish(fresh: SManga): EntryDto = fresh.also {
+            it.url = url
+            if (runCatching { it.title }.isFailure) it.title = title
+        }.toDto()
+        fun message(e: Throwable): String = e.message ?: e.toString()
+        val (detailsResult, chaptersResult) = kotlinx.coroutines.supervisorScope {
+            val detailJob = async<Result<EntryDto>>(Dispatchers.IO) {
+                try {
+                    Result.success(finish(update.manga.invoke()))
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            }
+            val chapterJob = async<Result<List<ItemDto>>>(Dispatchers.IO) {
+                try {
+                    Result.success(chapterItems(title, update.chapters.invoke()))
+                } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            }
+            detailJob.await() to chapterJob.await()
         }
-        try {
-            chapters = chapterItems(title, loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = false, fetchChapters = true).chapters.invoke())
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            chaptersError = message(e)
+        if (detailsResult.isSuccess && chaptersResult.isSuccess) {
+            return TitleUpdateDto(details = detailsResult.getOrThrow(), items = chaptersResult.getOrThrow())
         }
-        if (detailsError != null && chaptersError != null) combinedError?.let { throw it }
+        if (detailsResult.isFailure && chaptersResult.isFailure) {
+            throw detailsResult.exceptionOrNull() ?: combinedError ?: chaptersResult.exceptionOrNull()!!
+        }
         return TitleUpdateDto(
-            details = details,
-            detailsError = detailsError,
-            items = chapters,
-            itemsError = chaptersError,
+            details = detailsResult.getOrNull(),
+            detailsError = detailsResult.exceptionOrNull()?.let { message(it) },
+            items = chaptersResult.getOrDefault(emptyList()),
+            itemsError = chaptersResult.exceptionOrNull()?.let { message(it) },
         )
     }
 

@@ -59,7 +59,10 @@ Each page is one image, and for extension sources one call through the host:
   and chapter/episode/season list are fetched through the extension's combined update
   (`getMangaUpdate`, `getAnimeEpisodeUpdate`/`getAnimeSeasonUpdate`), so a source that reads
   both from one page makes one request; if the combined call fails, the two halves are asked
-  separately so one error does not hide the other.
+  separately so one error does not hide the other. Newer updates hand back suspend callbacks; the
+  host runs the details and chapter callbacks side by side and holds a title's update calls one at
+  a time, so a source that refuses concurrent updates (Keiyoushi's `KeiSource`) never collides
+  with itself.
 
 ## Lists and search
 
@@ -90,7 +93,8 @@ Each page is one image, and for extension sources one call through the host:
   at once while the source is asked for a fresh list behind the thin progress bar.
 - **Covers that need the extension** (`ImageStore.coverImage`, `HostApi.cover`): cover requests
   carry the source's headers (Referer, user agent) first; a site that still refuses is asked
-  through the extension's own client, which writes straight into the app's image cache.
+  through the extension's own client, which marks the request as a cover (`no-store`) so
+  Keiyoushi sources send their image headers, and writes straight into the app's image cache.
 
 ## Extensions
 
@@ -133,6 +137,13 @@ Each page is one image, and for extension sources one call through the host:
   (`createHttpServer` + `http://localhost:1` placeholders) and the `tachiyomi.core.common` /
   `logcat` helpers extensions link against are all provided by the host, so newer anime
   extensions load, list episodes and play proxied streams without falling back.
+- **Manga tachiyomix 1.7 and Keiyoushi `KeiSource`** (`SManga`, `SChapter`, `SMangaUpdate`,
+  `CatalogueSource`, `OkioZstd`): the newer model members, lazy update callbacks, related-manga
+  hooks and the pure-Java zstd stand-in extensions link against are in the host, so Keiyoushi's
+  current manga extensions load, convert entries and read their filter cache without missing
+  classes; the source's browser headers, compression and cache interceptors use the host's
+  OkHttp 5.5 client, and the extra model fields extend the old `genre`/`scanlator` fields rather
+  than replacing them, keeping older extensions working.
 
 ## The embedded JVM
 
