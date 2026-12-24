@@ -264,25 +264,44 @@ jobs:
           timeout 420 bash ./gradlew :host:run --no-daemon --console=plain \
             --args="--data smoke-data sweep repos=https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json,https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json packages=eu.kanade.tachiyomi.extension.all.mangadex,eu.kanade.tachiyomi.extension.en.mangapill,eu.kanade.tachiyomi.animeextension.en.anikoto timeout=100 threads=3 out=smoke.jsonl" \
             > smoke.log 2>&1
-          status=$?
-          echo "sweep exited $status"
-          if [ ! -f smoke.jsonl ] || [ "$status" -ne 0 ]; then
+          export SWEEP_STATUS=$?
+          # The list of results goes in the run summary (logs of a public repo need sign-in),
+          # and each failure also as a warning annotation.
+          python3 - <<'EOF' > smoke-warnings.txt
+          import json, os, sys
+
+          summary = []
+          summary.append("### Extension smoke test\n")
+          summary.append(f"sweep exited {os.environ['SWEEP_STATUS']}\n")
+          rows = []
+          if os.path.exists('smoke.jsonl'):
+              for line in open('smoke.jsonl'):
+                  line = line.strip()
+                  if not line:
+                      continue
+                  r = json.loads(line)
+                  if r.get('ok'):
+                      rows.append(f"| {r.get('name')} | {r.get('kind')} | ok | {r.get('millis')} ms |")
+                  else:
+                      err = f"{r.get('stage')}: {r.get('error')} ({r.get('errorType')})"
+                      cell = err.replace('|', '/').replace('\n', ' ')
+                      rows.append(f"| {r.get('name')} | {r.get('kind')} | FAIL {cell} | {r.get('millis')} ms |")
+                      print(f"::warning title=smoke::{r.get('name')}: {err.replace(chr(10), ' ')[:800]}")
+          summary.append("| Extension | Kind | Result | Time |")
+          summary.append("|---|---|---|---|")
+          summary.extend(rows or ["| (no results) | | | |"])
+          summary.append("\n<details><summary>sweep log</summary>\n\n```")
+          if os.path.exists('smoke.log'):
+              summary.extend(open('smoke.log', errors='replace').read().splitlines()[-80:])
+          summary.append("```\n</details>")
+          with open('smoke-summary.md', 'w') as f:
+              f.write("\n".join(summary) + "\n")
+          EOF
+          cat smoke-summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat smoke-warnings.txt
+          if [ ! -f smoke.jsonl ] || [ "$SWEEP_STATUS" -ne 0 ]; then
             tail -25 smoke.log | while IFS= read -r line; do echo "::warning title=smoke-log::${line:0:900}"; done
           fi
-          [ -f smoke.jsonl ] || exit 0
-          python3 - <<'EOF'
-          import json
-          for line in open('smoke.jsonl'):
-              line = line.strip()
-              if not line:
-                  continue
-              r = json.loads(line)
-              if r.get('ok'):
-                  print(f"smoke ok: {r.get('name')} {r.get('kind')} in {r.get('millis')} ms")
-              else:
-                  msg = f"{r.get('name')} stopped at {r.get('stage')}: {r.get('error')} ({r.get('errorType')})"
-                  print(f"::warning title=smoke::{msg.replace(chr(10), ' ')[:900]}")
-          EOF
 
       - uses: actions/upload-artifact@v7
         if: steps.build.outcome == 'success'
