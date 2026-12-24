@@ -204,9 +204,21 @@ object HostApi {
                 encode(true)
             }
             "sources" -> encode(sources(p.stringOrNull("package")))
-            // Background warm-up: class-loads one package's extension and builds its sources,
-            // so opening that source does not wait for it after launch.
-            "warm" -> encode(WarmDto(runCatching { ExtensionRegistry.sources(p.string("package")) }.isSuccess))
+            // Background warm-up: class-loads one package's extension, builds its sources and
+            // their HTTP client, so opening that source does not wait for them after launch.
+            "warm" -> encode(
+                WarmDto(
+                    runCatching {
+                        val first = ExtensionRegistry.sources(p.string("package")).firstOrNull()
+                        when (first) {
+                            is LoadedSource.Manga -> (first.source as? HttpSource)?.client
+                            is LoadedSource.Anime -> (first.source as? AnimeHttpSource)?.client
+                            null -> null
+                        }
+                        true
+                    }.getOrDefault(false),
+                ),
+            )
             // The user agent the app's web view must use: Cloudflare ties its clearance to it.
             "userAgent" -> encode(network.defaultUserAgentProvider())
             "setUserAgent" -> {

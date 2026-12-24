@@ -96,6 +96,9 @@ public class Paint {
     private static final HashMap<String, Integer> sMinikinLocaleListIdCache = new HashMap<>();
 
     public  int         mBidiFlags = BIDI_DEFAULT_LTR;
+    // Yomu: fields TextLayout's constructor resets on Paint.
+    public int bgColor;
+    public int baselineShift;
 
     static final Style[] sStyleArray = {
         Style.FILL, Style.STROKE, Style.FILL_AND_STROKE
@@ -318,6 +321,8 @@ public class Paint {
         mWordSpacing = 0f;
         mStartHyphenEdit = 0;
         mEndHyphenEdit = 0;
+        bgColor = 0;
+        baselineShift = 0;
         setFlags(ANTI_ALIAS_FLAG);
     }
 
@@ -341,6 +346,8 @@ public class Paint {
         mInvCompatScaling = paint.mInvCompatScaling;
 
         mBidiFlags = paint.mBidiFlags;
+        bgColor = paint.bgColor;
+        baselineShift = paint.baselineShift;
         mLocales = paint.mLocales;
         mFontFeatureSettings = paint.mFontFeatureSettings;
         mFontVariationSettings = paint.mFontVariationSettings;

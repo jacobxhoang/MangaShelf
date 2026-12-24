@@ -137,6 +137,10 @@ object Sweep {
         return try {
             stage("install") { call("install", "repo" to repoUrl, "package" to ext.packageName, "trust" to "true") }
 
+            stage = "warm"
+            val warm = stage(stage) { call("warm", "package" to ext.packageName) }.jsonObject
+            if (warm.str("ok") != "true") throw StageFailure(stage, "Warm-up failed", "Warm")
+
             stage = "browse"
             val sources = stage(stage) { call("sources", "package" to ext.packageName) }.jsonArray
             val source = sources.map { it.jsonObject }.firstOrNull { it.str("lang") == lang } ?: sources.first().jsonObject

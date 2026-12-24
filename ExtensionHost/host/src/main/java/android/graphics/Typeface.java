@@ -72,48 +72,61 @@ public class Typeface {
 
     private final Font mFont;
     private final List<Font> mFallbackFonts;
+    private final int mStyle;
 
     /** Returns the typeface's weight value */
     public int getWeight() {
-        Map<TextAttribute, Object> atts = (Map<TextAttribute, Object>) mFont.getAttributes();
-        Object weight = atts.getOrDefault(TextAttribute.WEIGHT, TextAttribute.WEIGHT_REGULAR);
-        if (weight instanceof Float) {
-            float w = ((Float) weight).floatValue();
-            // undo the transformation
-            return (int) ((w - TextAttribute.WEIGHT_REGULAR) / (TextAttribute.WEIGHT_BOLD - TextAttribute.WEIGHT_REGULAR) * (Builder.BOLD_WEIGHT - Builder.NORMAL_WEIGHT) + Builder.NORMAL_WEIGHT);
+        if (mFont == null) return Builder.NORMAL_WEIGHT;
+        try {
+            Map<TextAttribute, Object> atts = (Map<TextAttribute, Object>) mFont.getAttributes();
+            Object weight = atts.getOrDefault(TextAttribute.WEIGHT, TextAttribute.WEIGHT_REGULAR);
+            if (weight instanceof Float) {
+                float w = ((Float) weight).floatValue();
+                // undo the transformation
+                return (int) ((w - TextAttribute.WEIGHT_REGULAR) / (TextAttribute.WEIGHT_BOLD - TextAttribute.WEIGHT_REGULAR) * (Builder.BOLD_WEIGHT - Builder.NORMAL_WEIGHT) + Builder.NORMAL_WEIGHT);
+            }
+        } catch (LinkageError | RuntimeException e) {
+            // No java.awt fonts on this runtime.
         }
         return Builder.NORMAL_WEIGHT;
     }
 
     public float getJavaWeight() {
-        Map<TextAttribute, Object> atts = (Map<TextAttribute, Object>) mFont.getAttributes();
-        Object weight = atts.getOrDefault(TextAttribute.WEIGHT, TextAttribute.WEIGHT_REGULAR);
-        if (weight instanceof Float) {
-            return ((Float) weight).floatValue();
+        if (mFont == null) return 1.0f;
+        try {
+            Map<TextAttribute, Object> atts = (Map<TextAttribute, Object>) mFont.getAttributes();
+            Object weight = atts.getOrDefault(TextAttribute.WEIGHT, TextAttribute.WEIGHT_REGULAR);
+            if (weight instanceof Float) {
+                return ((Float) weight).floatValue();
+            }
+        } catch (LinkageError | RuntimeException e) {
+            // No java.awt fonts on this runtime.
         }
-        return TextAttribute.WEIGHT_REGULAR;
+        return 1.0f;
     }
 
     /** Returns the typeface's intrinsic style attributes */
     public @Style int getStyle() {
-        if (isBold() && isItalic()) return BOLD_ITALIC;
-        if (isBold()) return BOLD;
-        if (isItalic()) return ITALIC;
-        return NORMAL;
+        return mStyle;
     }
 
     /** Returns true if getStyle() has the BOLD bit set. */
     public final boolean isBold() {
-        return mFont.isBold();
+        return (mStyle & BOLD) != 0;
     }
 
     /** Returns true if getStyle() has the ITALIC bit set. */
     public final boolean isItalic() {
-        return mFont.isItalic();
+        return (mStyle & ITALIC) != 0;
     }
 
     public final @Nullable String getSystemFontFamilyName() {
-        return mFont.getFamily();
+        if (mFont == null) return null;
+        try {
+            return mFont.getFamily();
+        } catch (LinkageError | RuntimeException e) {
+            return null;
+        }
     }
 
     public static Typeface findFromCache(AssetManager mgr, String path) {
@@ -229,7 +242,13 @@ public class Typeface {
     }
 
     public static Typeface create(String familyName, @Style int style) {
-        return create(getSystemDefaultTypeface(familyName), style);
+        Typeface base = null;
+        try {
+            base = getSystemDefaultTypeface(familyName);
+        } catch (LinkageError | RuntimeException e) {
+            // iOS's Java runtime has no java.awt fonts: keep the style on its own.
+        }
+        return create(base, style);
     }
 
     public static Typeface create(Typeface family, @Style int style) {
@@ -237,28 +256,59 @@ public class Typeface {
             style = NORMAL;
         }
         if (family == null) {
-            family = getSystemDefaultTypeface(DEFAULT_FAMILY);
+            try {
+                family = getSystemDefaultTypeface(DEFAULT_FAMILY);
+            } catch (LinkageError | RuntimeException e) {
+                family = null;
+            }
         }
-
-        throw new RuntimeException("Stub!");
+        if (family == null || family.mFont == null) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
+        try {
+            if (family.getStyle() == style) return family;
+            List<Font> fallbacks = new ArrayList<Font>();
+            for (Font font : family.mFallbackFonts) {
+                fallbacks.add(font.deriveFont(style));
+            }
+            return new Typeface(family.mFont.deriveFont(style), fallbacks);
+        } catch (LinkageError | RuntimeException e) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
     }
 
     public static @NonNull Typeface create(@Nullable Typeface family,
             int weight, boolean italic) {
         Preconditions.checkArgumentInRange(weight, 0, 1000, "weight");
         if (family == null) {
-            family = getSystemDefaultTypeface(DEFAULT_FAMILY);
+            try {
+                family = getSystemDefaultTypeface(DEFAULT_FAMILY);
+            } catch (LinkageError | RuntimeException e) {
+                family = null;
+            }
         }
-        return createWeightStyle(family, weight, italic);
+        int style = (weight >= Builder.BOLD_WEIGHT ? BOLD : NORMAL) | (italic ? ITALIC : 0);
+        if (family == null || family.mFont == null) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
+        try {
+            return createWeightStyle(family, weight, italic);
+        } catch (LinkageError | RuntimeException e) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
     }
 
     private static @NonNull Typeface createWeightStyle(@NonNull Typeface base,
             int weight, boolean italic) {
-        throw new RuntimeException("Stub!");
+        int style = (weight >= Builder.BOLD_WEIGHT ? BOLD : NORMAL) | (italic ? ITALIC : 0);
+        if (base.mFont == null) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
+        return new Typeface(base.mFont.deriveFont(style), base.mFallbackFonts);
     }
 
     public static Typeface defaultFromStyle(@Style int style) {
-        throw new RuntimeException("Stub!");
+        return create((Typeface) null, style);
     }
 
     public static Typeface createFromAsset(AssetManager mgr, String path) {
@@ -277,42 +327,80 @@ public class Typeface {
     }
 
     public Typeface(Font fnt) {
-        mFont = fnt;
-        mFallbackFonts = Collections.emptyList();
+        this(fnt, Collections.<Font>emptyList());
     }
 
     public Typeface(Font fnt, List<Font> fallbackFonts) {
         mFont = fnt;
         mFallbackFonts = fallbackFonts;
+        mStyle = styleOf(fnt);
+    }
+
+    private Typeface(Font fnt, List<Font> fallbackFonts, int style) {
+        mFont = fnt;
+        mFallbackFonts = fallbackFonts;
+        mStyle = style & STYLE_MASK;
+    }
+
+    private static int styleOf(Font fnt) {
+        if (fnt == null) return NORMAL;
+        try {
+            return fnt.getStyle() & STYLE_MASK;
+        } catch (LinkageError | RuntimeException e) {
+            return NORMAL;
+        }
     }
 
     public Map<TextAttribute, Object> getAttributes() {
-        return (Map<TextAttribute, Object>) mFont.getAttributes();
+        if (mFont == null) return Collections.emptyMap();
+        try {
+            return (Map<TextAttribute, Object>) mFont.getAttributes();
+        } catch (LinkageError | RuntimeException e) {
+            return Collections.emptyMap();
+        }
     }
 
     public Typeface deriveFont(Map<TextAttribute, Object> attributes) {
-        Font mainFont = mFont.deriveFont(attributes);
-        List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(attributes))
-            .collect(Collectors.toList());
-        return new Typeface(mainFont, fallbacks);
+        if (mFont == null) return this;
+        try {
+            Font mainFont = mFont.deriveFont(attributes);
+            List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(attributes))
+                .collect(Collectors.toList());
+            return new Typeface(mainFont, fallbacks);
+        } catch (LinkageError | RuntimeException e) {
+            return this;
+        }
     }
 
     public Typeface deriveFont(float size) {
-        Font mainFont = mFont.deriveFont(size);
-        List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(size))
-            .collect(Collectors.toList());
-        return new Typeface(mainFont, fallbacks);
+        if (mFont == null) return this;
+        try {
+            Font mainFont = mFont.deriveFont(size);
+            List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(size))
+                .collect(Collectors.toList());
+            return new Typeface(mainFont, fallbacks);
+        } catch (LinkageError | RuntimeException e) {
+            return this;
+        }
     }
 
     public Typeface deriveFont(int style, float size) {
-        Font mainFont = mFont.deriveFont(style, size);
-        List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(style, size))
-            .collect(Collectors.toList());
-        return new Typeface(mainFont, fallbacks);
+        if (mFont == null) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
+        try {
+            Font mainFont = mFont.deriveFont(style, size);
+            List<Font> fallbacks = mFallbackFonts.stream().map(font -> font.deriveFont(style, size))
+                .collect(Collectors.toList());
+            return new Typeface(mainFont, fallbacks);
+        } catch (LinkageError | RuntimeException e) {
+            return new Typeface(null, Collections.<Font>emptyList(), style);
+        }
     }
 
     public AttributedString createWithFallback(String text) {
         AttributedString result = new AttributedString(text);
+        if (mFont == null) return result;
 
         int textLength = text.length();
         result.addAttribute(TextAttribute.FONT, mFont, 0, textLength);
@@ -385,12 +473,13 @@ public class Typeface {
 
         Typeface typeface = (Typeface) o;
 
-        return typeface.mFont.equals(mFont);
+        if (mStyle != typeface.mStyle) return false;
+        return mFont == null ? typeface.mFont == null : mFont.equals(typeface.mFont);
     }
 
     @Override
     public int hashCode() {
-        return mFont.hashCode();
+        return mFont == null ? mStyle : mFont.hashCode();
     }
 
     private static Font loadFontAsset(String font) {

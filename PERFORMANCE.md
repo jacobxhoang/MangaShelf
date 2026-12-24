@@ -130,10 +130,10 @@ Each page is one image, and for extension sources one call through the host:
   extension's machine and source in the background after the first screen, so the first time
   a source is opened it does not wait for them.
 - **Host extensions warmed after launch** (`AppStore.warmHostExtensions`, `HostApi` `warm`): the
-  host class-loads each installed package's extension and builds its sources in the background,
-  one package at a time, starting a couple of seconds after the first screen. Launch stays lazy
-  (cached sources show at once), and opening a source for the first time no longer waits for its
-  classes to load on the embedded JVM.
+  host class-loads each installed package's extension, builds its sources and the first source's
+  HTTP client in the background, one package at a time, starting a couple of seconds after the
+  first screen. Launch stays lazy (cached sources show at once), and opening a source for the
+  first time no longer waits for its classes or client to load on the embedded JVM.
 - **Anime lazy hosters** (`HostApi.videos`): servers whose stream list is not embedded are
   returned as lazy choices, so the first playable server is resolved as soon as it is picked
   instead of every server being resolved before playback can start.
