@@ -219,6 +219,18 @@ final class AppStore {
         }
     }
 
+    /// Class-loads each installed extension on the host after the first screen, one package at a
+    /// time, so the first time one of its sources is opened it does not wait for its classes.
+    private func warmHostExtensions(_ packages: [String]) {
+        guard !packages.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(2500))
+            for package in packages {
+                let _: YomuWarm? = try? await ExtensionRuntime.shared.call("warm", ["package": package])
+            }
+        }
+    }
+
     private nonisolated static func readState(at url: URL) -> PersistedState? {
         guard let data = try? Data(contentsOf: url),
               let state = try? JSONDecoder().decode(PersistedState.self, from: data)
@@ -365,6 +377,7 @@ final class AppStore {
             hostSources = sources.map { YomuRuntimeSource(info: $0) }
             hostError = nil
             if changed { saveHostCache(HostCache(installed: hostInstalled, sources: sources)) }
+            warmHostExtensions(packages)
         } catch {
             hostError = error.localizedDescription
         }

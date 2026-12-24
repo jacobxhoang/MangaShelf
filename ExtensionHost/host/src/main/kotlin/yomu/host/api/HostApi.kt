@@ -204,6 +204,9 @@ object HostApi {
                 encode(true)
             }
             "sources" -> encode(sources(p.stringOrNull("package")))
+            // Background warm-up: class-loads one package's extension and builds its sources,
+            // so opening that source does not wait for it after launch.
+            "warm" -> encode(WarmDto(runCatching { ExtensionRegistry.sources(p.string("package")) }.isSuccess))
             // The user agent the app's web view must use: Cloudflare ties its clearance to it.
             "userAgent" -> encode(network.defaultUserAgentProvider())
             "setUserAgent" -> {

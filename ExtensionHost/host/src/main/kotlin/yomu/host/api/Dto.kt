@@ -79,6 +79,10 @@ data class PageDto(
     val headers: Map<String, String>,
 )
 
+/** The answer of a background warm-up that built a package's sources ahead of its first use. */
+@Serializable
+data class WarmDto(val ok: Boolean = true)
+
 /** A page image the host downloaded into its cache. The app reads the file directly. */
 @Serializable
 data class ImageDto(val path: String, val contentType: String?, val size: Long)

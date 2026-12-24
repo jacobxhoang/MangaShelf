@@ -49,6 +49,11 @@ nonisolated struct YomuInstalled: Codable, Sendable, Hashable, Identifiable {
     let nsfw: Bool
 }
 
+/// The answer of a host background warm-up call (WarmDto).
+nonisolated struct YomuWarm: Codable, Sendable {
+    let ok: Bool
+}
+
 /// A title as listed in browse and search (EntryDto).
 nonisolated struct YomuEntry: Codable, Sendable, Hashable {
     let url: String
