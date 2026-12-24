@@ -20,9 +20,6 @@ object NativeBridge {
     fun start(dataDir: String): String =
         try {
             HostRuntime.start(File(dataDir))
-            // The runtime screen's checks start now, beside the app's first calls, so opening
-            // that screen never waits for them.
-            runCatching { HostApi.warmUpSelfTest() }
             """{"ok":true}"""
         } catch (e: Throwable) {
             error(e)
@@ -30,7 +27,9 @@ object NativeBridge {
 
     /** Runs a HostApi method with JSON parameters and returns its JSON result (or an error object). */
     @JvmStatic
-    fun call(method: String, params: String): String = HostApi.call(method, params)
+    fun call(method: String, params: String): String =
+        // The startup gate asks for this before anything else: answer it without loading HostApi.
+        if (method == "ready") """{"ok":true}""" else HostApi.call(method, params)
 
     private fun error(e: Throwable): String =
         Json.encodeToString(

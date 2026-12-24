@@ -112,10 +112,15 @@ final class AppStore {
             Task.detached(priority: .userInitiated) {
                 _ = try? await ExtensionRuntime.shared.start()
             }
-            // The first screen waits only until the host answers: its environment, its self-test
-            // and the reading of what it installed all run beside the app.
+            // The first screen waits only until the host answers, and never longer than a moment:
+            // the host's environment, its checks and the reading of what it installed all run
+            // beside the app.
             Task { @MainActor [weak self] in
                 await ExtensionRuntime.shared.waitUntilReady()
+                self?.isStartingHostRuntime = false
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
                 self?.isStartingHostRuntime = false
             }
         }

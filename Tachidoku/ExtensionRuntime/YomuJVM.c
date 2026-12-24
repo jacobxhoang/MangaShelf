@@ -198,9 +198,11 @@ char *yomu_jvm_start(const char *class_path, const char *data_dir, const char *t
         { .optionString = "-XX:-UsePerfData" },
         // Extension JARs come from signed repositories and dex2jar/FrameFixer output; verifying
         // every class in the slow Zero verifier costs startup and first-open time. Host JARs are
-        // compiled by kotlinc. Unlocking diagnostic options is required for this product flag.
+        // compiled by kotlinc, and the JDK's own modules are trusted as well. Unlocking diagnostic
+        // options is required for these product flags.
         { .optionString = "-XX:+UnlockDiagnosticVMOptions" },
         { .optionString = "-XX:-BytecodeVerificationRemote" },
+        { .optionString = "-XX:-BytecodeVerificationLocal" },
         { .optionString = "-Dfile.encoding=UTF-8" },
         { .optionString = "-Dsun.stdout.encoding=UTF-8" },
     };

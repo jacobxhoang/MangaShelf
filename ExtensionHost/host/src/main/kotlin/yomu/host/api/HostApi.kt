@@ -676,31 +676,15 @@ object HostApi {
     }
 
     /**
-     * Starts the self-test as soon as the host is up, on a thread of its own, so its answer is
-     * ready before the runtime screen asks for it.
-     */
-    fun warmUpSelfTest() {
-        Thread({
-            runCatching {
-                // The environment extensions run in is built first: its calls arrive first.
-                HostRuntime.awaitReady()
-                selfTestFor(refresh = false)
-            }
-        }, "self-test-warmup").apply {
-            isDaemon = true
-            priority = Thread.MIN_PRIORITY
-            start()
-        }
-    }
-
-    /**
      * Checks the parts extensions stand on, without an extension: JavaScript, HTML parsing, JSON and
      * an HTTPS request. Fails with every check that didn't pass.
      *
      * The answer is kept in memory and in `selftest.json` for the same host build. The checks run
      * side by side (and the JavaScript ones on a single engine), so a run takes as long as its
      * slowest check instead of the sum of them all; without `refresh` a kept answer comes straight
-     * back. The HTTPS probe is reported last and never holds the answer longer than HTTPS_WAIT_NS.
+     * back, and a build without one computes its answer when the runtime screen first asks
+     * instead of taking the interpreter at startup. The HTTPS probe is reported last and never
+     * holds the answer longer than HTTPS_WAIT_NS.
      */
     private fun selfTestFor(p: Params): String = selfTestFor(p.boolean("refresh"))
 
