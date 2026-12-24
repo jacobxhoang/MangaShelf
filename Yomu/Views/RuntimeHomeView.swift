@@ -20,6 +20,7 @@ struct RuntimeHomeView: View {
     }
 
     @State private var selfTest: [InterpreterSelfTest.Check] = []
+    @State private var isTestingInterpreter = false
     @State private var packages: [PackageRuntime] = []
     @State private var isLoadingPackages = false
     /// The host's own self-test: JavaScript, HTML, TLS, DNS and HTTPS, run on the JVM.
@@ -67,19 +68,28 @@ struct RuntimeHomeView: View {
             }
 
             Section {
-                LabeledContent("Checks passed", value: "\(passedCount) of \(selfTest.count)")
-                ForEach(selfTest) { check in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(check.passed ? .green : .red)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(check.name)
-                                .font(.caption.monospaced())
-                            Text(check.passed
-                                 ? "\(check.actual) · \(check.instructions) instructions"
-                                 : "expected \(check.expected), got \(check.actual)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                if isTestingInterpreter && selfTest.isEmpty {
+                    HStack(spacing: Space.snug) {
+                        ProgressView()
+                        Text("Running the interpreter self-test")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    LabeledContent("Checks passed", value: "\(passedCount) of \(selfTest.count)")
+                    ForEach(selfTest) { check in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(check.passed ? .green : .red)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(check.name)
+                                    .font(.caption.monospaced())
+                                Text(check.passed
+                                     ? "\(check.actual) · \(check.instructions) instructions"
+                                     : "expected \(check.expected), got \(check.actual)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -170,14 +180,14 @@ struct RuntimeHomeView: View {
     }
 
     private func run() {
-        selfTest = InterpreterSelfTest.run()
+        runHostTest()
 
         let items = store.extensionStore.extensions.map { item in
             (item: item, url: store.extensionStore.packageURL(for: item))
         }
         isLoadingPackages = true
         Task {
-            let inspected: [PackageRuntime] = await Task.detached(priority: .userInitiated) {
+            let inspected: [PackageRuntime] = await Task.detached(priority: .utility) {
                 items.map { entry in
                     do {
                         let report = try AndroidRuntime.inspect(
@@ -194,7 +204,14 @@ struct RuntimeHomeView: View {
             isLoadingPackages = false
         }
 
-        runHostTest()
+        isTestingInterpreter = true
+        Task {
+            let checks = await Task.detached(priority: .utility) {
+                InterpreterSelfTest.run()
+            }.value
+            selfTest = checks
+            isTestingInterpreter = false
+        }
     }
 
     // MARK: - The extension runtime's own self-test

@@ -214,7 +214,7 @@ jobs:
           # so the host does not download and parse the whole index again on the JVM for it;
           # the registry keeps the installed list and source lookup between calls.
           : > patch.log
-          for file in host-direct-install.patch host-registry-cache.patch host-speed.patch; do
+          for file in host-direct-install.patch host-registry-cache.patch host-speed.patch host-selftest.patch; do
             echo "Applying $file" | tee -a patch.log
             patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/$file" 2>&1 | tee -a patch.log
           done

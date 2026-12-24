@@ -142,6 +142,12 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
 - **Network concurrency** (`NetworkHelper` patch): the shared OkHttp dispatcher allows 16 calls
   per host instead of five, matching the app's eight extension workers, and the BASIC HTTP
   logging interceptor is off. It formatted every request and response on the interpreter.
+- **Fast host self-test** (`HostApi.selfTest`, the `host-selftest.patch` host patch,
+  `RuntimeHomeView`): the HTTPS probe speaks to the app's TLS directly instead of building the
+  whole OkHttp client for `example.com`, the generated PEM file is reused from an earlier run
+  instead of rebuilding the trust store each time, and both slow checks run on their own threads
+  while the local checks run. The HTTPS check is capped at 2.5 s from the start, and the app
+  starts it before running the interpreter self-test and package inspection off the main thread.
 - **JNI boundaries**: string parameters that are ASCII use `NewStringUTF` directly; TLS reads
   and writes under 8 KiB use a C stack buffer instead of malloc/free for every OkHttp read.
 - **Swift around the host** (`ExtensionRuntime`): flat string parameter maps are encoded with
