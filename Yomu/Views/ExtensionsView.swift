@@ -285,7 +285,8 @@ struct ExtensionsView: View {
             }
         } message: {
             Text("Paste the address of a repository’s index (index.min.json, index.json or index.pb).")
-        }        .alert(
+        }
+        .alert(
             "Something went wrong",
             isPresented: Binding(
                 get: { errorMessage != nil },

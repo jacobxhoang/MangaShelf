@@ -876,9 +876,9 @@ final class AppStore {
     private static let historyLimit = 300
 
     /// Records a chapter being opened or turned: the entry moves to the top with the page it
-    /// reached. Incognito reading leaves history untouched.
+    /// reached.
     func recordHistory(manga: Manga, chapter: Chapter, page: Int, total: Int) {
-        guard !settings.incognito, total > 0 else { return }
+        guard total > 0 else { return }
 
         let entry = HistoryEntry(
             manga: manga,
@@ -946,7 +946,7 @@ final class AppStore {
     }
 
     func updateProgress(manga: Manga, chapter: Chapter, page: Int, total: Int) {
-        guard !settings.incognito, total > 0 else { return }
+        guard total > 0 else { return }
         let clamped = min(max(page, 0), total - 1)
 
         progress[manga.id] = ReadingProgress(

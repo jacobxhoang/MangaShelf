@@ -68,7 +68,7 @@ struct BrowseView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Search all sources")
                                     .font(.body.weight(.medium))
-                                Text("One query for every extension and server.")
+                                Text("One query for every source.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -472,7 +472,7 @@ struct SourceBrowserView: View {
                     }
                 }
             } footer: {
-                Text("\(subSources.count) extensions installed on the server.")
+                Text("\(subSources.count) extensions in this source.")
             }
         }
     }
@@ -594,7 +594,7 @@ struct SourceBrowserView: View {
     }
 }
 
-/// Browsing one Mihon extension's catalogue through the server.
+/// Browsing one Mihon extension's catalogue.
 struct SubSourceBrowserView: View {
     let sourceID: String
     let subSourceID: String

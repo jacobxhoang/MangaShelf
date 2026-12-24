@@ -43,7 +43,7 @@ struct MigrateView: View {
             Form {
                 if targets.isEmpty {
                     Section("Migrate") {
-                        Text("There is no other source to move this title to yet. Install an extension or add a server first.")
+                        Text("There is no other source to move this title to yet. Install an extension first.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -129,6 +129,12 @@ struct MigrateView: View {
                 if targetSourceID == nil { targetSourceID = targets.first?.id }
                 await search()
             }
+            .onChange(of: targetSourceID) { old, new in
+                // Matches from the last source no longer apply: the next search asks the new one.
+                guard old != nil, old != new else { return }
+                results = []
+                errorMessage = nil
+            }
             .alert(
                 "Migrated",
                 isPresented: Binding(
@@ -146,7 +152,11 @@ struct MigrateView: View {
     private func search() async {
         guard let source = selectedSource else { return }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { results = []; return }
+        guard !trimmed.isEmpty else {
+            results = []
+            errorMessage = nil
+            return
+        }
 
         isLoading = true
         defer { isLoading = false }

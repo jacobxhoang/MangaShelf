@@ -72,7 +72,7 @@ struct MangaDetailView: View {
     }
 
     private var resumeChapter: Chapter? {
-        if let saved = store.readingProgress(for: manga),
+        if let saved = store.readingProgress(for: shown),
            let matching = chapters.first(where: { $0.url == saved.chapterURL }) {
             return matching
         }
@@ -398,7 +398,7 @@ struct MangaDetailView: View {
 
     private var primaryTitle: String {
         if hasSeasons { return "Choose a season" }
-        if let saved = store.readingProgress(for: manga),
+        if let saved = store.readingProgress(for: shown),
            chapters.contains(where: { $0.url == saved.chapterURL }) {
             return isAnime ? "Continue watching" : "Continue"
         }
@@ -407,10 +407,10 @@ struct MangaDetailView: View {
 
     // MARK: - Downloads
 
-    /// What has been kept offline for this manga.
+    /// What has been kept offline for this title.
     private var downloadsRow: some View {
         NavigationLink {
-            DownloadsView(mangaID: manga.id, mangaTitle: shown.title)
+            DownloadsView(mangaID: shown.id, mangaTitle: shown.title)
         } label: {
             HStack(spacing: Space.snug) {
                 Image(systemName: "arrow.down.circle")
@@ -433,8 +433,8 @@ struct MangaDetailView: View {
     }
 
     private var downloadSummary: String {
-        let saved = store.downloads.entries(for: manga.id)
-        let active = store.downloads.pendingCount(for: manga.id)
+        let saved = store.downloads.entries(for: shown.id)
+        let active = store.downloads.pendingCount(for: shown.id)
 
         var pieces: [String] = []
         if !saved.isEmpty {
@@ -546,7 +546,7 @@ struct MangaDetailView: View {
             Divider()
 
             Button(isAnime ? "Mark all watched" : "Mark all read", systemImage: "checkmark.circle") {
-                store.markAllRead(chapters, manga: manga)
+                store.markAllRead(chapters, manga: shown)
             }
             .disabled(chapters.allSatisfy(store.isRead))
         } label: {
@@ -607,7 +607,7 @@ struct MangaDetailView: View {
 
             if !isAnime, !unreadChapters.isEmpty {
                 Button {
-                    store.downloads.enqueue(chapters: unreadChapters, manga: manga)
+                    store.downloads.enqueue(chapters: unreadChapters, manga: shown)
                 } label: {
                     Label(
                         unreadChapters.count == 1
@@ -678,7 +678,7 @@ struct MangaDetailView: View {
                                 }
                             } else {
                                 Button(isAnime ? "Mark watched" : "Mark read", systemImage: "checkmark.circle") {
-                                    store.markRead(chapter, manga: manga)
+                                    store.markRead(chapter, manga: shown)
                                 }
                             }
 
@@ -689,14 +689,14 @@ struct MangaDetailView: View {
                                     }
                                 } else if store.downloads.canDownload(chapter) {
                                     Button("Download chapter", systemImage: "arrow.down.circle") {
-                                        store.downloads.enqueue(chapter, manga: manga)
+                                        store.downloads.enqueue(chapter, manga: shown)
                                     }
                                 }
                             }
 
                             let earlier = earlierChapters(than: chapter)
                             Button(isAnime ? "Mark previous as watched" : "Mark previous as read", systemImage: "checkmark.circle") {
-                                store.markAllRead(earlier, manga: manga)
+                                store.markAllRead(earlier, manga: shown)
                             }
                             .disabled(earlier.isEmpty)
                         }
@@ -741,7 +741,7 @@ struct MangaDetailView: View {
 
             Spacer(minLength: 0)
 
-            if !isAnime, let saved = store.readingProgress(for: manga), saved.chapterURL == chapter.url {
+            if !isAnime, let saved = store.readingProgress(for: shown), saved.chapterURL == chapter.url {
                 Text("p. \(saved.pageIndex + 1)")
                     .font(.caption2)
                     .monospacedDigit()
@@ -886,10 +886,10 @@ struct MangaDetailView: View {
     /// Shows what was last read for this title at once — its chapter count and list, its
     /// author and tags — while the source is asked for them again.
     private func showCached() async {
-        guard let cached = await store.chaptersCache.entry(for: manga.id) else { return }
+        guard let cached = await store.chaptersCache.entry(for: shown.id) else { return }
         if chapters.isEmpty, !cached.chapters.isEmpty {
             chapters = cached.chapters
-            store.recordChapterList(cached.chapters, for: manga)
+            store.recordChapterList(cached.chapters, for: shown)
         }
         if details == nil, let saved = cached.details {
             details = saved
@@ -899,9 +899,9 @@ struct MangaDetailView: View {
     /// The chapters that have been kept offline, rebuilt from the downloads so
     /// the list can still be read with no network.
     private var downloadedChapters: [Chapter] {
-        store.downloads.entries(for: manga.id).map { entry in
+        store.downloads.entries(for: shown.id).map { entry in
             Chapter(
-                mangaID: manga.id,
+                mangaID: shown.id,
                 url: entry.chapterURL,
                 name: entry.chapterName,
                 number: entry.chapterNumber,
@@ -914,7 +914,7 @@ struct MangaDetailView: View {
     /// them when a title opens: each answer is used as soon as it arrives, so the chapter list
     /// and count never wait for a details call the site may answer much later.
     private func load() async {
-        guard let source = store.source(id: manga.sourceID) else {
+        guard let source = store.source(id: shown.sourceID) else {
             isLoading = false
             if chapters.isEmpty && seasons.isEmpty {
                 loadError = DownloadError.noSource.localizedDescription
@@ -927,18 +927,18 @@ struct MangaDetailView: View {
 
         let detailsTask = Task { @MainActor in
             do {
-                let fresh = try await source.details(for: manga)
+                let fresh = try await source.details(for: shown)
                 let merged = shown.merging(fresh)
                 details = merged
                 detailsError = nil
                 store.updateStoredManga(merged)
-                store.chaptersCache.update(mangaID: manga.id, details: merged)
+                store.chaptersCache.update(mangaID: shown.id, details: merged)
             } catch {
                 detailsError = error.localizedDescription
             }
         }
         let listTask = Task { @MainActor in
-            if isAnime, (details ?? manga).hasSeasons == true {
+            if isAnime, (details ?? shown).hasSeasons == true {
                 await loadSeasons(source)
             } else {
                 await loadChapters(source)
@@ -949,7 +949,7 @@ struct MangaDetailView: View {
         await detailsTask.value
 
         // The listing left seasons out but the details page says the anime has them: ask for them.
-        if isAnime, (details ?? manga).hasSeasons == true, !didLoadSeasons {
+        if isAnime, (details ?? shown).hasSeasons == true, !didLoadSeasons {
             await loadSeasons(source)
         }
         isLoading = false
@@ -957,14 +957,14 @@ struct MangaDetailView: View {
 
     private func loadChapters(_ source: any MangaSource) async {
         do {
-            let list = try await source.chapters(for: manga)
+            let list = try await source.chapters(for: shown)
             chapters = list
             loadError = nil
             // A title moved from another source gets its read marks and place back now that
             // its chapter list is here.
             store.applyMigratedState(list, manga: shown)
-            store.chaptersCache.update(mangaID: manga.id, chapters: list, details: details ?? shown)
-            store.recordChapterList(list, for: manga)
+            store.chaptersCache.update(mangaID: shown.id, chapters: list, details: details ?? shown)
+            store.recordChapterList(list, for: shown)
         } catch {
             let saved = downloadedChapters
             if chapters.isEmpty, !saved.isEmpty {
@@ -984,7 +984,7 @@ struct MangaDetailView: View {
         defer { isLoadingSeasons = false }
 
         do {
-            let list = try await source.seasons(for: manga)
+            let list = try await source.seasons(for: shown)
             seasons = list
             seasonsError = nil
             loadError = nil
@@ -995,15 +995,15 @@ struct MangaDetailView: View {
 
     /// Only the title's own record, for the notice's Try again. A second failure says why too.
     private func loadDetails() async {
-        guard let source = store.source(id: manga.sourceID) else { return }
+        guard let source = store.source(id: shown.sourceID) else { return }
 
         do {
-            let fresh = try await source.details(for: manga)
+            let fresh = try await source.details(for: shown)
             let merged = shown.merging(fresh)
             details = merged
             detailsError = nil
             store.updateStoredManga(merged)
-            store.chaptersCache.update(mangaID: manga.id, details: merged)
+            store.chaptersCache.update(mangaID: shown.id, details: merged)
         } catch {
             detailsError = error.localizedDescription
         }

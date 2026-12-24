@@ -154,6 +154,8 @@ struct SettingsDecodingTests {
         #expect(settings.webtoonNextChapter == true)
         #expect(settings.readerTapLayout == .edgesAndCenter)
         #expect(settings.backupSchedule == .off)
+        #expect(settings.incognito == false)
+        #expect(settings.readerBrightness == 0)
     }
 
     @Test func settingsSurviveARoundTrip() throws {
@@ -166,6 +168,8 @@ struct SettingsDecodingTests {
         settings.readerBackground = .dim
         settings.readerTapLayout = .reversed
         settings.backupSchedule = .daily
+        settings.incognito = true
+        settings.readerBrightness = 0.6
 
         let data = try JSONEncoder().encode(settings)
         let restored = try JSONDecoder().decode(Settings.self, from: data)
@@ -202,6 +206,7 @@ struct SettingsDecodingTests {
         #expect(entry.categoryIDs.isEmpty)
         #expect(entry.unreadCount == nil)
         #expect(entry.autoDownload == nil)
+        #expect(entry.pinned == nil)
     }
 }
 
@@ -491,6 +496,7 @@ struct BackupShapeTests {
 
         var entry = LibraryEntry(manga: manga, dateAdded: Date(timeIntervalSince1970: 1_600_000_000))
         entry.categoryIDs = ["c1"]
+        entry.pinned = true
 
         let backup = AppStore.Backup(
             exported: Date(timeIntervalSince1970: 1_700_000_000),
@@ -527,6 +533,7 @@ struct BackupShapeTests {
 
         #expect(restored.library.first?.manga.title == "One")
         #expect(restored.library.first?.categoryIDs == ["c1"])
+        #expect(restored.library.first?.pinned == true)
         #expect(restored.progress[manga.id]?.pageIndex == 4)
         #expect(restored.readChapters.contains(chapter.id))
         #expect(restored.history.first?.total == 20)

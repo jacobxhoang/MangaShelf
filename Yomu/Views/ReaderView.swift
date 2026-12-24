@@ -783,13 +783,15 @@ struct ReaderView: View {
         guard !pages.isEmpty else { return }
         advanceWebtoonChapterIfNeeded()
         guard !pages.isEmpty else { return }
-        store.updateProgress(
-            manga: manga,
-            chapter: chapter,
-            page: currentIndex,
-            total: pages.count
-        )
-        store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
+        if !incognito {
+            store.updateProgress(
+                manga: manga,
+                chapter: chapter,
+                page: currentIndex,
+                total: pages.count
+            )
+            store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
+        }
         preloadUpcoming()
         requestNextWebtoonIfNearEnd()
     }
@@ -1011,7 +1013,7 @@ struct ReaderView: View {
     }
 
     private func saveProgress() {
-        guard !pages.isEmpty else { return }
+        guard !incognito, !pages.isEmpty else { return }
         store.updateProgress(
             manga: manga,
             chapter: chapter,
@@ -1109,7 +1111,7 @@ struct ReaderView: View {
         isLoading = false
         preloadUpcoming()
 
-        if !pages.isEmpty {
+        if !pages.isEmpty, !incognito {
             store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         }
 

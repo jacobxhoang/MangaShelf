@@ -127,7 +127,7 @@ struct GlobalSearchView: View {
                     ContentUnavailableView {
                         Label("Search every source", systemImage: "magnifyingglass")
                     } description: {
-                        Text("Type a title and press Search: the query goes to every extension and server at once.")
+                        Text("Type a title and press Search: the query goes to every source at once.")
                     }
                 } else {
                     recentSearchesList
@@ -163,6 +163,8 @@ struct GlobalSearchView: View {
         }
         .onDisappear {
             searchTask?.cancel()
+            searchTask = nil
+            if isSearching { isSearching = false }
         }
         .task {
             if targets.isEmpty { targets = await allTargets() }

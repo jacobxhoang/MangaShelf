@@ -63,10 +63,11 @@ struct MoreView: View {
                             Text(background.title).tag(background)
                         }
                     }
+                    Toggle("Incognito reading", isOn: $store.settings.incognito)
                 } header: {
                     Text("Reader")
                 } footer: {
-                    Text("The reader keeps the page awake while a chapter is open, hides the page numbers if you would rather have no counter, and lights the space around a page to suit the room.")
+                    Text("The reader keeps the page awake while a chapter is open, hides the page numbers if you would rather have no counter, and lights the space around a page to suit the room. Incognito reading keeps chapters out of History, progress, read marks, Statistics and tracker updates until turned off.")
                 }
 
                 Section {
