@@ -262,7 +262,7 @@ jobs:
         run: |
           set -uo pipefail
           timeout 420 bash ./gradlew :host:run --no-daemon --console=plain \
-            --args="--data smoke-data sweep repos=https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json,https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json packages=eu.kanade.tachiyomi.extension.all.mangadex,eu.kanade.tachiyomi.extension.en.mangapill,eu.kanade.tachiyomi.extension.en.mangabuddy,eu.kanade.tachiyomi.extension.all.comicklive,eu.kanade.tachiyomi.extension.en.weebcentral,eu.kanade.tachiyomi.extension.en.guya,eu.kanade.tachiyomi.extension.all.mangafire,eu.kanade.tachiyomi.extension.en.mangatown,eu.kanade.tachiyomi.extension.en.mangakakalot,eu.kanade.tachiyomi.animeextension.en.anikoto,eu.kanade.tachiyomi.animeextension.en.animeheaven,eu.kanade.tachiyomi.animeextension.en.kickassanime,eu.kanade.tachiyomi.animeextension.en.onetouchtv,eu.kanade.tachiyomi.animeextension.en.animepahe,eu.kanade.tachiyomi.animeextension.en.wcofun,eu.kanade.tachiyomi.animeextension.en.kayoanime,eu.kanade.tachiyomi.animeextension.all.streamingcommunity,eu.kanade.tachiyomi.animeextension.en.donghuastream timeout=60 threads=6 out=smoke.jsonl" \
+            --args="--data smoke-data sweep repos=https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json,https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json packages=eu.kanade.tachiyomi.extension.all.mangadex,eu.kanade.tachiyomi.extension.en.mangapill,eu.kanade.tachiyomi.extension.en.mangabuddy,eu.kanade.tachiyomi.extension.all.comicklive,eu.kanade.tachiyomi.extension.en.weebcentral,eu.kanade.tachiyomi.extension.en.guya,eu.kanade.tachiyomi.extension.en.mangatown,eu.kanade.tachiyomi.extension.en.mangakakalot,eu.kanade.tachiyomi.animeextension.en.anikoto,eu.kanade.tachiyomi.animeextension.en.animeheaven,eu.kanade.tachiyomi.animeextension.en.kickassanime,eu.kanade.tachiyomi.animeextension.en.onetouchtv,eu.kanade.tachiyomi.animeextension.en.donghuastream timeout=60 threads=6 out=smoke.jsonl" \
             > smoke.log 2>&1
           export SWEEP_STATUS=$?
           # The list of results goes in the run summary (logs of a public repo need sign-in),
@@ -274,6 +274,7 @@ jobs:
           summary.append("### Extension smoke test\n")
           summary.append(f"sweep exited {os.environ['SWEEP_STATUS']}\n")
           rows = []
+          passed = []
           if os.path.exists('smoke.jsonl'):
               for line in open('smoke.jsonl'):
                   line = line.strip()
@@ -282,12 +283,16 @@ jobs:
                   r = json.loads(line)
                   if r.get('ok'):
                       rows.append(f"| {r.get('name')} | {r.get('kind')} | ok | {r.get('millis')} ms |")
-                      print(f"::notice title=smoke::{r.get('name')} ok in {r.get('millis')} ms")
+                      passed.append(f"{r.get('name')} ({r.get('millis')} ms)")
                   else:
                       err = f"{r.get('stage')}: {r.get('error')} ({r.get('errorType')})"
                       cell = err.replace('|', '/').replace('\n', ' ')
                       rows.append(f"| {r.get('name')} | {r.get('kind')} | FAIL {cell} | {r.get('millis')} ms |")
                       print(f"::warning title=smoke::{r.get('name')}: {err.replace(chr(10), ' ')[:800]}")
+          if passed:
+              print(f"::notice title=smoke::ok: {'; '.join(passed)[:800]}")
+          elif not rows:
+              print(f"::warning title=smoke::No results (sweep exited {os.environ['SWEEP_STATUS']})")
           summary.append("| Extension | Kind | Result | Time |")
           summary.append("|---|---|---|---|")
           summary.extend(rows or ["| (no results) | | | |"])

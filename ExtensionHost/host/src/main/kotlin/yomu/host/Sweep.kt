@@ -74,11 +74,33 @@ object Sweep {
         val pool = Executors.newFixedThreadPool(threads) { task ->
             Thread(null, task, "sweep-${counter.incrementAndGet()}", 64L shl 20)
         }
-        val futures = work.map { (repoUrl, ext) -> ext to pool.submit(Callable { check(repoUrl, ext, langs) }) }
+        val startedAt = java.util.concurrent.atomic.AtomicLongArray(LongArray(work.size) { -1L })
+        val futures = work.mapIndexed { index, item ->
+            val (repoUrl, ext) = item
+            ext to pool.submit(Callable {
+                startedAt.set(index, System.nanoTime())
+                check(repoUrl, ext, langs)
+            })
+        }
+        // A task's timeout counts from its own start, and the whole run stops after the time all
+        // batches could take together: a few hung sites no longer make a sweep wait many times over.
+        val batches = maxOf(1, (work.size + threads - 1) / threads)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds * batches)
         out.bufferedWriter().use { writer ->
-            for ((ext, future) in futures) {
+            for ((index, pair) in futures.withIndex()) {
+                val (ext, future) = pair
                 val result = try {
-                    future.get(timeoutSeconds, TimeUnit.SECONDS)
+                    val leftNs = deadline - System.nanoTime()
+                    val started = startedAt.get(index)
+                    val taskLeftNs = if (started < 0) leftNs else started + TimeUnit.SECONDS.toNanos(timeoutSeconds) - System.nanoTime()
+                    val waitNs = minOf(leftNs, taskLeftNs)
+                    if (waitNs <= 0) {
+                        future.cancel(true)
+                        Result(ext.packageName, ext.name, ext.kind, langOf(ext, langs), "timeout", false,
+                            "No result in $timeoutSeconds s", "Timeout", timeoutSeconds * 1000)
+                    } else {
+                        future.get(waitNs, TimeUnit.NANOSECONDS)
+                    }
                 } catch (e: TimeoutException) {
                     future.cancel(true)
                     Result(ext.packageName, ext.name, ext.kind, langOf(ext, langs), "timeout", false,
