@@ -142,7 +142,7 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
             calls[id] = continuation
             lock.unlock()
             enqueue { [unowned self] in
-                guard let runtime = self.prepared()?.objectForKeyedSubscript("NobuModules"), !runtime.isUndefined else {
+                guard let runtime = self.prepared()?.objectForKeyedSubscript("YomuModules"), !runtime.isUndefined else {
                     self.finish(id, Data(#"{"error":"The JavaScript runtime didn't load.","type":"ModuleException"}"#.utf8))
                     return
                 }
@@ -186,21 +186,21 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
             AppLogger.plugin.error("The JavaScript extension runtime isn't in this build.")
             return nil
         }
-        context.name = "Nobuyomi modules"
+        context.name = "Yomu modules"
         context.exceptionHandler = { _, exception in
             let text = exception?.toString() ?? "unknown"
             AppLogger.plugin.error("JavaScript extension error: \(text, privacy: .public)")
         }
-        context.setObject(makeNative(in: context), forKeyedSubscript: "__nobu" as NSString)
+        context.setObject(makeNative(in: context), forKeyedSubscript: "__yomu" as NSString)
         context.evaluateScript(source, withSourceURL: script)
         self.context = context
         return context
     }
 
-    /// Calls `NobuModules.<name>(arguments)` on the runtime's thread.
+    /// Calls `YomuModules.<name>(arguments)` on the runtime's thread.
     private func callBack(_ name: String, _ arguments: [any Sendable]) {
         enqueue { [unowned self] in
-            _ = self.context?.objectForKeyedSubscript("NobuModules")?.invokeMethod(name, withArguments: arguments.map { $0 as Any })
+            _ = self.context?.objectForKeyedSubscript("YomuModules")?.invokeMethod(name, withArguments: arguments.map { $0 as Any })
         }
     }
 

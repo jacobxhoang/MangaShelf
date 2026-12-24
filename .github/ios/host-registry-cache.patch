@@ -1,5 +1,5 @@
---- a/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
-+++ b/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
+--- a/host/src/main/kotlin/yomu/host/ExtensionRegistry.kt
++++ b/host/src/main/kotlin/yomu/host/ExtensionRegistry.kt
 @@ -80,12 +80,21 @@
  
      private val classLoaders = ConcurrentHashMap<String, URLClassLoader>()

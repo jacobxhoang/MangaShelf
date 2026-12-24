@@ -1,5 +1,5 @@
---- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
-+++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
+--- a/host/src/main/kotlin/yomu/host/api/HostApi.kt
++++ b/host/src/main/kotlin/yomu/host/api/HostApi.kt
 @@ -501,13 +501,27 @@
  
 +    /** The last PEM written; the trust store doesn't change while the app runs. */
@@ -71,7 +71,7 @@
              check("dns message", listOf("192.0.2.7")) { SecureDns.selfTest() }
              check("html", "two") { org.jsoup.Jsoup.parse("<p>one<p class=a>two").selectFirst("p.a")?.text() }
 @@ -628,9 +662,11 @@
-             check("webview library", emptyList<String>()) { nobuyomi.host.web.WebViewGlue.selfTest() }
+             check("webview library", emptyList<String>()) { yomu.host.web.WebViewGlue.selfTest() }
              // The network may be unavailable where this runs, so it is reported but doesn't fail the test.
 -            put(
 -                "https",
@@ -96,7 +96,7 @@
 +    /** One HTTPS request, with the app's TLS when it has one and the JVM's otherwise. */
 +    private fun httpsProbe(timeoutMs: Int = HTTPS_TIMEOUT_MS): String {
 +        val host = "example.com"
-+        if (NativeServices.hasTlsBackend && nobuyomi.host.net.NativeTls.enabled) {
++        if (NativeServices.hasTlsBackend && yomu.host.net.NativeTls.enabled) {
 +            val address = java.net.InetAddress.getByName(host).hostAddress
 +            val answer = NativeServices.openTls(address, 443, host, "http/1.1", timeoutMs)
 +            if (answer.startsWith("!")) return "failed: ${answer.substring(1)}"

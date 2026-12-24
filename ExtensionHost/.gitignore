@@ -1,0 +1,5 @@
+.gradle/
+.kotlin/
+build/
+host-data/
+*.dex2jar-error.txt

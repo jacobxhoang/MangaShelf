@@ -375,7 +375,7 @@ final class DownloadStore {
     /// so the bytes are written once and never duplicated in the host's cache.
     private func write(_ page: PageRef, manga: Manga, chapter: Chapter, to file: URL) async throws -> Int64 {
         if case let .hosted(sourceID, packageName, index, url, imageUrl) = page.kind {
-            let downloaded = try await NobuPageImage.file(
+            let downloaded = try await YomuPageImage.file(
                 sourceID: sourceID,
                 packageName: packageName,
                 index: index,
@@ -409,7 +409,7 @@ final class DownloadStore {
             return try Data(contentsOf: url)
 
         case .hosted(let sourceID, let packageName, let index, let url, let imageUrl):
-            return try await NobuPageImage.data(
+            return try await YomuPageImage.data(
                 sourceID: sourceID,
                 packageName: packageName,
                 index: index,

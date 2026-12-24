@@ -3,7 +3,7 @@ import Foundation
 /// Runs Mihon (manga) and Aniyomi (anime) extensions through the Java runtime embedded in the app.
 ///
 /// The runtime is OpenJDK's iOS port (an interpreter, since iOS forbids generated code) running
-/// the extension host from `ExtensionHost/`; the app talks to it through `NobuJVM.c`. Every call
+/// the extension host from `ExtensionHost/`; the app talks to it through `YomuJVM.c`. Every call
 /// runs on one of a few long-lived threads with large stacks, because the interpreter recurses
 /// deeply and JNI keeps each thread attached to the VM.
 ///
@@ -33,7 +33,7 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     }
 
     /// Whether this build carries the Java runtime.
-    var isBundled: Bool { nobu_jvm_is_bundled() }
+    var isBundled: Bool { yomu_jvm_is_bundled() }
 
     /// Extension calls run on these threads. Some parse pages with deep recursion, which in the
     /// interpreter-only JVM needs up to 32 MB; the memory is only used as the stack grows.
@@ -98,7 +98,7 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
             // Foundation's JSON writer is enough for the flat URL-parameter maps the host takes.
             let paramsJSON = (try? JSONSerialization.data(withJSONObject: params))
                 .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
-            let data = await run { Self.take(nobu_jvm_call(method, paramsJSON)) }
+            let data = await run { Self.take(yomu_jvm_call(method, paramsJSON)) }
             return try Self.decode(Result.self, from: data)
         } catch {
             let message = AppLogMessage.withoutAddresses(error.localizedDescription)
@@ -113,7 +113,7 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
             .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
         lock.withLock {
             events.append {
-                let data = Self.take(nobu_jvm_call(method, json))
+                let data = Self.take(yomu_jvm_call(method, json))
                 then(String(bytes: data, encoding: .utf8) ?? "null")
             }
         }
@@ -164,10 +164,10 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
 
         HostWebViews.install()
         HostTls.install()
-        nobu_install_image_services()
+        yomu_install_image_services()
         let classPath = jars.joined(separator: ":")
         let data = await run {
-            Self.take(nobu_jvm_start(classPath, dataDirectory.path, tmpDirectory.path, Self.maxHeapMB))
+            Self.take(yomu_jvm_start(classPath, dataDirectory.path, tmpDirectory.path, Self.maxHeapMB))
         }
         _ = try Self.decode(StartResult.self, from: data)
     }
@@ -228,7 +228,7 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     /// Copies a string the native side allocated into `Data` and frees it.
     private static func take(_ pointer: UnsafeMutablePointer<CChar>?) -> Data {
         guard let pointer else { return Data() }
-        defer { nobu_jvm_free(pointer) }
+        defer { yomu_jvm_free(pointer) }
         return Data(bytes: pointer, count: strlen(pointer))
     }
 

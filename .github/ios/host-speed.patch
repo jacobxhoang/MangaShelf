@@ -1,5 +1,5 @@
---- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
-+++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
+--- a/host/src/main/kotlin/yomu/host/api/HostApi.kt
++++ b/host/src/main/kotlin/yomu/host/api/HostApi.kt
 @@ -96,12 +96,12 @@
      fun call(method: String, params: String): String {
          var p: Params? = null
@@ -139,8 +139,8 @@
 -            // }
 +            // HTTP logging stays off: formatting every request and response costs interpreted
 +            // bytecode on the embedded JVM, which has no JIT to make that free.
---- a/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
-+++ b/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
+--- a/host/src/main/kotlin/yomu/host/ExtensionRegistry.kt
++++ b/host/src/main/kotlin/yomu/host/ExtensionRegistry.kt
 @@ -219,5 +219,5 @@
      /** Builds (once) and returns the sources an installed extension provides. */
      fun sources(pkg: String): List<LoadedSource> =

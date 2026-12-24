@@ -1,6 +1,4 @@
 #!/bin/bash
-# From Nobuyomi (https://github.com/Shojoian/Nobu/.github/ios/build-jvm.sh), MPL-2.0.
-#
 # Builds the Java runtime the app embeds: OpenJDK's iOS port (the Zero interpreter, since iOS
 # forbids generated code) as static libraries, plus the java.home it boots from.
 #

@@ -2,18 +2,18 @@ import Foundation
 import Network
 import Security
 
-/// TLS for the extension host (nobuyomi.host.net.NativeTls), on Apple's Network framework: the
+/// TLS for the extension host (yomu.host.net.NativeTls), on Apple's Network framework: the
 /// handshake, certificate checks and protocol choice are iOS's own, the ones Safari's requests show,
 /// instead of Java's, which sites behind bot checks tell apart. The host still picks the address
 /// (its DNS settings keep working); the app only makes the encrypted connection to it.
 nonisolated enum HostTls {
     /// Lets the host use these connections. Call before the runtime starts.
     static func install() {
-        nobu_set_tls_handlers(hostTlsOpen, hostTlsRead, hostTlsWrite, hostTlsClose)
+        yomu_set_tls_handlers(hostTlsOpen, hostTlsRead, hostTlsWrite, hostTlsClose)
     }
 }
 
-// The handlers, called on Java threads (NobuHostServices.c). Each may block that thread.
+// The handlers, called on Java threads (YomuHostServices.c). Each may block that thread.
 
 nonisolated private func hostTlsOpen(
     _ address: UnsafePointer<CChar>?,
@@ -93,7 +93,7 @@ nonisolated private final class TlsConnection: @unchecked Sendable {
         guard (1...Int(UInt16.max)).contains(port), let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return "!bad port \(port)"
         }
-        let queue = DispatchQueue(label: "nobuyomi.host-tls")
+        let queue = DispatchQueue(label: "yomu.host-tls")
         let connection = NWConnection(
             host: NWEndpoint.Host(address),
             port: endpointPort,

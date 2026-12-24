@@ -221,12 +221,12 @@ struct RepositoryView: View {
         installingPackage = entry.packageName
         installProgress = 0
 
-        // With the extension runtime in the build, the Nobu host installs it: it downloads the
+        // With the extension runtime in the build, the Yomu host installs it: it downloads the
         // package, checks the repository's signature and converts it for the JVM, as Mihon does.
         if ExtensionRuntime.shared.isBundled {
             Task {
                 do {
-                    let _: NobuInstalled = try await ExtensionRuntime.shared.call(
+                    let _: YomuInstalled = try await ExtensionRuntime.shared.call(
                         "install",
                         store.hostInstallParams(for: entry, in: repository)
                     )

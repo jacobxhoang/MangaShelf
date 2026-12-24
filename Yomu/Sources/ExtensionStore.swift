@@ -12,7 +12,7 @@ import UIKit
 import WebKit
 
 /// The browser user agent the app's web views and bot checks wear.
-let nobuBrowserUserAgent =
+let yomuBrowserUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
 struct InstalledExtension: Identifiable, Hashable, Codable, Sendable {
@@ -45,7 +45,7 @@ final class ExtensionStore {
         )
     }()
 
-    let userAgent = nobuBrowserUserAgent
+    let userAgent = yomuBrowserUserAgent
 
     private(set) var extensions: [InstalledExtension] = []
     private(set) var lastError: String?
@@ -238,7 +238,7 @@ final class ExtensionStore {
         HTTPCookieStorage.shared.cookies(for: url) ?? []
     }
 
-    /// Hands the cookies a web view got to the app's own requests and to the Nobu host's
+    /// Hands the cookies a web view got to the app's own requests and to the Yomu host's
     /// extensions, which need a site's clearance (Cloudflare's) for their own requests.
     func passCookiesToHost(_ cookies: [HTTPCookie], for url: URL) async throws {
         if ExtensionRuntime.shared.isBundled {

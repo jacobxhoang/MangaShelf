@@ -15,7 +15,7 @@ final class HostWebViews: NSObject {
 
     /// Lets the host use web views. Call before the runtime starts.
     nonisolated static func install() {
-        nobu_set_web_handler(hostWebViewCommand)
+        yomu_set_web_handler(hostWebViewCommand)
     }
 
     fileprivate func run(_ command: String, _ data: Data) {
@@ -237,7 +237,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
             let worldName = bridge["world"] as? String ?? ""
             let world = HostPageScripts.world(worldName)
             if bridgedWorlds.insert(worldName).inserted {
-                controller.add(self, contentWorld: world, name: "nobuMessage")
+                controller.add(self, contentWorld: world, name: "yomuMessage")
             }
             controller.addUserScript(WKUserScript(
                 source: HostPageScripts.bridge(name: name, rules: bridge["rules"] as? [String] ?? []),
@@ -257,7 +257,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
                     var target = window[name] = window[name] || {};
                     interfaces[name].forEach(function (method) {
                         target[method] = function () {
-                            var answer = window.prompt('nobu-host:' + JSON.stringify({
+                            var answer = window.prompt('yomu-host:' + JSON.stringify({
                                 interface: name, method: method, args: Array.prototype.slice.call(arguments)
                             }));
                             return answer ? JSON.parse(answer) : undefined;
@@ -275,7 +275,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
             ))
         }
         if watching {
-            controller.add(self, name: "nobuRequest")
+            controller.add(self, name: "yomuRequest")
             controller.addUserScript(WKUserScript(source: Self.watchScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
         for script in documentScripts {
@@ -294,7 +294,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
     (function () {
         function report(address, method, headers) {
             try {
-                window.webkit.messageHandlers.nobuRequest.postMessage({
+                window.webkit.messageHandlers.yomuRequest.postMessage({
                     url: new URL(address, document.baseURI).href, method: method || 'GET', headers: headers || {}
                 });
             } catch (e) {}
@@ -315,15 +315,15 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
         var send = XMLHttpRequest.prototype.send;
         var setHeader = XMLHttpRequest.prototype.setRequestHeader;
         XMLHttpRequest.prototype.open = function (method, address) {
-            this.__nobu = { method: method, url: address, headers: {} };
+            this.__yomu = { method: method, url: address, headers: {} };
             return open.apply(this, arguments);
         };
         XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-            if (this.__nobu) this.__nobu.headers[name] = value;
+            if (this.__yomu) this.__yomu.headers[name] = value;
             return setHeader.apply(this, arguments);
         };
         XMLHttpRequest.prototype.send = function () {
-            if (this.__nobu) report(this.__nobu.url, this.__nobu.method, this.__nobu.headers);
+            if (this.__yomu) report(this.__yomu.url, this.__yomu.method, this.__yomu.headers);
             return send.apply(this, arguments);
         };
         try {
@@ -335,7 +335,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
     """
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.name == "nobuMessage" { return receiveBridgeMessage(message) }
+        if message.name == "yomuMessage" { return receiveBridgeMessage(message) }
         guard let body = message.body as? [String: Any], let address = body["url"] as? String else { return }
         reportRequest(address, method: body["method"] as? String ?? "GET", headers: body["headers"] as? [String: String] ?? [:], mainFrame: false)
     }
@@ -453,7 +453,7 @@ private final class HostWebView: NSObject, WKNavigationDelegate, WKUIDelegate, W
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor @Sendable (String?) -> Void
     ) {
-        let marker = "nobu-host:"
+        let marker = "yomu-host:"
         guard prompt.hasPrefix(marker),
               let call = try? JSONSerialization.jsonObject(with: Data(prompt.dropFirst(marker.count).utf8)) as? [String: Any] else {
             return completionHandler(nil)

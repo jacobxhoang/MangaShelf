@@ -4,7 +4,7 @@
 //
 //  A source with a second way to work: the app's own interpreter first, and
 //  when it cannot get a listing, a chapter list or pages out of an extension,
-//  the Nobu host running the same extension on its embedded JVM.
+//  the Yomu host running the same extension on its embedded JVM.
 //
 
 import Foundation

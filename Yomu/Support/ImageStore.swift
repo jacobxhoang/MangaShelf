@@ -127,7 +127,7 @@ final class ImageStore: @unchecked Sendable {
                 return cached
             }
 
-            // Downloaded by the extension itself on the Nobu host, with its headers and cookies.
+            // Downloaded by the extension itself on the Yomu host, with its headers and cookies.
             if let image = await hostedPageImage(
                 sourceID: sourceID,
                 packageName: packageName,
@@ -307,7 +307,7 @@ final class ImageStore: @unchecked Sendable {
                 return image
             }
             do {
-                let downloaded = try await NobuPageImage.file(
+                let downloaded = try await YomuPageImage.file(
                     sourceID: sourceID,
                     packageName: packageName,
                     index: index,

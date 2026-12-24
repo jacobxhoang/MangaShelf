@@ -48,10 +48,10 @@ final class AppStore {
     private(set) var scriptedSources: [ScriptedSource] = []
     private(set) var scriptErrors: [String] = []
 
-    /// Extensions the Nobu host installed (its JVM runs their own code), and the sources they
+    /// Extensions the Yomu host installed (its JVM runs their own code), and the sources they
     /// provide, the way Mihon lists them on Android.
-    private(set) var hostInstalled: [NobuInstalled] = []
-    private(set) var hostSources: [NobuRuntimeSource] = []
+    private(set) var hostInstalled: [YomuInstalled] = []
+    private(set) var hostSources: [YomuRuntimeSource] = []
     private(set) var hostError: String?
 
     private let directory: URL
@@ -100,11 +100,11 @@ final class AppStore {
             await self?.loadPersistedState()
         }
 
-        // Builds that carry the extension runtime start the Nobu host straight away: the VM
+        // Builds that carry the extension runtime start the Yomu host straight away: the VM
         // boots on its own thread while the first screen draws, so the extensions and their
         // sources are ready as soon as the host can answer. The check is the C call itself,
         // so a build without the runtime makes no threads at all.
-        if nobu_jvm_is_bundled() {
+        if yomu_jvm_is_bundled() {
             Task.detached(priority: .userInitiated) {
                 _ = try? await ExtensionRuntime.shared.start()
             }
@@ -121,7 +121,7 @@ final class AppStore {
     private func loadPersistedState() async {
         let stateURL = self.stateURL
         let hostCacheURL = self.hostCacheURL
-        let readsHostCache = nobu_jvm_is_bundled()
+        let readsHostCache = yomu_jvm_is_bundled()
 
         // The state and the host's last lists are read side by side: the shelf needs the
         // state, and the extensions and their sources come from the cache until the VM answers.
@@ -175,10 +175,10 @@ final class AppStore {
         if let hostCache = await hostCacheTask?.value,
            hostInstalled.isEmpty, hostSources.isEmpty {
             hostInstalled = hostCache.installed
-            hostSources = hostCache.sources.map { NobuRuntimeSource(info: $0) }
+            hostSources = hostCache.sources.map { YomuRuntimeSource(info: $0) }
         }
         await extensionStore.loadIfNeeded()
-        if !nobu_jvm_is_bundled() {
+        if !yomu_jvm_is_bundled() {
             warmRuntimeExtensions()
         }
         await downloads.loadIfNeeded()
@@ -230,13 +230,13 @@ final class AppStore {
         }
     }
 
-    // MARK: - The Nobu host
+    // MARK: - The Yomu host
 
     /// What the host last said it installed and offers, kept beside the state so the next
     /// launch shows the extensions and their sources at once while the VM starts.
     private struct HostCache: Codable {
-        var installed: [NobuInstalled] = []
-        var sources: [NobuSourceInfo] = []
+        var installed: [YomuInstalled] = []
+        var sources: [YomuSourceInfo] = []
     }
 
     private nonisolated static func readHostCache(at url: URL) -> HostCache? {
@@ -257,13 +257,13 @@ final class AppStore {
     @ObservationIgnored private var hostRefresh: Task<Void, Never>?
     @ObservationIgnored private var hostRefreshID = 0
 
-    /// Starts the Nobu host (the extensions' own code on the embedded JVM, in
+    /// Starts the Yomu host (the extensions' own code on the embedded JVM, in
     /// ExtensionRuntime/) and reads what it installed and what those extensions provide.
     /// Refreshes run one after another: one asked for while another is running reads the
     /// host after it, so a list changed by an install never flashes the old one back.
     @MainActor
     func refreshHost() async {
-        guard nobu_jvm_is_bundled() else { return }
+        guard yomu_jvm_is_bundled() else { return }
         let previous = hostRefresh
         hostRefreshID += 1
         let id = hostRefreshID
@@ -286,7 +286,7 @@ final class AppStore {
                 "setUserAgent",
                 ["userAgent": extensionStore.userAgent]
             )
-            let installed: NobuList<NobuInstalled> = try await ExtensionRuntime.shared.call("installed")
+            let installed: YomuList<YomuInstalled> = try await ExtensionRuntime.shared.call("installed")
             let previousInstalled = hostInstalled
             let installedItems = installed.items
             hostInstalled = installedItems
@@ -307,7 +307,7 @@ final class AppStore {
             let cachedByPackage = Dictionary(grouping: hostSources, by: \.packageName).mapValues { sources in
                 sources.map(\.info)
             }
-            var byPackage: [String: [NobuSourceInfo]] = [:]
+            var byPackage: [String: [YomuSourceInfo]] = [:]
             var needsLoading: [String] = []
             for package in packages {
                 if let cached = cachedByPackage[package], !cached.isEmpty,
@@ -322,10 +322,10 @@ final class AppStore {
             // in batches of four so other calls still have workers to run on.
             for start in stride(from: 0, to: needsLoading.count, by: 4) {
                 let batch = needsLoading[start..<min(start + 4, needsLoading.count)]
-                await withTaskGroup(of: (String, [NobuSourceInfo]).self) { group in
+                await withTaskGroup(of: (String, [YomuSourceInfo]).self) { group in
                     for package in batch {
                         group.addTask {
-                            let list: NobuList<NobuSourceInfo>? = try? await ExtensionRuntime.shared.call(
+                            let list: YomuList<YomuSourceInfo>? = try? await ExtensionRuntime.shared.call(
                                 "sources",
                                 ["package": package]
                             )
@@ -342,7 +342,7 @@ final class AppStore {
             let changed = installedItems != previousInstalled
                 || hostSources.count != sources.count
                 || zip(hostSources, sources).contains { pair in pair.0.info != pair.1 }
-            hostSources = sources.map { NobuRuntimeSource(info: $0) }
+            hostSources = sources.map { YomuRuntimeSource(info: $0) }
             hostError = nil
             if changed { saveHostCache(HostCache(installed: hostInstalled, sources: sources)) }
         } catch {
@@ -350,9 +350,9 @@ final class AppStore {
         }
     }
 
-    /// Removes an extension the Nobu host installed, with its converted classes.
+    /// Removes an extension the Yomu host installed, with its converted classes.
     @MainActor
-    func removeHostExtension(_ item: NobuInstalled) async {
+    func removeHostExtension(_ item: YomuInstalled) async {
         guard ExtensionRuntime.shared.isBundled else { return }
         let _: Bool? = try? await ExtensionRuntime.shared.call("uninstall", ["package": item.packageName])
         await refreshHost()
@@ -360,7 +360,7 @@ final class AppStore {
 
     /// A repository entry for an installed extension, when a repository offers a newer build.
     /// Its `versionCode` is the one the repository publishes.
-    func update(for item: NobuInstalled) -> (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)? {
+    func update(for item: YomuInstalled) -> (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)? {
         guard let (repository, entry) = extensionRepositories.entry(for: item.packageName) else {
             return nil
         }
@@ -404,10 +404,10 @@ final class AppStore {
 
     /// Installs a repository's newer build of an extension the host already has.
     @MainActor
-    func updateHostExtension(_ item: NobuInstalled) async throws {
+    func updateHostExtension(_ item: YomuInstalled) async throws {
         guard let (repository, entry) = update(for: item) else { return }
 
-        let _: NobuInstalled = try await ExtensionRuntime.shared.call(
+        let _: YomuInstalled = try await ExtensionRuntime.shared.call(
             "install",
             hostInstallParams(for: entry, in: repository)
         )
@@ -422,7 +422,7 @@ final class AppStore {
         return items
     }
 
-    /// Imported extensions that run on this device: the sources the Nobu host runs (the
+    /// Imported extensions that run on this device: the sources the Yomu host runs (the
     /// extensions' own code on the embedded JVM) and, for packages the host doesn't have,
     /// the app's interpreter.
     var runtimeSources: [any MangaSource] {
@@ -430,7 +430,7 @@ final class AppStore {
         let hosted = Set(hostSources.map(\.packageName))
 
         for item in extensionStore.extensions where !hosted.contains(item.packageName) {
-            // The interpreter is a manga runtime: anime extensions run on the Nobu host.
+            // The interpreter is a manga runtime: anime extensions run on the Yomu host.
             guard !item.packageName.contains(".animeextension.") else { continue }
             guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
             items.append(RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item)))
@@ -441,6 +441,11 @@ final class AppStore {
     func source(id: String) -> (any MangaSource)? {
         if let scripted = scriptedSources.first(where: { $0.id == id }) { return scripted }
         if let runtime = runtimeSources.first(where: { $0.id == id }) { return runtime }
+        // Titles saved under an older source id prefix still open: match the host source's own id.
+        if let suffix = id.split(separator: ":").last,
+           let host = hostSources.first(where: { $0.sourceID == String(suffix) }) {
+            return host
+        }
         return nil
     }
 

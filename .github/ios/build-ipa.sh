@@ -1,8 +1,7 @@
 #!/bin/bash
-# Builds an unsigned IPA of Yomu with the Nobu runtime inside: the Java VM's static
+# Builds an unsigned IPA of Yomu with the extension runtime inside: the Java VM's static
 # libraries linked into the app (the xcconfig says which), and Runtime/ copied into the app
 # bundle (java-home.aar, unpacked on first launch, and the extension host's JARs in app/).
-# Based on Nobuyomi's .github/scripts/build_unsigned_ipa.sh (Shojoian/Nobu, MPL-2.0).
 #
 #   .github/ios/build-ipa.sh <output dir>
 #

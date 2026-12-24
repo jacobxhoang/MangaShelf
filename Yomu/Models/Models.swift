@@ -253,7 +253,7 @@ struct PageRef: Identifiable, Hashable {
         case file(URL)
         /// An image served over the network.
         case remote(URL)
-        /// A page an extension downloads itself on the Nobu host: its client, headers, cookies
+        /// A page an extension downloads itself on the Yomu host: its client, headers, cookies
         /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls;
         /// `packageName` lets the host load only that extension's classes when it is asked for.
         case hosted(sourceID: String, packageName: String, index: Int, url: String, imageUrl: String?)

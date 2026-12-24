@@ -1,0 +1,30 @@
+package eu.kanade.tachiyomi.animesource.model
+
+import fi.iki.elonen.NanoHTTPD
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+open class HttpServer : NanoHTTPD(0) {
+    val url: String
+        get() = "http://localhost:$listeningPort"
+
+    fun isRunning(): Boolean {
+        return isRunning
+    }
+
+    @Volatile
+    private var isRunning = false
+
+    override fun start() {
+        try {
+            super.start()
+            isRunning = true
+        } catch (e: Exception) {
+            KotlinLogging.logger {}.debug(e) { "Failed to start http server" }
+        }
+    }
+
+    override fun stop() {
+        super.stop()
+        isRunning = false
+    }
+}

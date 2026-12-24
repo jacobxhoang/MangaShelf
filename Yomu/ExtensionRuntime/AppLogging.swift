@@ -2,7 +2,7 @@
 //  AppLogging.swift
 //  Yomu
 //
-//  The app's logging as Nobuyomi's extension runtime uses it: AppLogger.plugin for
+//  The app's logging as Yomu's extension runtime uses it: AppLogger.plugin for
 //  the log, and AppLogMessage.withoutAddresses for the text of a message.
 //
 

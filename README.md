@@ -49,7 +49,7 @@ images or video streams. The app gives that model three ways to run:
 flowchart LR
     UI["SwiftUI views"] --> Store["AppStore"]
     Store --> Sources["MangaSource"]
-    Sources --> JVM["Nobu runtime · embedded JVM"]
+    Sources --> JVM["Extension runtime · embedded JVM"]
     Sources --> Interp["Dalvik interpreter"]
     Sources --> JS["JavaScriptCore"]
     Sources --> Sites["Manga sites & repositories"]
@@ -59,10 +59,10 @@ flowchart LR
     JS --> Sites
 ```
 
-- **Nobu runtime** — a release build embeds OpenJDK's iOS port and the Nobu extension host
-  (from [Shojoian/Nobu](https://github.com/Shojoian/Nobu), MPL-2.0) so Mihon extensions run
-  their own Kotlin code on device, with Android compatibility stand-ins, cookies, TLS, web views
-  and Cloudflare challenge handling wired through a small Swift/C bridge.
+- **Extension runtime** — a release build embeds OpenJDK's iOS port and the extension host in
+  `ExtensionHost/` so Mihon and Aniyomi extensions run their own Kotlin code on device, with
+  Android compatibility stand-ins, cookies, TLS, web views and Cloudflare challenge handling
+  wired through a small Swift/C bridge.
 - **Dalvik interpreter** — builds without the embedded JVM (including the simulator) run
   extensions in the app's own bytecode interpreter, backed by stand-ins for RxJava 2 and 3,
   OkHttp, jsoup, the Kotlin standard library, java.lang/java.util and the Android surface
@@ -87,10 +87,10 @@ interpreted runtime and can install extensions from repositories and imported pa
 
 ### Build the device IPA
 
-The embedded JVM is built and packaged by the **Nobu runtime** workflow
-(`.github/workflows/nobu-runtime.yml`):
+The embedded JVM is built and packaged by the **Extension runtime** workflow
+(`.github/workflows/extension-runtime.yml`):
 
-1. Open the repository on GitHub and run **Actions → Nobu runtime → Run workflow**.
+1. Open the repository on GitHub and run **Actions → Extension runtime → Run workflow**.
 2. When the run finishes, download the `Yomu-unsigned.ipa` artifact.
 3. Sign and install it with your preferred method (for example TrollStore or your own signing).
 
@@ -103,7 +103,7 @@ The workflow also runs the unit tests on every push to `main`.
 3. Run.
 
 To make the embedded extension host part of a local device build, link the static libraries and
-`Runtime/` folder produced by the workflow; [NOBU-RUNTIME.md](NOBU-RUNTIME.md) describes the
+`Runtime/` folder produced by the workflow; [EXTENSION-RUNTIME.md](EXTENSION-RUNTIME.md) describes the
 pieces.
 
 ---
@@ -118,14 +118,15 @@ MangaShelf/
 │   ├── Store/                     AppStore: library, progress, settings, persistence
 │   ├── Sources/                   Source implementations, extension store, downloads, caches
 │   ├── Models/                    Manga, Chapter, Settings, source and filter models
-│   ├── ExtensionRuntime/          Nobu runtime: JNI bridge, host services, cloudflare, TLS
+│   ├── ExtensionRuntime/          Extension runtime: JNI bridge, host services, cloudflare, TLS
 │   ├── Support/                   Interpreter, image store, package/zip/dex readers, stand-ins
 │   ├── Utils/                     Keychain-backed API key manager
 │   ├── Resources/                 Bundled catalogue and custom resources
 │   └── Assets.xcassets/           App icon and accent color
+├── ExtensionHost/                 Extension host: Kotlin/JVM Gradle project
 ├── YomuTests/                     Unit tests
 ├── YomuUITests/                   UI tests
-└── .github/                       Device build workflow and runtime patches
+└── .github/                       Device build workflow and runtime scripts
 ```
 
 ---
@@ -150,7 +151,7 @@ Everything on the roadmap has been built.
 
 | Document | What it covers |
 | --- | --- |
-| [NOBU-RUNTIME.md](NOBU-RUNTIME.md) | The embedded JVM extension host, how it is built and wired to the app |
+| [EXTENSION-RUNTIME.md](EXTENSION-RUNTIME.md) | The embedded JVM extension host, how it is built and wired to the app |
 | [PERFORMANCE.md](PERFORMANCE.md) | Launch, reader, list and extension performance work and the rules behind it |
 | [MIHON-PARITY.md](MIHON-PARITY.md) | What Yomu matches in Mihon, deliberate gaps and where each feature lives |
 
@@ -158,7 +159,6 @@ Everything on the roadmap has been built.
 
 <div align="center">
 
-Built with SwiftUI for iOS 26. Extension ecosystem by Mihon and Tachiyomi; embedded runtime
-from [Shojoian/Nobu](https://github.com/Shojoian/Nobu) (MPL-2.0).
+Built with SwiftUI for iOS 26. Extension ecosystem by Mihon and Tachiyomi.
 
 </div>

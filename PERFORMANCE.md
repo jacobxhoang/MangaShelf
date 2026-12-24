@@ -20,7 +20,7 @@ The first frame draws at once from the defaults: nothing is read on the launch t
   fetching the index again.
 - **Script sources** (`AppStore.reloadScriptedSources`): the JavaScript context is built on the
   background task that reads the installed sources, not on the launch thread.
-- **The Nobu host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
+- **The extension host** (`ExtensionRuntime`): unpacking `java-home.aar` (first launch of a build),
   creating the VM and reading its sources all run on the runtime's own threads. The VM is
   started straight away when the app opens, beside the first screen and the reading of the
   state, so the host answers as soon as it can. What the host last installed and offered is
@@ -104,7 +104,7 @@ Each page is one image, and for extension sources one call through the host:
   the runtime's workers, manga and anime alike. A refresh asked during another waits for it
   and then reads the host again.
 - **Installs without the index again** (`AppStore.hostInstallParams`, the host patch applied
-  by the Nobu runtime workflow): the app passes the entry's APK and prebuilt JAR addresses,
+  by the extension runtime workflow): the app passes the entry's APK and prebuilt JAR addresses,
   its name and the repository's signing key with the install, so the host no longer downloads
   and parses the whole 1.8 MB repository index on the JVM for every package installed. The
   repository's signing key is read from its repository metadata, JSON or protobuf index and
@@ -118,7 +118,7 @@ Each page is one image, and for extension sources one call through the host:
 The iOS JVM is OpenJDK's Zero interpreter: it generates no machine code (iOS forbids it), so
 these paths cut work on the interpreter rather than expecting a JIT to warm it away.
 
-- **Lazy extension classes** (`AppStore.loadHost`, `NobuRuntimeSource`, `NobuPageImage`,
+- **Lazy extension classes** (`AppStore.loadHost`, `YomuRuntimeSource`, `YomuPageImage`,
   `HostApi.Params.source`): the app sends each request's package name, and on launch keeps the
   cached source list for every installed build that has not changed. The host creates a
   package's source objects only when that source is first used; only a new or updated package
@@ -126,14 +126,14 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
   load (`computeIfAbsent`). Sources no longer class-load all extensions at once on every
   launch. `setUserAgent` sets the flow directly (`NetworkHelper.setUserAgent`) instead of
   forcing the OkHttp client to be built at launch.
-- **JVM options** (`NobuJVM.c`): Serial GC, a 128 MB initial heap, no PerfData, and remote
+- **JVM options** (`YomuJVM.c`): Serial GC, a 128 MB initial heap, no PerfData, and remote
   bytecode verification off (extension JARs come from signed repositories through dex2jar and
   FrameFixer; host JARs are kotlinc output). Verification would otherwise run the Zero verifier
   over every class loaded from a URL class loader.
 - **One JSON encoding** (`HostApi.call`/`dispatch`): every result is encoded straight from its
   DTO to a string (`out.encodeToString(value)`) instead of first building a `JsonElement` tree
   and then encoding that tree. Errors still use the same `ErrorDto` shape.
-- **Images straight to their destination** (`HostApi.image`, `NobuPageImage.file`,
+- **Images straight to their destination** (`HostApi.image`, `YomuPageImage.file`,
   `ImageStore.hostedPageImage`, `DownloadStore.write`): the app passes the cache or download
   path with the page request, so the host writes the image there once. The reader no longer
   reads the host's file just to write an identical copy into its cache; downloads skip the copy

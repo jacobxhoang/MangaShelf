@@ -12,8 +12,8 @@ nonisolated enum HostPageScripts {
         name.isEmpty ? .page : .world(name: name)
     }
 
-    /// `window.<name>` in one world: `postMessage` goes to the app (`nobuMessage`), replies come
-    /// back through `__nobuReceive` as `message` events.
+    /// `window.<name>` in one world: `postMessage` goes to the app (`yomuMessage`), replies come
+    /// back through `__yomuReceive` as `message` events.
     static func bridge(name: String, rules: [String]) -> String {
         bridgeTemplate + "(\(originRules), \(decode), \(json(name)), \(json(rules)));"
     }
@@ -34,7 +34,7 @@ nonisolated enum HostPageScripts {
         """
         (function () {
             var bridge = window[\(json(object))];
-            if (bridge && bridge.__nobuReceive) bridge.__nobuReceive(\(type), \(json(data)));
+            if (bridge && bridge.__yomuReceive) bridge.__yomuReceive(\(type), \(json(data)));
         })();
         void 0;
         """
@@ -125,7 +125,7 @@ nonisolated enum HostPageScripts {
     private static let bridgeTemplate = #"""
     (function (allowed, decode, name, rules) {
         if (!allowed(rules, location.href)) return;
-        var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nobuMessage;
+        var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.yomuMessage;
         if (!handler) return;
         var listeners = [];
         function encode(buffer) {
@@ -152,7 +152,7 @@ nonisolated enum HostPageScripts {
                 if (type === 'message' && index >= 0) listeners.splice(index, 1);
             }
         };
-        Object.defineProperty(bridge, '__nobuReceive', {
+        Object.defineProperty(bridge, '__yomuReceive', {
             value: function (type, data) {
                 var event = new MessageEvent('message', { data: decode(type, data) });
                 listeners.slice().forEach(function (listener) {
@@ -194,15 +194,15 @@ nonisolated enum HostPageScripts {
         var send = XMLHttpRequest.prototype.send;
         var setHeader = XMLHttpRequest.prototype.setRequestHeader;
         XMLHttpRequest.prototype.open = function (method, address) {
-            this.__nobuHeaders = { url: address, names: {} };
+            this.__yomuHeaders = { url: address, names: {} };
             return open.apply(this, arguments);
         };
         XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-            if (this.__nobuHeaders) this.__nobuHeaders.names[String(name).toLowerCase()] = true;
+            if (this.__yomuHeaders) this.__yomuHeaders.names[String(name).toLowerCase()] = true;
             return setHeader.apply(this, arguments);
         };
         XMLHttpRequest.prototype.send = function () {
-            var state = this.__nobuHeaders, request = this;
+            var state = this.__yomuHeaders, request = this;
             if (state) {
                 extra(state.url).forEach(function (header) {
                     if (!state.names[header.name.toLowerCase()]) {

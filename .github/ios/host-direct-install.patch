@@ -1,14 +1,14 @@
---- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
-+++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
+--- a/host/src/main/kotlin/yomu/host/api/HostApi.kt
++++ b/host/src/main/kotlin/yomu/host/api/HostApi.kt
 @@ -56,6 +56,8 @@
- import nobuyomi.host.LoadedSource
- import nobuyomi.host.NativeServices
- import nobuyomi.host.NovelSources
-+import nobuyomi.host.Repo
-+import nobuyomi.host.RepoExtension
- import nobuyomi.host.RepoIndex
- import nobuyomi.host.net.SecureDns
- import nobuyomi.host.web.HostWebViews
+ import yomu.host.LoadedSource
+ import yomu.host.NativeServices
+ import yomu.host.NovelSources
++import yomu.host.Repo
++import yomu.host.RepoExtension
+ import yomu.host.RepoIndex
+ import yomu.host.net.SecureDns
+ import yomu.host.web.HostWebViews
 @@ -146,8 +148,35 @@
              "repo" -> encode(RepoIndex(network.client, json).load(p.string("url")))
              "installed" -> encode(ExtensionRegistry.installed())

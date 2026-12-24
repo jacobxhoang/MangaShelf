@@ -24,8 +24,8 @@ history, backup, categories and migration.
 | Tracking: MyAnimeList and AniList | Sign in from a title page, search and link the entry, see its score and progress, send progress as chapters are read or marked read | `Store/TrackerStore.swift`, `Views/TrackerLinkView.swift` |
 | Migrate a title to another source | Yes; read marks and place come back by chapter number | `Views/MigrateView.swift` |
 | Extensions: install, update, remove | Repositories, updates per extension, update all; the Aniyomi repositories from the EverythingMoe guide are offered by name | `Views/ExtensionsView.swift`, `Views/RepositoryView.swift` |
-| Extension sources themselves | The extension's own Kotlin on an embedded JVM (Nobu host), manga and anime | `Sources/NobuRuntimeSource.swift`, `ExtensionRuntime/` |
-| Anime: catalogues, seasons, episodes, streams | Browse, search and filters; seasons; server and quality picker; AVPlayer playback with headers; watched history | `Sources/NobuRuntimeSource.swift`, `Views/MangaDetailView.swift`, `Views/AnimePlayerView.swift` |
+| Extension sources themselves | The extension's own Kotlin on an embedded JVM (extension host), manga and anime | `Sources/YomuRuntimeSource.swift`, `ExtensionRuntime/` |
+| Anime: catalogues, seasons, episodes, streams | Browse, search and filters; seasons; server and quality picker; AVPlayer playback with headers; watched history | `Sources/YomuRuntimeSource.swift`, `Views/MangaDetailView.swift`, `Views/AnimePlayerView.swift` |
 
 ## Deliberate gaps
 
@@ -43,7 +43,7 @@ history, backup, categories and migration.
 ## Notes for the next pass
 
 - The Dalvik interpreter in `Support/` is still the fallback for builds without the runtime
-  (the simulator) and for packages the host does not have. `NOBU-RUNTIME.md` says what
+  (the simulator) and for packages the host does not have. `EXTENSION-RUNTIME.md` says what
   replacing it means.
 - Everything above is built against the simulator; the host path, Cloudflare checks and the
   reader's page downloads only prove themselves on a device with the runtime linked.

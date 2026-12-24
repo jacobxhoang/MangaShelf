@@ -426,9 +426,9 @@ private struct ExtensionRow: View {
     }
 }
 
-/// An extension the Nobu host installed: its own code runs on the embedded JVM.
+/// An extension the Yomu host installed: its own code runs on the embedded JVM.
 private struct HostExtensionRow: View {
-    let item: NobuInstalled
+    let item: YomuInstalled
     var iconURL: URL?
     var update: (repository: ExtensionRepositories.Repository, entry: RepositoryExtension)?
     var isUpdating: Bool

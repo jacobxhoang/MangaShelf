@@ -19,7 +19,7 @@ struct MangaModelTests {
         status: Manga.Status = .unknown
     ) -> Manga {
         Manga(
-            sourceID: "nobu:1",
+            sourceID: "yomu:1",
             url: "/manga/one",
             title: "One",
             author: author,
@@ -96,7 +96,7 @@ struct MangaModelTests {
 struct UpdateRuleTests {
     private func chapter(_ number: Double, daysAgo: Double = 0) -> Chapter {
         Chapter(
-            mangaID: "nobu:1|/manga/one",
+            mangaID: "yomu:1|/manga/one",
             url: "/chapter/\(number)",
             name: "Chapter \(Int(number))",
             number: number,
@@ -191,7 +191,7 @@ struct SettingsDecodingTests {
 
     @Test func aLibraryEntryFromAnOlderFileLoads() throws {
         let json = """
-        {"manga":{"sourceID":"nobu:1","url":"/manga/one","title":"One","author":"Aiko",
+        {"manga":{"sourceID":"yomu:1","url":"/manga/one","title":"One","author":"Aiko",
         "artist":"","summary":"","genres":["Romance"],"status":"ongoing","coverSeed":7},
         "dateAdded":0}
         """.data(using: .utf8)!
@@ -389,7 +389,7 @@ struct ChapterNumberTests {
 
     @Test func theNumberTextShowsFractionsAndDashes() {
         var chapter = Chapter(
-            mangaID: "nobu:1|/manga/one",
+            mangaID: "yomu:1|/manga/one",
             url: "/chapter/1",
             name: "Page 392.5",
             number: 392.5,
@@ -435,7 +435,7 @@ struct SourceTextTests {
 struct ReaderChapterListTests {
     private func chapter(_ number: Double, name: String? = nil, daysAgo: Double = 0) -> Chapter {
         Chapter(
-            mangaID: "nobu:1|/manga/one",
+            mangaID: "yomu:1|/manga/one",
             url: "/chapter/\(number)-\(daysAgo)",
             name: name ?? "Chapter \(number)",
             number: number,
@@ -471,7 +471,7 @@ struct ReaderChapterListTests {
 struct BackupShapeTests {
     @Test func aBackupKeepsEverythingItSaysItDoes() throws {
         let manga = Manga(
-            sourceID: "nobu:1",
+            sourceID: "yomu:1",
             url: "/manga/one",
             title: "One",
             author: "Aiko",
@@ -632,7 +632,7 @@ struct TrackerTests {
 struct PageCacheTests {
     @Test func aPageInHandIsFoundWithoutWaiting() async {
         let manga = Manga(
-            sourceID: "nobu:1",
+            sourceID: "yomu:1",
             url: "/manga/one",
             title: "One",
             author: "",
@@ -689,7 +689,7 @@ struct AnimeExtensionTests {
         ]
         """
 
-        let list = try JSONDecoder().decode(NobuList<VideoHoster>.self, from: Data(json.utf8))
+        let list = try JSONDecoder().decode(YomuList<VideoHoster>.self, from: Data(json.utf8))
         #expect(list.items.count == 2)
 
         let server = try #require(list.items.first)
@@ -712,12 +712,12 @@ struct AnimeExtensionTests {
         let entryJSON = """
         {"url":"/anime/one","title":"One","genres":[],"status":0,"initialized":false}
         """
-        let entry = try JSONDecoder().decode(NobuEntry.self, from: Data(entryJSON.utf8))
+        let entry = try JSONDecoder().decode(YomuEntry.self, from: Data(entryJSON.utf8))
         #expect(entry.hasSeasons == nil)
         #expect(entry.seasonNumber == nil)
 
         let chapterJSON = """
-        {"mangaID":"nobu:1|/one","url":"/chapter/1","name":"Chapter 1","number":1,"dateUpload":700000000}
+        {"mangaID":"yomu:1|/one","url":"/chapter/1","name":"Chapter 1","number":1,"dateUpload":700000000}
         """
         let chapter = try JSONDecoder().decode(Chapter.self, from: Data(chapterJSON.utf8))
         #expect(chapter.summary == nil)
@@ -922,7 +922,7 @@ struct StatisticsTests {
     }
 
     @Test func aReadChapterNamesItsTitle() {
-        #expect(StatisticsView.mangaID(of: "nobu:1|/chapter/one") == "nobu:1")
+        #expect(StatisticsView.mangaID(of: "yomu:1|/chapter/one") == "yomu:1")
         #expect(StatisticsView.mangaID(of: "one") == nil)
         #expect(StatisticsView.mangaID(of: "|/chapter") == nil)
     }
