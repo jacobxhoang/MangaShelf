@@ -26,7 +26,7 @@ struct HostSelfTestLoadingView: View {
             VStack(spacing: Space.tight) {
                 Text("Tachidoku")
                     .font(.title2.weight(.semibold))
-                Text("Running the host self-test")
+                Text("Starting the extension host")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -38,7 +38,7 @@ struct HostSelfTestLoadingView: View {
         .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Tachidoku is starting")
-        .accessibilityValue("Running the host self-test")
+        .accessibilityValue("Starting the extension host")
     }
 }
 

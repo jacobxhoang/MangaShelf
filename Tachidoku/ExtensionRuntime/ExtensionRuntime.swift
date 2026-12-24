@@ -101,11 +101,10 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
         }
     }
 
-    /// Waits for the host's self-test — started as the host boots — to finish. Its answer is
-    /// kept for the runtime screen; the app only shows its startup loading screen until this
-    /// returns.
-    func runStartupSelfTest() async {
-        _ = try? await call("selfTest", as: HostSelfTestAnswer.self, priority: true)
+    /// Waits for the host to answer at all. The first screen stays behind its loading screen
+    /// only until this returns: the host's environment and self-test start beside it.
+    func waitUntilReady() async {
+        _ = try? await call("ready", as: HostReadyAnswer.self, priority: true)
     }
 
     /// Calls a host method (see HostApi in the extension host) and decodes its JSON result.
@@ -201,9 +200,9 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
         let ok: Bool
     }
 
-    /// The host self-test's answer; the startup gate only needs to know it arrived.
-    private nonisolated struct HostSelfTestAnswer: Decodable {
-        let javaScript: String?
+    /// The host's answer to the ready call: only that it answered matters here.
+    private nonisolated struct HostReadyAnswer: Decodable {
+        let ok: Bool
     }
 
     private nonisolated struct HostError: Decodable {

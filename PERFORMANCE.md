@@ -141,6 +141,14 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
 - **Network concurrency** (`NetworkHelper` patch): the shared OkHttp dispatcher allows 16 calls
   per host instead of five, matching the app's eight extension workers, and the BASIC HTTP
   logging interceptor is off. It formatted every request and response on the interpreter.
+- **Fast host start** (`HostRuntime.start`/`awaitReady`, `HostApi.dispatch`, `AppStore.init`):
+  the host answers as soon as the VM and its data directory are up — TLS, Koin, the emulated
+  Application, the main looper and web views are built on a thread of its own, and every call
+  that needs them waits there. The first screen waits only for a `ready` answer, not for the
+  environment or the self-test; the installed list and the self-test follow beside it.
+  `loadHost` reads `host-cache.json` before asking the host so unchanged packages keep their
+  cached sources instead of being class-loaded again at launch, and a stored self-test answer
+  is read as plain text without loading the JSON library.
 - **Fast host self-test** (`HostApi.selfTestFor`, `HostApi.warmUpSelfTest`, `RuntimeHomeView`,
   `ExtensionRuntime.call(priority:)`): the host runs the checks once at startup, on a thread of
   its own, and keeps the answer in memory and in `selftest.json` for the same host build, so

@@ -70,12 +70,14 @@ fun main(args: Array<String>) {
         // tlsTest urls=<url,url>: fetches through NativeTls, with the JDK standing in for the app's TLS.
         NativeServices.tlsForTests = yomu.host.net.JavaTlsBackend()
         HostRuntime.start(dataDir)
+        HostRuntime.awaitReady()
         val urls = params["urls"]?.content?.split(',')?.map { it.trim() } ?: usage()
         resultOut.println(yomu.host.net.JavaTlsBackend.check(urls))
         exitProcess(0)
     }
 
     HostRuntime.start(dataDir)
+    HostRuntime.awaitReady()
 
     if (method == "sweep") {
         // sweep repos=<url,url> [langs=en,all] [limit=N] [threads=8] [timeout=180] [out=sweep.jsonl]

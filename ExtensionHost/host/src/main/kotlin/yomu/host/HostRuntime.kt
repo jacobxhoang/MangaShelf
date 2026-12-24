@@ -17,6 +17,7 @@ import xyz.nulldev.androidcompat.AndroidCompatInitializer
 import xyz.nulldev.androidcompat.androidCompatModule
 import xyz.nulldev.ts.config.configManagerModule
 import java.io.File
+import java.util.concurrent.CountDownLatch
 
 /**
  * Boots the emulated Android environment extensions expect: an Application, SharedPreferences
@@ -25,10 +26,19 @@ import java.io.File
  *
  * Mirrors the extension-related part of Suwayomi-Server's ServerSetup, without the web server,
  * database, tray icon or FlareSolverr.
+ *
+ * [start] does only what a host call needs to answer at all — the data directory and the
+ * extension registry — and builds the Android environment (TLS, Koin, the Application, the main
+ * looper, web views) on a thread of its own. [awaitReady] waits for it; calls that need it wait
+ * there, while the startup gate and its self-test go straight through.
  */
 object HostRuntime {
     @Volatile
     private var started = false
+
+    @Volatile
+    private var prepareError: Throwable? = null
+    private val ready = CountDownLatch(1)
 
     lateinit var dataDir: File
         private set
@@ -36,11 +46,35 @@ object HostRuntime {
     @Synchronized
     fun start(dataDir: File) {
         if (started) return
+        started = true
         this.dataDir = dataDir.absoluteFile.also { it.mkdirs() }
 
         // AndroidCompat stores the emulated app's files (prefs, cache) under this root.
         System.setProperty("suwayomi.tachidesk.config.server.rootDir", this.dataDir.path)
         System.setProperty("http.agent", USER_AGENT)
+        ExtensionRegistry.init(File(this.dataDir, "extensions"))
+
+        Thread({
+            try {
+                prepare()
+            } catch (t: Throwable) {
+                prepareError = t
+            } finally {
+                ready.countDown()
+            }
+        }, "host-prepare").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /** Waits for the Android environment to be up, throwing what stopped it. */
+    fun awaitReady() {
+        if (ready.count != 0L) ready.await()
+        prepareError?.let { throw IllegalStateException("The extension host couldn't start: ${it.message ?: it}", it) }
+    }
+
+    private fun prepare() {
         // On iOS, TLS goes through the app's networking, which sites behind Cloudflare accept.
         yomu.host.net.NativeTls.install()
         // Android's crypto provider accepts "PKCS7Padding"; the JDK's own only says "PKCS5Padding".
@@ -61,9 +95,6 @@ object HostRuntime {
         AndroidCompat().startApp(app)
         startMainLooper()
         yomu.host.web.HostWebViews.install()
-
-        ExtensionRegistry.init(File(this.dataDir, "extensions"))
-        started = true
     }
 
     /**
@@ -73,16 +104,16 @@ object HostRuntime {
      */
     @Suppress("DEPRECATION")
     private fun startMainLooper() {
-        val ready = java.util.concurrent.CountDownLatch(1)
+        val looperReady = CountDownLatch(1)
         Thread({
             android.os.Looper.prepareMainLooper()
-            ready.countDown()
+            looperReady.countDown()
             android.os.Looper.loop()
         }, "Android main looper").apply {
             isDaemon = true
             start()
         }
-        ready.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        looperReady.await(5, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)

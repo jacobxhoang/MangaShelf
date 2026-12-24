@@ -77,7 +77,7 @@ import uy.kohesive.injekt.api.get
  * The host's whole surface, as JSON in and JSON out. The CLI calls it directly; the iOS app will
  * call [call] through JNI (one function, so the native bridge stays tiny).
  *
- * Methods: repo, installed, install, uninstall, sources, popular, latest, search, details,
+ * Methods: ready, repo, installed, install, uninstall, sources, popular, latest, search, details,
  * chapters, pages, image, cover, text, episodes, seasons, videos, hoster, webUrl, filters,
  * preferences, setPreference, userAgent, setUserAgent, cookies, setCookies, clearCookies, setDns,
  * setNativeTls, certificates, webViewEvent, selfTest.
@@ -87,9 +87,11 @@ object HostApi {
     private val json by lazy { Injekt.get<Json>() }
 
     /** Writes results. Every field is written, defaults included, so the app's decoders find them. */
-    private val out = Json {
-        encodeDefaults = true
-        explicitNulls = false
+    private val out by lazy {
+        Json {
+            encodeDefaults = true
+            explicitNulls = false
+        }
     }
     private val network by lazy { Injekt.get<eu.kanade.tachiyomi.network.NetworkHelper>() }
 
@@ -97,7 +99,12 @@ object HostApi {
     fun call(method: String, params: String): String {
         var p: Params? = null
         return try {
-            val parsed = Params(if (params.isBlank()) JsonObject(emptyMap()) else json.decodeFromString<JsonObject>(params))
+            val parsed = Params(
+                when {
+                    params.isBlank() || params == "{}" -> JsonObject(emptyMap())
+                    else -> out.decodeFromString<JsonObject>(params)
+                },
+            )
             p = parsed
             runBlocking { dispatch(method, parsed) }
         } catch (e: Throwable) {
@@ -142,8 +149,12 @@ object HostApi {
         return (top + cause).joinToString("\n")
     }
 
-    private suspend fun dispatch(method: String, p: Params): String =
-        when (method) {
+    private suspend fun dispatch(method: String, p: Params): String {
+        // These two answer before the Android environment is up: the app's startup asks for them
+        // first, and its self-test runs beside the environment's start.
+        if (method != "selfTest" && method != "ready") HostRuntime.awaitReady()
+        return when (method) {
+            "ready" -> """{"ok":true}"""
             "repo" -> encode(RepoIndex(network.client, json).load(p.string("url")))
             "installed" -> encode(ExtensionRegistry.installed())
             "install" -> {
@@ -264,6 +275,7 @@ object HostApi {
             "selfTest" -> selfTestFor(p)
             else -> error("Unknown method '$method'.")
         }
+    }
 
     private inline fun <reified T> encode(value: T): String = out.encodeToString(value)
 
@@ -669,7 +681,11 @@ object HostApi {
      */
     fun warmUpSelfTest() {
         Thread({
-            runCatching { selfTestFor(refresh = false) }
+            runCatching {
+                // The environment extensions run in is built first: its calls arrive first.
+                HostRuntime.awaitReady()
+                selfTestFor(refresh = false)
+            }
         }, "self-test-warmup").apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
@@ -868,25 +884,38 @@ object HostApi {
 
     private fun storedSelfTestFile() = File(HostRuntime.dataDir, "selftest.json")
 
-    /** The kept answer for this host build, from an earlier call or an earlier launch. */
+    /**
+     * The kept answer for this host build, from an earlier call or an earlier launch. Read as
+     * plain text: the startup gate asks for it before the JSON library has to be loaded.
+     */
     private fun readStoredSelfTest(): String? = runCatching {
         val file = storedSelfTestFile()
         if (!file.isFile || file.length() == 0L) return@runCatching null
-        val root = out.parseToJsonElement(file.readText()) as? JsonObject ?: return@runCatching null
-        if (root["fingerprint"]?.jsonPrimitive?.content != hostFingerprint) return@runCatching null
-        (root["result"] as? JsonObject)?.toString()
+        val text = file.readText()
+        val fingerprintKey = "\"fingerprint\":\""
+        val fingerprintAt = text.indexOf(fingerprintKey)
+        if (fingerprintAt < 0) return@runCatching null
+        val fingerprintStart = fingerprintAt + fingerprintKey.length
+        val fingerprintEnd = text.indexOf('"', fingerprintStart)
+        if (fingerprintEnd < 0 || text.substring(fingerprintStart, fingerprintEnd) != hostFingerprint) {
+            return@runCatching null
+        }
+        val resultKey = "\"result\":"
+        val resultAt = text.indexOf(resultKey, fingerprintEnd)
+        if (resultAt < 0) return@runCatching null
+        val resultStart = resultAt + resultKey.length
+        val end = text.lastIndexOf('}')
+        if (end <= resultStart) return@runCatching null
+        text.substring(resultStart, end)
     }.getOrNull()
 
     private fun storeSelfTest(result: String) {
         runCatching {
             val file = storedSelfTestFile()
             val temp = File(HostRuntime.dataDir, "selftest.json.tmp")
-            temp.writeText(
-                buildJsonObject {
-                    put("fingerprint", hostFingerprint)
-                    put("result", out.parseToJsonElement(result))
-                }.toString(),
-            )
+            // Written as text around the result so reading it back needs no parse; the app reads
+            // the same file as {"fingerprint", "result"}.
+            temp.writeText("{\"fingerprint\":\"$hostFingerprint\",\"result\":$result}")
             try {
                 java.nio.file.Files.move(
                     temp.toPath(),

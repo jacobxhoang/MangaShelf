@@ -103,7 +103,7 @@ final class AppStore {
             await self?.loadPersistedState()
         }
 
-        // Builds that carry the extension runtime start the Yomu host straight away: the VM
+        // Builds that carry the extension runtime start the Tachidoku host straight away: the VM
         // boots on its own thread while the first screen draws, so the extensions and their
         // sources are ready as soon as the host can answer. The check is the C call itself,
         // so a build without the runtime makes no threads at all.
@@ -112,14 +112,11 @@ final class AppStore {
             Task.detached(priority: .userInitiated) {
                 _ = try? await ExtensionRuntime.shared.start()
             }
-            // The host starts its self-test as it boots: the first screen waits for that answer
-            // before it is shown, so the app opens with the host checked and ready.
+            // The first screen waits only until the host answers: its environment, its self-test
+            // and the reading of what it installed all run beside the app.
             Task { @MainActor [weak self] in
-                await ExtensionRuntime.shared.runStartupSelfTest()
+                await ExtensionRuntime.shared.waitUntilReady()
                 self?.isStartingHostRuntime = false
-            }
-            Task { @MainActor [weak self] in
-                await self?.refreshHost()
             }
         }
     }
@@ -186,6 +183,13 @@ final class AppStore {
            hostInstalled.isEmpty, hostSources.isEmpty {
             hostInstalled = hostCache.installed
             hostSources = hostCache.sources.map { YomuRuntimeSource(info: $0) }
+        }
+        if yomu_jvm_is_bundled() {
+            // Read the host once the cached lists are in place, so unchanged packages keep their
+            // cached sources instead of being class-loaded again on every launch.
+            Task { @MainActor [weak self] in
+                await self?.refreshHost()
+            }
         }
         await extensionStore.loadIfNeeded()
         if !yomu_jvm_is_bundled() {
