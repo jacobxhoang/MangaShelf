@@ -213,10 +213,11 @@ struct AnimePlayerView: View {
                 loadFailure(errorMessage)
             }
 
-            if playback.isWaiting, selectedStream != nil, playback.error == nil {
+            if selectedStream != nil, playback.error == nil, (!playback.isReady || playback.isWaiting) {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
+                    .allowsHitTesting(false)
             }
 
             VStack(spacing: 0) {
