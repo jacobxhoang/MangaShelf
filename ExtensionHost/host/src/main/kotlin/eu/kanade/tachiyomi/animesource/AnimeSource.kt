@@ -116,6 +116,49 @@ interface AnimeSource {
      */
     suspend fun getRelatedAnimeList(anime: SAnime): List<AnimeRelation> = emptyList()
 
+    /** Anikku's related-anime helpers, kept so extensions compiled against its lib link. */
+    val supportsRelatedAnimes: Boolean
+        get() = false
+
+    val disableRelatedAnimesBySearch: Boolean
+        get() = false
+
+    val disableRelatedAnimes: Boolean
+        get() = false
+
+    suspend fun fetchRelatedAnimeList(anime: SAnime): List<SAnime> = throw UnsupportedOperationException()
+
+    suspend fun getRelatedAnimeList(
+        anime: SAnime,
+        exceptionHandler: (Throwable) -> Unit,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+        val list = runCatching { fetchRelatedAnimeList(anime) }.getOrElse {
+            exceptionHandler(it)
+            emptyList()
+        }
+        pushResults("" to list, true)
+    }
+
+    suspend fun getRelatedAnimeListByExtension(
+        anime: SAnime,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+        pushResults("" to fetchRelatedAnimeList(anime), true)
+    }
+
+    suspend fun getRelatedAnimeListBySearch(
+        anime: SAnime,
+        pushResults: suspend (relatedAnime: Pair<String, List<SAnime>>, completed: Boolean) -> Unit,
+    ) {
+        pushResults("" to emptyList<SAnime>(), true)
+    }
+
+    fun String.stripKeywordForRelatedAnimes(): List<String> =
+        split(' ', ',', ';', '/', '|', '(', ')', '[', ']', '【', '】')
+            .map { it.trim() }
+            .filter { it.length > 1 }
+
     /**
      * Get the list of hoster for an episode. The first hoster in the list should
      * be the preferred hoster.

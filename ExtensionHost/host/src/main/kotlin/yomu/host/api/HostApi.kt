@@ -382,7 +382,7 @@ object HostApi {
 
     private fun parseMemo(memo: String): JsonObject = json.decodeFromString(JsonObject.serializer(), memo)
 
-    private fun JsonObject.asMemo(): String? = takeIf { it.isNotEmpty() }?.toString()
+    private fun JsonObject?.asMemo(): String? = this?.takeIf { it.isNotEmpty() }?.toString()
 
     private fun anime(url: String, title: String, memo: String? = null, seasons: Boolean = false) = SAnime.create().also {
         it.url = url
@@ -1506,7 +1506,7 @@ object HostApi {
         genres = genre.splitGenres(),
         status = status,
         initialized = initialized,
-        memo = memo.asMemo(),
+        memo = runCatching { memo }.getOrNull().asMemo(),
         hasSeasons = fetch_type == FetchType.Seasons,
         seasonNumber = season_number.takeIf { it >= 0 },
     )
@@ -1515,7 +1515,10 @@ object HostApi {
 
     private fun SChapter.toDto() = ItemDto(url, name, chapter_number, date_upload, scanlator, memo = memo.asMemo())
 
-    private fun SEpisode.toDto() = ItemDto(url, name, episode_number, date_upload, scanlator, summary, preview_url, fillermark, memo = memo.asMemo())
+    private fun SEpisode.toDto() = ItemDto(
+        url, name, episode_number, date_upload, scanlator, summary, preview_url, fillermark,
+        memo = runCatching { memo }.getOrNull().asMemo(),
+    )
 
     private fun Video.toDto(sourceHeaders: Headers?) = VideoDto(
         url = videoUrl,

@@ -23,6 +23,13 @@ interface AnimeCatalogueSource : AnimeSource {
      */
     override val supportsLatest: Boolean
 
+    /** Anikku's related-anime settings (kept for extensions built against its lib). */
+    override val disableRelatedAnimesBySearch: Boolean
+        get() = false
+
+    override val disableRelatedAnimes: Boolean
+        get() = false
+
     /**
      * Get a page with a list of anime.
      *

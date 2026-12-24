@@ -92,6 +92,17 @@ abstract class AnimeHttpSource : AnimeCatalogueSource {
      */
     open fun createHttpServer(): HttpServer? = server
 
+    /** Whether this source serves videos through a local proxy (AniSource/Anikku). */
+    open fun servesStreams(): Boolean = false
+
+    /** Anikku's related-anime request hooks, overridden by its AniSource base. */
+    override val supportsRelatedAnimes: Boolean
+        get() = true
+
+    protected open fun relatedAnimeListRequest(anime: SAnime): Request = GET(baseUrl + anime.url, headers)
+
+    protected open fun relatedAnimeListParse(response: Response): List<SAnime> = throw UnsupportedOperationException()
+
     /**
      * Generates a unique ID for the source based on the provided [name], [lang] and
      * [versionId]. It will use the first 16 characters (64 bits) of the MD5 of the string
