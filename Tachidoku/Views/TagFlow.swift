@@ -92,12 +92,12 @@ struct TagChip: View {
     private var label: some View {
         Text(title)
             .font(.caption.weight(.medium))
-            .foregroundStyle(Palette.accent)
+            .foregroundStyle(.tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Palette.accent.opacity(0.10), in: Capsule())
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
             .overlay {
-                Capsule().strokeBorder(Palette.accent.opacity(0.25), lineWidth: 0.6)
+                Capsule().strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5)
             }
     }
 }

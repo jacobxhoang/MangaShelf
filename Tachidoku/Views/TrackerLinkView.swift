@@ -41,7 +41,6 @@ struct TrackerLinkView: View {
                     searchView
                 }
             }
-            .background(ScreenBackground())
             .navigationTitle(service.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -67,18 +66,19 @@ struct TrackerLinkView: View {
     // MARK: - Sign in
 
     private var signInView: some View {
-        ScrollView {
-            EmptyStateView(
-                icon: service.symbol,
-                title: "Link \(service.title)",
-                message: "Sign in to \(service.title) to find this title there and keep its progress in step as you \(media == .anime ? "watch" : "read").",
-                actionTitle: "Sign in with \(service.title)",
-                action: isWorking ? nil : { Task { await signIn() } }
-            )
-            .padding(.top, 60)
+        ContentUnavailableView {
+            Label("Link \(service.title)", systemImage: service.symbol)
+        } description: {
+            Text("Sign in to \(service.title) to find this title there and keep its progress in step as you \(media == .anime ? "watch" : "read").")
+        } actions: {
+            Button {
+                Task { await signIn() }
+            } label: {
+                Text("Sign in with \(service.title)")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isWorking)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(isWorking ? 0.65 : 1)
     }
 
     // MARK: - Search and link
@@ -88,22 +88,17 @@ struct TrackerLinkView: View {
             if isSearching && results.isEmpty {
                 HStack(spacing: Space.snug) {
                     ProgressView()
-                        .tint(Palette.accent)
                     Text("Searching \(service.title)…")
                         .font(.footnote)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                 }
-                .paperRow()
             } else if results.isEmpty && hasSearched {
-                Section {
-                    EmptyStateView(
-                        icon: "magnifyingglass",
-                        title: "No titles found",
-                        message: "Try another spelling of the title."
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                ContentUnavailableView {
+                    Label("No titles found", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Try another spelling of the title.")
                 }
+                .listRowSeparator(.hidden)
             }
 
             ForEach(results) { result in
@@ -112,19 +107,16 @@ struct TrackerLinkView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(result.title)
-                            .font(.system(size: 15, weight: .semibold, design: .serif))
-                            .foregroundStyle(Palette.ink)
+                            .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
                         if let subtitle = result.subtitle {
                             Text(subtitle)
                                 .font(.caption)
-                                .foregroundStyle(Palette.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.vertical, 2)
                 }
                 .disabled(isWorking)
-                .paperRow()
             }
 
             Section {
@@ -133,11 +125,8 @@ struct TrackerLinkView: View {
                 } label: {
                     Label("Sign out of \(service.title)", systemImage: "rectangle.portrait.and.arrow.right")
                 }
-                .paperRow()
             }
         }
-        .listStyle(.insetGrouped)
-        .paperListBackground()
         .searchable(
             text: $query,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -152,13 +141,8 @@ struct TrackerLinkView: View {
         .overlay {
             if isWorking {
                 ProgressView()
-                    .tint(Palette.accent)
                     .padding(20)
-                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Palette.hairline, lineWidth: 0.8)
-                    }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
     }
@@ -208,8 +192,6 @@ struct TrackerLinkView: View {
                 }
             }
         }
-        .paperListBackground()
-        .tint(Palette.accent)
     }
 
     // MARK: - Actions

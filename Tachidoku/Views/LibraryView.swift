@@ -114,15 +114,14 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                EditorialSegmentedControl(
-                    segments: [
-                        EditorialSegment(value: LibrarySection.shelf, title: "Library", icon: "books.vertical"),
-                        EditorialSegment(value: LibrarySection.updates, title: updatesLabel, icon: "bell"),
-                    ],
-                    selection: $section
-                )
+                Picker("Section", selection: $section) {
+                    Text("Library").tag(LibrarySection.shelf)
+                    Text(updatesLabel).tag(LibrarySection.updates)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, Space.edge)
-                .padding(.top, Space.tight)
+                .padding(.top, Space.snug)
 
                 if section == .shelf {
                     if !store.library.isEmpty || !store.categories.isEmpty {
@@ -136,7 +135,6 @@ struct LibraryView: View {
                     updates
                 }
             }
-            .background(ScreenBackground())
             .navigationTitle(isSelecting ? "\(selection.count) selected" : "Library")
             .searchable(text: $query, prompt: "Search library")
             .toolbar {
@@ -185,7 +183,6 @@ struct LibraryView: View {
                         } label: {
                             if store.isCheckingUpdates {
                                 ProgressView()
-                                    .tint(Palette.accent)
                             } else {
                                 Label("Check for new chapters", systemImage: "arrow.triangle.2.circlepath")
                             }
@@ -348,16 +345,12 @@ struct LibraryView: View {
         } else if entries.isEmpty {
             filteredEmptyState
         } else if store.settings.libraryDisplay == .list {
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(entries) { entry in
-                        libraryRow(entry)
-                    }
+            List {
+                ForEach(entries) { entry in
+                    libraryRow(entry)
                 }
-                .padding(.horizontal, Space.edge)
-                .padding(.top, Space.tight)
-                .padding(.bottom, Space.section)
             }
+            .listStyle(.plain)
         } else {
             MangaGrid {
                 ForEach(entries) { entry in
@@ -433,70 +426,55 @@ struct LibraryView: View {
 
     /// A filter or a search that leaves nothing: say which, and offer the way back.
     private var filteredEmptyState: some View {
-        let hasSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let filter = store.settings.libraryFilter
-        let title: String
-        let message: String
-        if let selectedCategory,
-           let category = store.categories.first(where: { $0.id == selectedCategory }) {
-            title = "This category is empty"
-            message = "No title is filed under “\(category.name)” with this filter. Pick titles and file them from the Categories action."
-        } else if filter == .all {
-            title = "Nothing matches"
-            message = "No title matches that search."
-        } else {
-            title = "Nothing here"
-            message = "No title matches \(filter.title.lowercased())."
-        }
-
-        var primaryTitle: String?
-        var primaryAction: (() -> Void)?
-        var secondaryTitle: String?
-        var secondaryAction: (() -> Void)?
-        if filter == .all {
-            if hasSearch {
-                primaryTitle = "Clear search"
-                primaryAction = { query = "" }
-            }
-        } else {
-            primaryTitle = "Show all titles"
-            primaryAction = {
-                store.settings.libraryFilter = .all
-                store.save()
-            }
-            if hasSearch {
-                secondaryTitle = "Clear search"
-                secondaryAction = { query = "" }
-            }
-        }
-
-        return ScrollView {
-            EmptyStateView(
-                icon: "line.3.horizontal.decrease.circle",
-                title: title,
-                message: message,
-                actionTitle: primaryTitle,
-                action: primaryAction,
-                secondaryTitle: secondaryTitle,
-                secondaryAction: secondaryAction
+        ContentUnavailableView {
+            Label(
+                store.settings.libraryFilter == .all
+                    ? (selectedCategory == nil ? "Nothing matches" : "This category is empty")
+                    : "Nothing here",
+                systemImage: "line.3.horizontal.decrease.circle"
             )
-            .padding(.top, 54)
+        } description: {
+            if let selectedCategory,
+               let category = store.categories.first(where: { $0.id == selectedCategory }) {
+                Text("No title is filed under “\(category.name)” with this filter. Pick titles and file them from the Categories action.")
+            } else if store.settings.libraryFilter == .all {
+                Text("No title matches that search.")
+            } else {
+                Text("No title matches \(store.settings.libraryFilter.title.lowercased()).")
+            }
+        } actions: {
+            let hasSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if store.settings.libraryFilter == .all {
+                if hasSearch {
+                    Button("Clear search") { query = "" }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else {
+                Button("Show all titles") {
+                    store.settings.libraryFilter = .all
+                    store.save()
+                }
+                .buttonStyle(.borderedProminent)
+
+                if hasSearch {
+                    Button("Clear search") { query = "" }
+                        .buttonStyle(.bordered)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyState: some View {
-        ScrollView {
-            EmptyStateView(
-                icon: "books.vertical",
-                title: "Your library is empty",
-                message: "Add titles from Browse and they will gather here, with your place in every one kept.",
-                actionTitle: "Browse sources",
-                action: { store.selectedTab = .browse }
-            )
-            .padding(.top, 54)
+        ContentUnavailableView {
+            Label("Your library is empty", systemImage: "books.vertical")
+        } description: {
+            Text("Add titles from Browse.")
+        } actions: {
+            Button("Browse sources") {
+                store.selectedTab = .browse
+            }
+            .buttonStyle(.borderedProminent)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Updates
@@ -506,118 +484,79 @@ struct LibraryView: View {
         if store.isCheckingUpdates && store.newChapterCount == 0 {
             VStack(spacing: Space.snug) {
                 ProgressView()
-                    .tint(Palette.accent)
                 Text("Checking \(store.updateProgress) of \(store.updateTotal)")
                     .font(.footnote)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if allUpdatedEntries.isEmpty {
-            ScrollView {
-                EmptyStateView(
-                    icon: "checkmark.circle",
-                    title: "No new chapters",
-                    message: lastCheckText,
-                    actionTitle: "Check now",
-                    action: { Task { await store.checkForUpdates() } }
-                )
-                .padding(.top, 54)
+            ContentUnavailableView {
+                Label("No new chapters", systemImage: "checkmark.circle")
+            } description: {
+                Text(lastCheckText)
+            } actions: {
+                Button("Check now") {
+                    Task { await store.checkForUpdates() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isCheckingUpdates)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if updatedEntries.isEmpty {
-            ScrollView {
-                EmptyStateView(
-                    icon: "magnifyingglass",
-                    title: "Nothing matches",
-                    message: "No new chapter matches that search.",
-                    actionTitle: "Clear search",
-                    action: { query = "" }
-                )
-                .padding(.top, 54)
+            ContentUnavailableView {
+                Label("Nothing matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("No new chapter matches that search.")
+            } actions: {
+                Button("Clear search") { query = "" }
+                    .buttonStyle(.borderedProminent)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if store.isCheckingUpdates {
-                        Panel(padding: 12) {
-                            HStack(spacing: Space.snug) {
-                                ProgressView()
-                                    .tint(Palette.accent)
-                                Text("Checking \(store.updateProgress) of \(store.updateTotal)")
-                                    .font(.footnote)
-                                    .foregroundStyle(Palette.muted)
-                            }
-                        }
-                    }
-
-                    ForEach(updatedEntries) { entry in
-                        let newChapters = store.newChapters(for: entry.manga)
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 10) {
-                                MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
-                                    .frame(width: 30)
-
-                                Text(entry.manga.title)
-                                    .font(TypeScale.cardTitle)
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 0)
-
-                                Text("\(newChapters.count)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(Palette.accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Palette.accent.opacity(0.12), in: Capsule())
-                            }
-
-                            Panel(padding: 0, radius: 18) {
-                                VStack(spacing: 0) {
-                                    ForEach(Array(newChapters.enumerated()), id: \.element.id) { index, chapter in
-                                        Button {
-                                            open(chapter, in: entry.manga)
-                                        } label: {
-                                            updateRow(chapter, manga: entry.manga)
-                                                .padding(.horizontal, 14)
-                                        }
-                                        .buttonStyle(PressedButtonStyle())
-
-                                        if index < newChapters.count - 1 {
-                                            RowDivider(inset: 14)
-                                        }
-                                    }
-                                }
-                            }
+            List {
+                if store.isCheckingUpdates {
+                    Section {
+                        HStack(spacing: Space.snug) {
+                            ProgressView()
+                            Text("Checking \(store.updateProgress) of \(store.updateTotal)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .padding(.horizontal, Space.edge)
-                .padding(.top, Space.snug)
-                .padding(.bottom, Space.section)
+
+                ForEach(updatedEntries) { entry in
+                    Section {
+                        ForEach(store.newChapters(for: entry.manga)) { chapter in
+                            Button {
+                                open(chapter, in: entry.manga)
+                            } label: {
+                                updateRow(chapter, manga: entry.manga)
+                            }
+                            .buttonStyle(PressedButtonStyle())
+                        }
+                    } header: {
+                        Text(entry.manga.title)
+                    }
+                }
             }
+            .listStyle(.insetGrouped)
         }
     }
 
     private func updateRow(_ chapter: Chapter, manga: Manga) -> some View {
         HStack(spacing: Space.snug) {
-            Circle()
-                .fill(Palette.amber)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
+            MangaCover(manga: manga, source: store.source(id: manga.sourceID))
+                .frame(width: 36)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(chapter.name)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(chapter.dateUpload.formatted(date: .abbreviated, time: .omitted))
                     .font(.caption2)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 0)
@@ -625,13 +564,11 @@ struct LibraryView: View {
             if let scanlator = chapter.scanlator, !scanlator.isEmpty {
                 Text(scanlator)
                     .font(.caption2)
-                    .foregroundStyle(Palette.subtle)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-
-            RowChevron()
         }
-        .padding(.vertical, 11)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(chapter.name), \(manga.title)")
@@ -687,9 +624,9 @@ private struct LibraryCell: View {
             if entry.pinned == true {
                 Image(systemName: "pin.fill")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Palette.onAmber)
+                    .foregroundStyle(.white)
                     .padding(5)
-                    .background(Palette.amber, in: Circle())
+                    .background(.black.opacity(0.55), in: Circle())
                     .padding(6)
                     .accessibilityHidden(true)
             }
@@ -699,7 +636,7 @@ private struct LibraryCell: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(Palette.onAmber, Palette.amber)
+                    .foregroundStyle(.white, Color.accentColor)
                     .padding(6)
                     .accessibilityLabel("Selected")
             }
@@ -739,20 +676,20 @@ private struct LibraryListCell: View {
     @State private var cachedChapters: [Chapter] = []
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.snug) {
             MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
-                .frame(width: 42)
+                .frame(width: 40)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.manga.title)
-                    .font(.system(size: 15, weight: .semibold, design: .serif))
-                    .foregroundStyle(Palette.ink)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(countsLine)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -762,7 +699,7 @@ private struct LibraryListCell: View {
             if entry.pinned == true {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(Palette.accent)
+                    .foregroundStyle(.tint)
                     .accessibilityHidden(true)
             }
 
@@ -770,18 +707,11 @@ private struct LibraryListCell: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(Palette.onAmber, Palette.amber)
+                    .foregroundStyle(.white, Color.accentColor)
                     .accessibilityLabel("Selected")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(isSelected ? Palette.amber : Palette.hairline, lineWidth: isSelected ? 1.5 : 0.8)
-        }
-        .shadow(color: Color.black.opacity(0.05), radius: 8, x: 0, y: 3)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
         .task(id: "\(entry.manga.id)|\(entry.chapterCount ?? -1)|\(entry.unreadCount ?? -1)") {
             if let cached = await store.chaptersCache.entry(for: entry.manga.id), !cached.chapters.isEmpty {

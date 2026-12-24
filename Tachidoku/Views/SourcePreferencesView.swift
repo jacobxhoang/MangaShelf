@@ -28,39 +28,29 @@ struct SourcePreferencesView: View {
         NavigationStack {
             Group {
                 if isLoading && preferences.isEmpty {
-                    VStack(spacing: 14) {
-                        ProgressView()
-                            .tint(Palette.accent)
-                        Text("Loading settings…")
-                            .font(.footnote)
-                            .foregroundStyle(Palette.muted)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView("Loading settings…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let loadError, preferences.isEmpty {
-                    ScrollView {
-                        EmptyStateView(
-                            icon: "exclamationmark.triangle",
-                            title: "Settings could not be loaded",
-                            message: loadError,
-                            actionTitle: "Try again",
-                            action: { Task { await load() } }
-                        )
-                        .padding(.top, 60)
+                    ContentUnavailableView {
+                        Label("Settings could not be loaded", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Try again") {
+                            Task { await load() }
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 } else if preferences.isEmpty {
-                    ScrollView {
-                        EmptyStateView(
-                            icon: "slider.horizontal.3",
-                            title: "No settings",
-                            message: "This source has no settings."
-                        )
-                        .padding(.top, 60)
+                    ContentUnavailableView {
+                        Label("No settings", systemImage: "slider.horizontal.3")
+                    } description: {
+                        Text("This source has no settings.")
                     }
                 } else {
                     form
                 }
             }
-            .background(ScreenBackground())
             .navigationTitle("Source settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -104,8 +94,6 @@ struct SourcePreferencesView: View {
                 }
             }
         }
-        .paperListBackground()
-        .tint(Palette.accent)
     }
 
     @ViewBuilder

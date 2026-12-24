@@ -13,24 +13,29 @@ struct HostSelfTestLoadingView: View {
 
     var body: some View {
         VStack(spacing: Space.section) {
-            SealMark(size: 86)
+            Image(systemName: "cpu")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 88, height: 88)
+                .background(
+                    Color.accentColor.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                )
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
 
             VStack(spacing: Space.tight) {
                 Text("Tachidoku")
-                    .font(TypeScale.display)
-                    .foregroundStyle(Palette.ink)
+                    .font(.title2.weight(.semibold))
                 Text("Starting the extension host")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Palette.muted)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
 
             ProgressView()
                 .controlSize(.regular)
-                .tint(Palette.accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ScreenBackground())
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Tachidoku is starting")
         .accessibilityValue("Starting the extension host")

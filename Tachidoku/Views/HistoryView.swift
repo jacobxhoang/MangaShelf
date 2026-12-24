@@ -19,20 +19,15 @@ struct HistoryView: View {
     var body: some View {
         Group {
             if store.history.isEmpty {
-                ScrollView {
-                    EmptyStateView(
-                        icon: "clock.arrow.circlepath",
-                        title: "Nothing read yet",
-                        message: "Every chapter or episode you open lands here, with where you stopped."
-                    )
-                    .padding(.top, 60)
+                ContentUnavailableView {
+                    Label("Nothing read yet", systemImage: "clock.arrow.circlepath")
+                } description: {
+                    Text("Every chapter or episode you open lands here, with where you stopped.")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 list
             }
         }
-        .background(ScreenBackground())
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(showsLargeTitle ? .large : .inline)
         .toolbar {
@@ -67,100 +62,54 @@ struct HistoryView: View {
 
     private var list: some View {
         List {
-            ForEach(days) { day in
-                Section {
-                    ForEach(day.entries) { entry in
-                        Button {
-                            reading = HistoryReading(manga: entry.manga, chapter: entry.chapter)
-                        } label: {
-                            row(entry)
-                        }
-                        .buttonStyle(PressedButtonStyle())
-                        .listRowBackground(Palette.surface)
-                        .listRowSeparatorTint(Palette.hairline)
-                        .swipeActions(edge: .trailing) {
-                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                store.removeFromHistory(entry)
-                            }
-                        }
+            ForEach(store.history) { entry in
+                Button {
+                    reading = HistoryReading(manga: entry.manga, chapter: entry.chapter)
+                } label: {
+                    row(entry)
+                }
+                .buttonStyle(PressedButtonStyle())
+                .swipeActions(edge: .trailing) {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        store.removeFromHistory(entry)
                     }
-                } header: {
-                    Text(dayTitle(day.day))
-                        .font(TypeScale.eyebrow)
-                        .tracking(1.2)
-                        .foregroundStyle(Palette.muted)
-                        .textCase(nil)
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .paperListBackground()
-    }
-
-    private struct HistoryDay: Identifiable {
-        let day: Date
-        let entries: [HistoryEntry]
-
-        var id: Date { day }
-    }
-
-    private var days: [HistoryDay] {
-        let calendar = Calendar.current
-        let grouped = Dictionary(grouping: store.history) { calendar.startOfDay(for: $0.date) }
-        return grouped.keys
-            .sorted(by: >)
-            .map { day in
-                HistoryDay(
-                    day: day,
-                    entries: (grouped[day] ?? []).sorted { $0.date > $1.date }
-                )
-            }
-    }
-
-    private func dayTitle(_ day: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+        .listStyle(.plain)
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
         let isAnime = store.source(id: entry.manga.sourceID)?.kind == .anime
-        let time = entry.date.formatted(date: .omitted, time: .shortened)
+        let date = entry.date.formatted(date: .abbreviated, time: .shortened)
         let detail = isAnime
-            ? "Watched · \(time)"
-            : "Page \(entry.page + 1) of \(entry.total) · \(time)"
+            ? "Watched · \(date)"
+            : "Page \(entry.page + 1) of \(entry.total) · \(date)"
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: Space.snug) {
             MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
-                .frame(width: 46)
+                .frame(width: 44)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.chapter.name)
-                    .font(.system(size: 15, weight: .semibold, design: .serif))
-                    .foregroundStyle(Palette.ink)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .multilineTextAlignment(.leading)
 
                 Text(entry.manga.title)
                     .font(.caption)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
                 Text(detail)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Palette.subtle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 0)
-
-            Image(systemName: isAnime ? "play.circle.fill" : "book.circle.fill")
-                .font(.title3)
-                .foregroundStyle(Palette.accent.opacity(0.85))
-                .accessibilityHidden(true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(entry.chapter.name), \(entry.manga.title), \(detail)")

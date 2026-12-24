@@ -39,13 +39,12 @@ struct CategoryBar: View {
                     onManage()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Palette.accent)
-                        .frame(width: 34, height: 34)
-                        .background(Palette.surface, in: Circle())
-                        .overlay {
-                            Circle().strokeBorder(Palette.hairline, lineWidth: 0.8)
-                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        // The capsule stays small; the whole 44-point height takes the tap.
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -64,24 +63,20 @@ struct CategoryBar: View {
                 Text(title)
                 Text("\(count)")
                     .monospacedDigit()
-                    .foregroundStyle(isSelected ? Palette.onAmber.opacity(0.65) : Palette.muted)
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.7) : Color.secondary)
             }
-            .font(.caption.weight(.semibold))
+            .font(.caption.weight(.medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background {
                 if isSelected {
-                    Capsule().fill(Palette.amber)
+                    Capsule().fill(Color.accentColor)
                 } else {
-                    Capsule().fill(Palette.surface)
+                    Capsule().fill(Color.secondary.opacity(0.12))
                 }
             }
-            .overlay {
-                if !isSelected {
-                    Capsule().strokeBorder(Palette.hairline, lineWidth: 0.8)
-                }
-            }
-            .foregroundStyle(isSelected ? Palette.onAmber : Palette.ink)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            // The capsule stays small; the whole 44-point height takes the tap.
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -133,7 +128,7 @@ struct CategoriesView: View {
                 if store.categories.isEmpty {
                     Text("No categories yet.")
                         .font(.footnote)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.categories) { category in
                         Button {
@@ -147,10 +142,10 @@ struct CategoriesView: View {
                                 Text("\(counts[category.id] ?? 0)")
                                     .font(.caption)
                                     .monospacedDigit()
-                                    .foregroundStyle(Palette.muted)
+                                    .foregroundStyle(.secondary)
                                 Image(systemName: "pencil")
                                     .font(.caption)
-                                    .foregroundStyle(Palette.subtle)
+                                    .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -170,8 +165,6 @@ struct CategoriesView: View {
                 Text("Tap a category to rename it. Deleting one leaves its titles in the library.")
             }
         }
-        .paperListBackground()
-        .tint(Palette.accent)
         .navigationTitle("Categories")
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -249,14 +242,14 @@ struct CategoryPickerView: View {
                     Section {
                         Text("Titles already in a category stay in it. The ones picked here are added.")
                             .font(.footnote)
-                            .foregroundStyle(Palette.muted)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
                 if store.categories.isEmpty {
                     Text("No categories yet. Make one below.")
                         .font(.footnote)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.categories) { category in
                         Button {
@@ -288,8 +281,6 @@ struct CategoryPickerView: View {
                     Text("A title goes in a category as soon as it is added.")
                 }
             }
-            .paperListBackground()
-            .tint(Palette.accent)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

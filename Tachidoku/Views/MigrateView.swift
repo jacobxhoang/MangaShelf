@@ -45,7 +45,7 @@ struct MigrateView: View {
                     Section("Migrate") {
                         Text("There is no other source to move this title to yet. Install an extension first.")
                             .font(.footnote)
-                            .foregroundStyle(Palette.muted)
+                            .foregroundStyle(.secondary)
                     }
                 } else {
                     Section {
@@ -69,10 +69,7 @@ struct MigrateView: View {
                             HStack {
                                 Text("Search")
                                 Spacer()
-                                if isLoading {
-                                    ProgressView()
-                                        .tint(Palette.accent)
-                                }
+                                if isLoading { ProgressView() }
                             }
                         }
                         .disabled(isLoading || selectedSource == nil)
@@ -86,7 +83,7 @@ struct MigrateView: View {
                         Section {
                             Text(errorMessage)
                                 .font(.footnote)
-                                .foregroundStyle(Palette.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
 
@@ -102,13 +99,13 @@ struct MigrateView: View {
 
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(candidate.title)
-                                                .font(.system(size: 15, weight: .semibold, design: .serif))
-                                                .foregroundStyle(Palette.ink)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.primary)
                                                 .lineLimit(2)
                                             if !candidate.author.isEmpty {
                                                 Text(candidate.author)
                                                     .font(.caption2)
-                                                    .foregroundStyle(Palette.muted)
+                                                    .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
                                         }
@@ -121,8 +118,6 @@ struct MigrateView: View {
                     }
                 }
             }
-            .paperListBackground()
-            .tint(Palette.accent)
             .navigationTitle("Migrate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

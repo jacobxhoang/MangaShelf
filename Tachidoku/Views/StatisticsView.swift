@@ -35,32 +35,55 @@ struct StatisticsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                timeCard
-                libraryCard
+        List {
+            Section("Reading") {
+                LabeledContent("Today", value: ReadingTime.formatted(time.today))
+                LabeledContent("This week", value: ReadingTime.formatted(time.thisWeek))
+                LabeledContent("All time", value: ReadingTime.formatted(time.allTime))
+                LabeledContent("Days read", value: "\(time.daysRead)")
+            }
 
-                if !mostRead.isEmpty {
-                    mostReadCard
-                }
+            Section("Library") {
+                LabeledContent("Titles in library", value: "\(store.library.count)")
+                LabeledContent("Titles read", value: "\(titlesRead)")
+                LabeledContent("Chapters read", value: "\(store.readChapters.count)")
+            }
 
-                if store.library.isEmpty && store.readChapters.isEmpty {
-                    Panel(padding: 4) {
-                        EmptyStateView(
-                            icon: "chart.bar",
-                            title: "Nothing read yet",
-                            message: "Add a title to the library and read a chapter, and what was read adds up here."
-                        )
+            if !mostRead.isEmpty {
+                Section("Most read") {
+                    ForEach(mostRead.prefix(10), id: \.manga.id) { item in
+                        NavigationLink {
+                            MangaDetailView(manga: item.manga)
+                        } label: {
+                            LabeledContent {
+                                Text("\(item.chapters)")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.manga.title)
+                                        .lineLimit(1)
+                                    Text(variableCount(item.chapters))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
             }
-            .padding(.horizontal, Space.edge)
-            .padding(.top, Space.tight)
-            .padding(.bottom, Space.section)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+
+            if store.library.isEmpty && store.readChapters.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label("Nothing read yet", systemImage: "chart.bar")
+                    } description: {
+                        Text("Add a title to the library and read a chapter, and what was read adds up here.")
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
         }
-        .background(ScreenBackground())
         .navigationTitle("Statistics")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -70,97 +93,6 @@ struct StatisticsView: View {
                 } label: {
                     Label("Year in Reading", systemImage: "trophy")
                 }
-            }
-        }
-    }
-
-    private var timeCard: some View {
-        Panel(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow("Reading time")
-                    Text(ReadingTime.formatted(time.allTime))
-                        .font(.system(size: 40, weight: .bold, design: .serif))
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                    Text("All time")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                }
-
-                HStack(spacing: 10) {
-                    StatTile(value: ReadingTime.formatted(time.today), label: "Today")
-                    StatTile(value: ReadingTime.formatted(time.thisWeek), label: "This week")
-                    StatTile(value: "\(time.daysRead)", label: "Days read")
-                }
-            }
-        }
-    }
-
-    private var libraryCard: some View {
-        Panel(padding: 18) {
-            VStack(alignment: .leading, spacing: 12) {
-                Eyebrow("Library")
-                HStack(spacing: 10) {
-                    StatTile(value: "\(store.library.count)", label: "Titles in library")
-                    StatTile(value: "\(titlesRead)", label: "Titles read")
-                    StatTile(value: "\(store.readChapters.count)", label: "Chapters read")
-                }
-            }
-        }
-    }
-
-    private var mostReadCard: some View {
-        Panel(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionTitle("Most read")
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
-
-                ForEach(Array(mostRead.prefix(10).enumerated()), id: \.element.manga.id) { index, item in
-                    NavigationLink {
-                        MangaDetailView(manga: item.manga)
-                    } label: {
-                        HStack(spacing: 12) {
-                            MangaCover(manga: item.manga, source: store.source(id: item.manga.sourceID))
-                                .frame(width: 42)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.manga.title)
-                                    .font(.system(size: 15, weight: .semibold, design: .serif))
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
-                                    .multilineTextAlignment(.leading)
-                                Text(variableCount(item.chapters))
-                                    .font(.caption)
-                                    .foregroundStyle(Palette.muted)
-                            }
-
-                            Spacer(minLength: 8)
-
-                            Text("\(item.chapters)")
-                                .font(.caption.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(Palette.accent)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Palette.accent.opacity(0.12), in: Capsule())
-
-                            RowChevron()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressedButtonStyle())
-
-                    if index < min(mostRead.count, 10) - 1 {
-                        RowDivider(inset: 70)
-                    }
-                }
-                .padding(.bottom, 6)
             }
         }
     }

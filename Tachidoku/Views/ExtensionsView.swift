@@ -35,29 +35,15 @@ struct ExtensionsView: View {
         NavigationLink {
             RepositoryView(repository: repository)
         } label: {
-            HStack(spacing: 12) {
-                IconBadge(systemName: repository.isBuiltIn ? "shippingbox" : "tray.full", size: 36)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(repository.title)
-                        .font(.system(size: 15.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                    Text("\(store.extensionRepositories.extensions(for: repository).count) available\(repository.isBuiltIn ? " · built in" : "")")
-                        .font(.caption)
-                        .foregroundStyle(Palette.muted)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(repository.title)
+                    .font(.body)
+                    .lineLimit(1)
+                Text("\(store.extensionRepositories.extensions(for: repository).count) available\(repository.isBuiltIn ? " · built in" : "")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 3)
         }
-        .paperRow()
-    }
-
-    private func listHeader(_ title: String) -> some View {
-        Text(title)
-            .font(TypeScale.eyebrow)
-            .tracking(1.2)
-            .foregroundStyle(Palette.muted)
-            .textCase(nil)
     }
 
     private var suggestedURLs: Set<String> {
@@ -88,15 +74,13 @@ struct ExtensionsView: View {
                 }
         } else {
             HStack(spacing: 12) {
-                IconBadge(systemName: "play.rectangle", size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(suggestion.name)
-                        .font(.system(size: 15.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(Palette.ink)
+                        .font(.body)
                         .lineLimit(1)
                     Text(suggestion.note)
                         .font(.caption)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
 
@@ -105,20 +89,18 @@ struct ExtensionsView: View {
                 if addingRepository == suggestion.urlString {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Palette.accent)
                         .frame(width: 22)
                 } else {
                     Button("Add") {
                         addSuggested(suggestion)
                     }
-                    .buttonStyle(PillButtonStyle(filled: true))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .accessibilityLabel("Add \(suggestion.name)")
                 }
             }
-            .padding(.vertical, 3)
-            .paperRow()
         }
     }
 
@@ -146,13 +128,10 @@ struct ExtensionsView: View {
                 Button("Add repository…") {
                     isAddingRepository = true
                 }
-                .foregroundStyle(Palette.accent)
-                .paperRow()
             } header: {
-                listHeader("Repositories")
+                Text("Repositories")
             } footer: {
                 Text("The Keiyoushi repository is built in, so its catalogue is there on first launch. Add another Mihon or Aniyomi extension repository by the address of its index.")
-                    .foregroundStyle(Palette.subtle)
             }
 
             Section {
@@ -160,10 +139,9 @@ struct ExtensionsView: View {
                     aniyomiRepositoryRow(suggestion)
                 }
             } header: {
-                listHeader("Aniyomi repositories")
+                Text("Aniyomi repositories")
             } footer: {
                 Text("Extension repositories for Aniyomi anime extensions. Add one to browse and install its extensions; their sources appear under Anime sources in Browse.")
-                    .foregroundStyle(Palette.subtle)
             }
 
             if ExtensionRuntime.shared.isBundled {
@@ -171,7 +149,7 @@ struct ExtensionsView: View {
                     if store.hostInstalled.isEmpty {
                         Text(store.hostError ?? "Nothing installed yet. Get an extension from a repository above.")
                             .font(.footnote)
-                            .foregroundStyle(Palette.muted)
+                            .foregroundStyle(.secondary)
                     } else {
                         ForEach(store.hostInstalled) { item in
                             HostExtensionRow(
@@ -190,7 +168,6 @@ struct ExtensionsView: View {
                                     updatingPackage = nil
                                 }
                             }
-                            .paperRow()
                             .contextMenu {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
                                     Task { await store.removeHostExtension(item) }
@@ -205,21 +182,19 @@ struct ExtensionsView: View {
                     }
                 } header: {
                     HStack {
-                        listHeader("Installed extensions")
+                        Text("Installed extensions")
                         Spacer()
                         if store.extensionUpdateCount > 0 {
                             Button("Update all") {
                                 updateAll()
                             }
-                            .buttonStyle(PillButtonStyle(filled: true))
+                            .font(.caption.weight(.semibold))
                             .disabled(updatingPackage != nil)
                             .accessibilityLabel("Update all extensions")
-                            .textCase(nil)
                         }
                     }
                 } footer: {
                     Text("Each extension’s own Kotlin code runs on the Java runtime embedded in the app, with the Android libraries it expects — the way Mihon runs it on Android. Getting an extension from a repository downloads it, checks its signature and converts it for the runtime.")
-                        .foregroundStyle(Palette.subtle)
                 }
             }
 
@@ -235,7 +210,6 @@ struct ExtensionsView: View {
                         )
                     }
                     .buttonStyle(PressedButtonStyle())
-                    .paperRow()
                     .contextMenu {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             store.extensionStore.remove(item)
@@ -248,10 +222,9 @@ struct ExtensionsView: View {
                     }
                 }
             } header: {
-                listHeader("Imported packages")
+                Text("Imported packages")
             } footer: {
                 Text("The app reads a package’s manifest, icon and declared sources. Its own code runs on the extension runtime inside the app: the embedded Java runtime when this build carries it, and the app’s interpreter otherwise.")
-                    .foregroundStyle(Palette.subtle)
             }
 
             if !ExtensionRuntime.shared.isBundled {
@@ -259,14 +232,12 @@ struct ExtensionsView: View {
                     LabeledContent("Runtime", value: "On device")
                     Text("The interpreter runs an extension’s own code on this device: it builds requests with OkHttp’s classes, makes them with URLSession, reads the HTML with jsoup’s selectors and decodes JSON with kotlinx.serialization’s shapes. A source’s popular list, search, details, chapters and pages all come from it.")
                         .font(.footnote)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                 } header: {
-                    listHeader("What is missing")
+                    Text("What is missing")
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .paperListBackground()
         .task {
             // The built-in catalogue is read in the background at launch: wait for it first,
             // then refresh the repositories, which is what says whether an extension has an update.
@@ -413,7 +384,7 @@ private struct ExtensionRow: View {
     let size: String
 
     var body: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: 14) {
             Group {
                 if let icon {
                     Image(uiImage: icon)
@@ -422,30 +393,25 @@ private struct ExtensionRow: View {
                 } else {
                     Image(systemName: "shippingbox")
                         .font(.title3)
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(.tint)
                 }
             }
-            .frame(width: 40, height: 40)
-            .background(Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Palette.hairline, lineWidth: 0.7)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .frame(width: 38, height: 38)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.displayName)
-                    .font(.system(size: 15.5, weight: .semibold, design: .serif))
-                    .foregroundStyle(Palette.ink)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
 
                 Text("\(item.versionName.isEmpty ? "no version" : item.versionName) · \(size)")
                     .font(.caption)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
 
                 Text(item.sourceClasses.count == 1 ? "1 source" : "\(item.sourceClasses.count) sources")
                     .font(.caption2)
-                    .foregroundStyle(Palette.subtle)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
@@ -453,10 +419,10 @@ private struct ExtensionRow: View {
             if !item.hasDex {
                 Text("No code")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Palette.warning)
+                    .foregroundStyle(.orange)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 }
@@ -470,22 +436,21 @@ private struct HostExtensionRow: View {
     var onUpdate: () -> Void
 
     var body: some View {
-        HStack(spacing: 13) {
-            ExtensionIcon(url: iconURL, size: 40)
+        HStack(spacing: 14) {
+            ExtensionIcon(url: iconURL)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
-                    .font(.system(size: 15.5, weight: .semibold, design: .serif))
-                    .foregroundStyle(Palette.ink)
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
 
                 Text("\(item.versionName.isEmpty ? "no version" : item.versionName) · \(item.kind == .anime ? "Anime" : "Manga")")
                     .font(.caption)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(.secondary)
 
                 Text(item.sourceClassNames.count == 1 ? "1 source" : "\(item.sourceClassNames.count) sources")
                     .font(.caption2)
-                    .foregroundStyle(Palette.subtle)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
@@ -493,19 +458,19 @@ private struct HostExtensionRow: View {
             if isUpdating {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(Palette.accent)
             } else if let update {
                 Button("Update") {
                     onUpdate()
                 }
-                .buttonStyle(PillButtonStyle(filled: true))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 // The button stays small; the whole 44-point height takes the tap.
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .accessibilityLabel("Update \(item.name) to \(update.entry.version)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 }
@@ -531,7 +496,7 @@ private struct ExtensionDetailView: View {
                 Section("Declared sources") {
                     if item.sourceClasses.isEmpty {
                         Text("The manifest declares no source classes.")
-                            .foregroundStyle(Palette.muted)
+                            .foregroundStyle(.secondary)
                     } else {
                         ForEach(item.sourceClasses, id: \.self) { name in
                             Text(name)
@@ -543,7 +508,7 @@ private struct ExtensionDetailView: View {
 
                 Section("Status") {
                     Label("Bytecode runtime on device", systemImage: "cpu")
-                        .foregroundStyle(Palette.positive)
+                        .foregroundStyle(.green)
                     NavigationLink {
                         RuntimeView(item: item)
                     } label: {
@@ -553,11 +518,9 @@ private struct ExtensionDetailView: View {
                          ? "This extension’s own code runs on the Java runtime embedded in the app, with the Android libraries it expects. Its sources appear in Browse."
                          : "This build has no embedded Java runtime, so the extension’s own code runs in the app’s interpreter, with stand-ins for the OkHttp, jsoup and kotlinx.serialization calls it makes.")
                         .font(.footnote)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .paperListBackground()
-            .tint(Palette.accent)
             .navigationTitle(item.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

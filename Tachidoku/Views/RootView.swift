@@ -45,8 +45,6 @@ struct RootView: View {
                     .zIndex(1)
             }
         }
-        .tint(Palette.accent)
-        .background(ScreenBackground())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: store.isStartingHostRuntime)
         .onChange(of: store.settings) {
             store.save()

@@ -26,11 +26,8 @@ struct SourceFilterSheet: View {
                 Section {
                 } footer: {
                     Text("The filters \(sourceName) offers. They are sent back with the search, the way Mihon sends them.")
-                        .foregroundStyle(Palette.subtle)
                 }
             }
-            .paperListBackground()
-            .tint(Palette.accent)
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -73,9 +70,8 @@ private struct FilterRow: View {
         switch filter.type {
         case "header":
             Text(filter.name)
-                .font(TypeScale.eyebrow)
-                .tracking(1.2)
-                .foregroundStyle(Palette.muted)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
                 .textCase(nil)
 
         case "separator":
