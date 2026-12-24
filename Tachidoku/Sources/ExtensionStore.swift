@@ -49,6 +49,9 @@ final class ExtensionStore {
 
     private(set) var extensions: [InstalledExtension] = []
     private(set) var lastError: String?
+    /// Bumped whenever the installed list changes, so the app store rebuilds its source lookup
+    /// only when there is something new to put in it.
+    private(set) var revision = 0
 
     private let root: URL
     private let metadataURL: URL
@@ -89,6 +92,7 @@ final class ExtensionStore {
         let known = Set(extensions.map(\.packageName))
         extensions = loaded.filter { !known.contains($0.packageName) } + extensions
         extensions.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        revision += 1
     }
 
     /// The package file for an extension, for reading its icon or size.
@@ -108,6 +112,23 @@ final class ExtensionStore {
         guard let data = iconData(for: `extension`), let image = UIImage(data: data) else { return nil }
         iconCache.setObject(image, forKey: key)
         return image
+    }
+
+    /// The icon read and decoded on a thread of its own, so a list of imported packages never
+    /// reads PNGs on the main thread while it scrolls.
+    func iconImageAsync(for `extension`: InstalledExtension) async -> UIImage? {
+        let key = `extension`.packageName as NSString
+        if let cached = iconCache.object(forKey: key) { return cached }
+        let url = iconURL(for: `extension`)
+        let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            let image = UIImage(data: data)
+            return image?.preparingForDisplay() ?? image
+        }.value
+        if let loaded {
+            iconCache.setObject(loaded, forKey: key)
+        }
+        return loaded
     }
 
     private func iconURL(for `extension`: InstalledExtension) -> URL {
@@ -154,6 +175,7 @@ final class ExtensionStore {
         lastError = nil
         iconCache.removeObject(forKey: installed.packageName as NSString)
         sizeCache[installed.packageName] = nil
+        revision += 1
 
         save()
 
@@ -198,6 +220,7 @@ final class ExtensionStore {
         extensions.removeAll { $0.packageName == `extension`.packageName }
         iconCache.removeObject(forKey: `extension`.packageName as NSString)
         sizeCache[`extension`.packageName] = nil
+        revision += 1
         save()
     }
 
@@ -209,6 +232,7 @@ final class ExtensionStore {
         extensions.removeAll()
         iconCache.removeAllObjects()
         sizeCache.removeAll()
+        revision += 1
         save()
     }
 

@@ -13,7 +13,7 @@ import Foundation
 /// its database; here it is a small file per title in the app's folder, trimmed to the
 /// most recently updated ones, with the current entries also in memory.
 final class ChapterCache: @unchecked Sendable {
-    struct Entry: Codable {
+    struct Entry: Codable, Equatable {
         var chapters: [Chapter] = []
         var details: Manga?
         var updated: Date?
@@ -71,14 +71,22 @@ final class ChapterCache: @unchecked Sendable {
     /// only details leaves the other as it was kept.
     func update(mangaID: String, chapters: [Chapter]? = nil, details: Manga? = nil, seasons: [Manga]? = nil) {
         lock.lock()
-        var entry = entries[mangaID] ?? Entry()
+        let previous = entries[mangaID]
+        var entry = previous ?? Entry()
         if let chapters { entry.chapters = chapters }
         if let details { entry.details = details }
         if let seasons { entry.seasons = seasons }
         entry.updated = Date()
         entries[mangaID] = entry
         checked.insert(mangaID)
+        // A title opened again usually answers with the same list and record it had: keep the
+        // fresh timestamp in memory, but do not encode and write the same file all over again.
+        let unchanged = previous != nil
+            && previous?.chapters == entry.chapters
+            && previous?.details == entry.details
+            && previous?.seasons == entry.seasons
         lock.unlock()
+        guard !unchanged else { return }
 
         let url = fileURL(for: mangaID)
         let snapshot = entry
@@ -100,7 +108,7 @@ final class ChapterCache: @unchecked Sendable {
     }
 
     private static func read(at url: URL) -> Entry? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let entry = try? JSONDecoder().decode(Entry.self, from: data)
         else { return nil }
         return entry

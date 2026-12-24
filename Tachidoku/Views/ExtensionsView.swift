@@ -205,7 +205,6 @@ struct ExtensionsView: View {
                     } label: {
                         ExtensionRow(
                             item: item,
-                            icon: store.extensionStore.iconImage(for: item),
                             size: store.extensionStore.sizeDescription(for: item)
                         )
                     }
@@ -242,9 +241,7 @@ struct ExtensionsView: View {
             // The built-in catalogue is read in the background at launch: wait for it first,
             // then refresh the repositories, which is what says whether an extension has an update.
             await store.extensionRepositories.loadBuiltIn()
-            for repository in store.extensionRepositories.repositories {
-                await store.extensionRepositories.refreshIfStale(repository)
-            }
+            await store.extensionRepositories.refreshAllIfStale()
             // The host already starts reading what it installed at launch; only ask again
             // when that failed, so opening the list does not reload every extension's sources.
             if store.hostError != nil {
@@ -380,8 +377,10 @@ struct ExtensionsView: View {
 
 private struct ExtensionRow: View {
     let item: InstalledExtension
-    let icon: UIImage?
     let size: String
+
+    @Environment(AppStore.self) private var store
+    @State private var icon: UIImage?
 
     var body: some View {
         HStack(spacing: 14) {
@@ -399,6 +398,9 @@ private struct ExtensionRow: View {
             .frame(width: 38, height: 38)
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .task(id: "\(item.packageName)|\(item.importedAt.timeIntervalSince1970)") {
+                icon = await store.extensionStore.iconImageAsync(for: item)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.displayName)

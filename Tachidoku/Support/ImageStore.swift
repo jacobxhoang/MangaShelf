@@ -16,15 +16,24 @@ final class ImageStore: @unchecked Sendable {
     private let cache = NSCache<NSString, UIImage>()
     private let remoteDirectory: URL
 
+    /// The session covers and pages download on: more connections per host than the shared
+    /// session gives, so a grid of covers from one site loads together.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpMaximumConnectionsPerHost = 8
+        configuration.timeoutIntervalForRequest = 30
+        return URLSession(configuration: configuration)
+    }()
+
     /// How many images download at the same time: as many as the host has workers, so a
     /// chapter's pages come in together instead of one after another.
     private static let parallelLoads = ExtensionRuntime.workerCount
     /// The width pages and covers are kept at: enough to zoom a page, and small enough to hold many.
     static let pageWidth: CGFloat = 2000
-    private static let coverWidth: CGFloat = 640
+    private static let coverWidth: CGFloat = 512
 
     private init() {
-        cache.countLimit = 120
+        cache.countLimit = 400
         // Counted in decoded bytes: a page takes tens of megabytes in memory, and the
         // reader keeps the pages it is about to scroll to in hand.
         cache.totalCostLimit = 384 << 20
@@ -105,10 +114,11 @@ final class ImageStore: @unchecked Sendable {
                 return cached
             }
             let image = await Task.detached(priority: .userInitiated) { [self] in
-                if let data = try? Data(contentsOf: url), let shrunk = self.prepared(data, maxWidth: Self.pageWidth) {
+                if let shrunk = self.prepared(contentsOf: url, maxWidth: Self.pageWidth) {
                     return shrunk
                 }
-                return UIImage(contentsOfFile: url.path) ?? CoverArt.make(seed: page.index, title: manga.title)
+                let fallback = UIImage(contentsOfFile: url.path)
+                return fallback?.preparingForDisplay() ?? fallback ?? CoverArt.make(seed: page.index, title: manga.title)
             }.value
             store(image, forKey: key)
             return image
@@ -256,11 +266,13 @@ final class ImageStore: @unchecked Sendable {
     /// Loads pages into the cache without showing them, so the reader finds
     /// them there when it turns to them. Pages load a few at a time, nearest first.
     func prefetch(pages: [PageRef], manga: Manga, chapter: Chapter) async {
+        // Already in hand: nothing to fetch, and no tasks made for pages that are there.
+        let pending = pages.filter { cachedPageImage(for: $0, manga: manga, chapter: chapter) == nil }
         var index = 0
-        while index < pages.count {
+        while index < pending.count {
             if Task.isCancelled { return }
-            let end = min(index + Self.parallelLoads, pages.count)
-            let chunk = pages[index..<end]
+            let end = min(index + Self.parallelLoads, pending.count)
+            let chunk = pending[index..<end]
             index = end
 
             await withTaskGroup(of: Void.self) { group in
@@ -280,19 +292,19 @@ final class ImageStore: @unchecked Sendable {
     private func remoteImage(_ url: URL, maxWidth: CGFloat, headers: [String: String] = [:]) async -> UIImage? {
         let file = remoteDirectory.appendingPathComponent(Self.fileName(for: url.absoluteString))
         return await image(for: "remote|\(Int(maxWidth))|\(url.absoluteString)") { [self] in
-            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: maxWidth) {
+            if let image = self.prepared(contentsOf: file, maxWidth: maxWidth) {
                 return image
             }
             do {
                 let result: (Data, URLResponse)
                 if headers.isEmpty {
-                    result = try await URLSession.shared.data(from: url)
+                    result = try await Self.session.data(from: url)
                 } else {
                     var request = URLRequest(url: url)
                     for (key, value) in headers {
                         request.setValue(value, forHTTPHeaderField: key)
                     }
-                    result = try await URLSession.shared.data(for: request)
+                    result = try await Self.session.data(for: request)
                 }
                 let (data, response) = result
 
@@ -316,7 +328,7 @@ final class ImageStore: @unchecked Sendable {
         let key = "hostcover|\(sourceID)|\(url.absoluteString)"
         let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
         return await image(for: key) { [self] in
-            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: Self.coverWidth) {
+            if let image = self.prepared(contentsOf: file, maxWidth: Self.coverWidth) {
                 return image
             }
             do {
@@ -331,10 +343,10 @@ final class ImageStore: @unchecked Sendable {
                 )
                 let saved = URL(fileURLWithPath: cover.path)
                 let source = saved.standardizedFileURL == file.standardizedFileURL ? file : saved
-                guard let data = try? Data(contentsOf: source),
-                      let image = self.prepared(data, maxWidth: Self.coverWidth) else { return nil }
+                guard let image = self.prepared(contentsOf: source, maxWidth: Self.coverWidth) else { return nil }
                 if source != file {
-                    try? data.write(to: file, options: .atomic)
+                    try? FileManager.default.removeItem(at: file)
+                    try? FileManager.default.copyItem(at: source, to: file)
                 }
                 self.noteWrite()
                 return image
@@ -357,7 +369,7 @@ final class ImageStore: @unchecked Sendable {
     ) async -> UIImage? {
         let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
         return await image(for: key) { [self] in
-            if let data = try? Data(contentsOf: file), let image = self.prepared(data, maxWidth: Self.pageWidth) {
+            if let image = self.prepared(contentsOf: file, maxWidth: Self.pageWidth) {
                 return image
             }
             do {
@@ -370,14 +382,14 @@ final class ImageStore: @unchecked Sendable {
                     destination: file
                 )
                 let source = downloaded.standardizedFileURL == file.standardizedFileURL ? file : downloaded
-                guard let data = try? Data(contentsOf: source),
-                      let image = self.prepared(data, maxWidth: Self.pageWidth) else {
+                guard let image = self.prepared(contentsOf: source, maxWidth: Self.pageWidth) else {
                     if source == file { try? FileManager.default.removeItem(at: file) }
                     return nil
                 }
                 if source != file {
                     // A host without the direct destination still works: keep its bytes here.
-                    try? data.write(to: file, options: .atomic)
+                    try? FileManager.default.removeItem(at: file)
+                    try? FileManager.default.copyItem(at: source, to: file)
                 }
                 self.noteWrite()
                 return image
@@ -430,20 +442,39 @@ final class ImageStore: @unchecked Sendable {
     /// Called away from the main thread.
     private func prepared(_ data: Data, maxWidth: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return decoded(source, maxWidth: maxWidth) {
+            let image = UIImage(data: data)
+            let cooked = image?.preparingForDisplay() ?? image
+            guard let cooked else { return nil }
+            return downsampled(cooked, maxWidth: maxWidth)
+        }
+    }
 
+    /// The same decode straight from a file: ImageIO reads the file itself, without the whole
+    /// picture ever sitting in a `Data` first.
+    private func prepared(contentsOf url: URL, maxWidth: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return decoded(source, maxWidth: maxWidth) {
+            let image = UIImage(contentsOfFile: url.path)
+            let cooked = image?.preparingForDisplay() ?? image
+            guard let cooked else { return nil }
+            return downsampled(cooked, maxWidth: maxWidth)
+        }
+    }
+
+    private func decoded(_ source: CGImageSource, maxWidth: CGFloat, fallback: () -> UIImage?) -> UIImage? {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let height = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
 
-        // Small enough already: the picture is read as it is, decoded now on this thread
-        // instead of on the main one when the screen first draws it.
-        guard width > Double(maxWidth), height > 0 else {
-            guard let image = UIImage(data: data) else { return nil }
-            return image.preparingForDisplay() ?? image
-        }
+        guard width > 0, height > 0 else { return fallback() }
 
-        // The thumbnail's size is its longer side: scaled so the width lands on `maxWidth`.
-        let longer = max(width, height) * Double(maxWidth) / width
+        // The thumbnail's size is its longer side: scaled so the width lands on `maxWidth`,
+        // or kept at the picture's own size when it is small enough already. Decoded now on
+        // this thread instead of on the main one when the screen first draws it.
+        let longer = width > Double(maxWidth)
+            ? max(width, height) * Double(maxWidth) / width
+            : max(width, height)
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -455,8 +486,7 @@ final class ImageStore: @unchecked Sendable {
             return UIImage(cgImage: thumbnail)
         }
 
-        guard let image = UIImage(data: data) else { return nil }
-        return downsampled(image, maxWidth: maxWidth)
+        return fallback()
     }
 
     private func store(_ image: UIImage, forKey key: NSString) {

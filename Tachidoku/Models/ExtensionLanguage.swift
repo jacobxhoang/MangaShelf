@@ -37,12 +37,32 @@ enum ExtensionLanguage {
         return "en"
     }
 
-    /// The codes an index's language field names, normalized and in order.
+    private static let cacheLock = NSLock()
+    private static var tokenCache: [String: [String]] = [:]
+
+    /// The codes an index's language field names, normalized and in order. A repository lists
+    /// thousands of extensions under a handful of language tags, so the split is kept.
     static func tokens(_ language: String) -> [String] {
-        language
+        cacheLock.lock()
+        if let cached = tokenCache[language] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
+        let computed = language
             .split(whereSeparator: { ",;/|+".contains($0) || $0 == " " || $0 == "\t" })
             .map { baseCode(String($0)) }
             .filter { !$0.isEmpty }
+
+        cacheLock.lock()
+        tokenCache[language] = computed
+        cacheLock.unlock()
+        return computed
+    }
+
+    private static func isMulti(_ code: String) -> Bool {
+        code == "all" || code == "multi" || code == "multilingual"
     }
 
     /// Whether the extension covers more than one language: "all", "multi",
@@ -51,14 +71,14 @@ enum ExtensionLanguage {
         let codes = tokens(language)
         guard let first = codes.first else { return false }
         if codes.count > 1 { return true }
-        return first == "all" || first == "multi" || first == "multilingual"
+        return isMulti(first)
     }
 
     /// The single language an extension is made for, or nothing when it is
     /// multi-language or leaves the field blank.
     static func specificCodes(_ language: String) -> [String] {
         let codes = tokens(language)
-        guard !codes.isEmpty, !isMultiLanguage(language) else { return [] }
+        guard codes.count == 1, let only = codes.first, !isMulti(only) else { return [] }
         return codes
     }
 
@@ -67,9 +87,10 @@ enum ExtensionLanguage {
         let codes = tokens(language)
         // An index that names no language is never hidden by the filter.
         guard !codes.isEmpty else { return true }
-        if isMultiLanguage(language) { return true }
-        let wanted = baseCode(code)
-        return codes.contains(wanted)
+        if codes.count > 1 { return true }
+        let only = codes[0]
+        if isMulti(only) { return true }
+        return only == baseCode(code)
     }
 
     /// A language code as a readable name, in the device's language.

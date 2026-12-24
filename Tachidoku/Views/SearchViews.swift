@@ -249,12 +249,26 @@ struct GlobalSearchView: View {
     }
 
     private func allTargets() async -> [SearchTarget] {
-        var items: [SearchTarget] = []
-        for summary in store.sourceSummaries {
-            guard let source = store.source(id: summary.id) else { continue }
-            items.append(contentsOf: await SourceSearch.targets(for: source))
+        let sources = store.sourceSummaries.compactMap { summary in
+            store.source(id: summary.id).map { (summary.id, $0) }
         }
-        return items
+        guard !sources.isEmpty else { return [] }
+
+        // Each source is asked for its extensions at the same time, and their answers are put
+        // back in source order: one source's list does not hold up the next one.
+        var collected = [[SearchTarget]](repeating: [], count: sources.count)
+        await withTaskGroup(of: (Int, [SearchTarget]).self) { group in
+            for (index, entry) in sources.enumerated() {
+                let source = entry.1
+                group.addTask {
+                    (index, await SourceSearch.targets(for: source))
+                }
+            }
+            for await (index, items) in group {
+                collected[index] = items
+            }
+        }
+        return collected.flatMap { $0 }
     }
 
     /// One source per runtime worker at a time, results shown as each one answers, in source order.

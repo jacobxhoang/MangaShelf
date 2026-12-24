@@ -52,6 +52,8 @@ struct ReaderView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var preload: Task<Void, Never>?
+    /// Works out the page widths just ahead of the reader, a window at a time.
+    @State private var aspectsTask: Task<Void, Never>?
 
     /// The title's chapters, for the way on from the last page. Empty when it could not be read.
     @State private var chapters: [Chapter] = []
@@ -272,8 +274,10 @@ struct ReaderView: View {
         }
         .onChange(of: mode) { _, newMode in
             normalizePosition()
+            if newMode == .webtoon { aspectsTask?.cancel() }
             resetWebtoonFeed()
             preloadUpcoming()
+            ensureAspects()
             saveProgress()
             if newMode == .webtoon {
                 requestNextWebtoonIfNearEnd()
@@ -294,7 +298,9 @@ struct ReaderView: View {
             normalizePosition()
             preloadUpcoming()
             if isOn {
-                Task { await loadAspects() }
+                ensureAspects()
+            } else {
+                aspectsTask?.cancel()
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -310,6 +316,7 @@ struct ReaderView: View {
             recordReadingTime()
             UIApplication.shared.isIdleTimerDisabled = false
             preload?.cancel()
+            aspectsTask?.cancel()
             saveProgress()
             rememberMode()
             store.flush()
@@ -384,7 +391,10 @@ struct ReaderView: View {
                                 ink: ink,
                                 onTap: { fraction in handleTap(fraction) },
                                 onZoom: { zoomed in isZoomed = zoomed },
-                                onAspect: { id, ratio in aspect[id] = ratio }
+                                onAspect: { id, ratio in
+                                    // The widths ahead are already known: only a new page writes.
+                                    if aspect[id] == nil { aspect[id] = ratio }
+                                }
                             )
                             .containerRelativeFrame([.horizontal, .vertical])
                             .id(spread.id)
@@ -793,6 +803,7 @@ struct ReaderView: View {
             store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         }
         preloadUpcoming()
+        ensureAspects()
         requestNextWebtoonIfNearEnd()
     }
 
@@ -921,8 +932,11 @@ struct ReaderView: View {
             let loaded: [PageRef]
             if let downloaded = store.downloads.pages(for: next) {
                 loaded = downloaded
+            } else if let cached = store.cachedPages(for: next) {
+                loaded = cached
             } else if let source = store.source(id: manga.sourceID),
                       let list = try? await source.pages(for: next, in: manga), !list.isEmpty {
+                store.storePages(list, for: next)
                 loaded = list
             } else {
                 loaded = []
@@ -992,13 +1006,16 @@ struct ReaderView: View {
         guard start < ordered.count else { return }
         let ahead = mode == .webtoon ? Self.pagesAhead : Self.spreadsAhead
         let upcoming = ordered[start..<min(start + ahead, ordered.count)].flatMap(\.pages)
-        guard !upcoming.isEmpty else { return }
+        let pending = upcoming.filter {
+            ImageStore.shared.cachedPageImage(for: $0, manga: manga, chapter: chapter) == nil
+        }
+        guard !pending.isEmpty else { return }
 
         preload?.cancel()
         let manga = self.manga
         let chapter = self.chapter
         preload = Task(priority: .utility) {
-            await ImageStore.shared.prefetch(pages: upcoming, manga: manga, chapter: chapter)
+            await ImageStore.shared.prefetch(pages: pending, manga: manga, chapter: chapter)
         }
     }
 
@@ -1049,6 +1066,8 @@ struct ReaderView: View {
         pages = []
         currentPageID = nil
         aspect = [:]
+        aspectsTask?.cancel()
+        aspectsTask = nil
         errorMessage = nil
         showChrome = true
         isLoading = true
@@ -1083,9 +1102,13 @@ struct ReaderView: View {
         // A downloaded chapter is read from the container, with no network.
         if let downloaded = store.downloads.pages(for: chapter) {
             pages = downloaded
+        } else if let cached = store.cachedPages(for: chapter) {
+            pages = cached
         } else if let source = store.source(id: manga.sourceID) {
             do {
-                pages = try await source.pages(for: chapter, in: manga)
+                let list = try await source.pages(for: chapter, in: manga)
+                pages = list
+                store.storePages(list, for: chapter)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -1110,16 +1133,15 @@ struct ReaderView: View {
         resetWebtoonFeed()
         isLoading = false
         preloadUpcoming()
+        ensureAspects()
 
         if !pages.isEmpty, !incognito {
             store.recordHistory(manga: manga, chapter: chapter, page: currentIndex, total: pages.count)
         }
 
-        // The chapter list is only needed at the last page, so it loads alongside the width
-        // scan instead of holding it up.
-        async let chaptersLoaded: Void = loadChapters()
-        await loadAspects()
-        await chaptersLoaded
+        // The chapter list is only needed at the last page, so it loads alongside the pages
+        // instead of holding them up.
+        await loadChapters()
         requestNextWebtoonIfNearEnd()
     }
 
@@ -1182,34 +1204,50 @@ struct ReaderView: View {
         requestNextWebtoonIfNearEnd()
     }
 
-    /// Works out how wide each page is, so a wide page can stand on its own. Pages load a
-    /// few at a time, so the chapter opens before the whole of it is in.
-    private func loadAspects() async {
-        guard doublePage, mode.isPaged else { return }
+    /// How many pages ahead of the reader their widths are worked out: enough for the spreads
+    /// about to come on screen, not the whole chapter, so opening a chapter does not start
+    /// downloading every one of its pages at once.
+    private static let aspectsAhead = 8
+    private static let aspectChunk = ExtensionRuntime.workerCount
 
-        let pending = pages.filter { aspect[$0.id] == nil }
-        var index = 0
-        while index < pending.count {
-            if Task.isCancelled { return }
-            let end = min(index + ExtensionRuntime.workerCount, pending.count)
-            let chunk = pending[index..<end]
-            index = end
+    /// Works out how wide each upcoming page is, so a wide page can stand on its own. Only the
+    /// window ahead of the current page is asked for; the pages behind already carry their width.
+    private func ensureAspects() {
+        guard doublePage, mode.isPaged, !pages.isEmpty else { return }
+        let start = currentIndex
+        guard start < pages.count else { return }
+        let window = pages[start..<min(start + Self.aspectsAhead, pages.count)]
+        let pending = window.filter { aspect[$0.id] == nil }
+        guard !pending.isEmpty else { return }
 
-            let ratios = await withTaskGroup(of: (String, CGFloat).self) { group -> [(String, CGFloat)] in
-                for page in chunk {
-                    group.addTask {
-                        let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
-                        let size = image.size
-                        return (page.id, size.height > 0 ? size.width / size.height : 1)
+        aspectsTask?.cancel()
+        let manga = self.manga
+        let chapter = self.chapter
+        aspectsTask = Task(priority: .utility) {
+            var index = 0
+            while index < pending.count {
+                if Task.isCancelled { return }
+                let end = min(index + Self.aspectChunk, pending.count)
+                let chunk = Array(pending[index..<end])
+                index = end
+
+                let ratios = await withTaskGroup(of: (String, CGFloat).self) { group -> [(String, CGFloat)] in
+                    for page in chunk {
+                        group.addTask {
+                            let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+                            let size = image.size
+                            return (page.id, size.height > 0 ? size.width / size.height : 1)
+                        }
                     }
+                    var ratios: [(String, CGFloat)] = []
+                    for await ratio in group { ratios.append(ratio) }
+                    return ratios
                 }
-                var ratios: [(String, CGFloat)] = []
-                for await ratio in group { ratios.append(ratio) }
-                return ratios
-            }
-            // One change to `aspect` per group: each lays every spread out again.
-            for (id, ratio) in ratios where aspect[id] == nil {
-                aspect[id] = ratio
+                guard !Task.isCancelled else { return }
+                // One change to `aspect` per group: each lays every spread out again.
+                for (id, ratio) in ratios where aspect[id] == nil {
+                    aspect[id] = ratio
+                }
             }
         }
     }

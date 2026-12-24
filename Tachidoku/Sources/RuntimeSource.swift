@@ -174,12 +174,19 @@ final class RuntimeSource: MangaSource {
         let archive: ZipArchive
     }
 
+    private struct LoadedPackage {
+        let size: Int
+        let modified: Date?
+        let package: Package
+    }
+
     private static let packageLock = NSLock()
     private static var packages: [String: (size: Int, modified: Date?, package: Package)] = [:]
 
     /// The package's DEX and archive, read the first time and again only when the file changed
-    /// (an extension was updated).
-    private static func package(at url: URL) throws -> Package {
+    /// (an extension was updated). Its size and date are read in the same go, so a call stats
+    /// the file once.
+    private static func loadedPackage(at url: URL) throws -> LoadedPackage {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
         let modified = attributes[.modificationDate] as? Date
@@ -188,7 +195,7 @@ final class RuntimeSource: MangaSource {
         let cached = packages[url.path]
         packageLock.unlock()
         if let cached, cached.size == size, cached.modified == modified {
-            return cached.package
+            return LoadedPackage(size: size, modified: modified, package: cached.package)
         }
 
         let data = try Data(contentsOf: url)
@@ -206,7 +213,7 @@ final class RuntimeSource: MangaSource {
         packageLock.lock()
         packages[url.path] = (size, modified, package)
         packageLock.unlock()
-        return package
+        return LoadedPackage(size: size, modified: modified, package: package)
     }
 
     /// A machine and its source, kept between calls: the extension is built once
@@ -245,17 +252,14 @@ final class RuntimeSource: MangaSource {
         let key = url.path + "#" + className
 
         return try await Task.detached(priority: .userInitiated) {
-            let package = try Self.package(at: url)
-            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-            let modified = attributes[.modificationDate] as? Date
+            let loaded = try Self.loadedPackage(at: url)
             let session = try Self.acquire(
                 key: key,
                 url: url,
                 className: className,
-                package: package,
-                size: size,
-                modified: modified
+                package: loaded.package,
+                size: loaded.size,
+                modified: loaded.modified
             )
             defer { session.lock.unlock() }
             session.vm.startCall()
@@ -270,18 +274,14 @@ final class RuntimeSource: MangaSource {
         let className = sourceClass
         let key = url.path + "#" + className
         Task.detached(priority: .utility) {
-            guard let package = try? Self.package(at: url),
-                  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-            else { return }
-            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-            let modified = attributes[.modificationDate] as? Date
+            guard let loaded = try? Self.loadedPackage(at: url) else { return }
             if let session = try? Self.acquire(
                 key: key,
                 url: url,
                 className: className,
-                package: package,
-                size: size,
-                modified: modified
+                package: loaded.package,
+                size: loaded.size,
+                modified: loaded.modified
             ) {
                 session.lock.unlock()
             }
@@ -301,25 +301,32 @@ final class RuntimeSource: MangaSource {
         modified: Date?
     ) throws -> Session {
         sessionLock.lock()
-        defer { sessionLock.unlock() }
         if let entry = sessions[key], entry.size == size, entry.modified == modified {
             for session in entry.sessions where session.lock.try() {
+                sessionLock.unlock()
                 return session
             }
-            guard entry.sessions.count < sessionLimit else {
-                // Every machine is busy: this call waits for the one after the
-                // next instead of building one more.
-                let session = entry.sessions.first!
-                session.lock.lock()
-                return session
+            if entry.sessions.count >= sessionLimit, let busy = entry.sessions.first {
+                // Every machine is busy: wait for one outside the global lock, so other
+                // sources are not held up while this one's machine finishes.
+                sessionLock.unlock()
+                busy.lock.lock()
+                return busy
             }
         }
+        sessionLock.unlock()
 
+        // Built outside the lock: making a machine and running its setup is slow, and
+        // other sources' calls must not queue behind it.
         let session = try make(url: url, className: className, package: package)
         session.lock.lock()
+        sessionLock.lock()
         let existing = sessions[key]
         let kept = existing?.size == size && existing?.modified == modified ? existing!.sessions : []
-        sessions[key] = SessionEntry(size: size, modified: modified, sessions: kept + [session])
+        if kept.count < sessionLimit {
+            sessions[key] = SessionEntry(size: size, modified: modified, sessions: kept + [session])
+        }
+        sessionLock.unlock()
         return session
     }
 

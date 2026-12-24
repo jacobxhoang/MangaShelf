@@ -16,6 +16,7 @@ final class ReadingTime {
     private(set) var days: [String: Double] = [:]
 
     private let file: URL
+    private let saveQueue = DispatchQueue(label: "Yomu.reading-time.save", qos: .utility)
     private var didLoad = false
 
     init(root: URL) {
@@ -82,8 +83,12 @@ final class ReadingTime {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(days) else { return }
-        try? data.write(to: file, options: .atomic)
+        let snapshot = days
+        let file = self.file
+        saveQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     /// The key a day is kept under, in the local calendar.

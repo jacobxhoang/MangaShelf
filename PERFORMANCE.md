@@ -10,10 +10,11 @@ The first frame draws at once from the defaults: nothing is read on the launch t
 
 - **State and lists** (`AppStore.loadPersistedState`, `ExtensionStore.loadIfNeeded`,
   `DownloadStore.loadIfNeeded`, `ReadingTime.loadIfNeeded`, `ExtensionRepositories.loadSaved`):
-  `state.json`, the imported packages, the downloads, the reading time and the saved repositories
-  are each read and decoded on a thread of their own and put in place when they arrive. The
-  shelf holds its cover placeholders until the state arrives; its sort runs off the main thread
-  as well.
+  `state.json`, the imported packages, the downloads, the reading time, the saved repositories
+  and the automatic backups are each read and decoded on a thread of their own, side by side,
+  and put in place when they arrive. The shelf holds its cover placeholders until the state
+  arrives; its sort runs off the main thread as well. The state and host cache are mapped rather
+  than copied into memory first, and a scheduled backup is encoded off the main thread too.
 - **Built-in extension catalogue** (`ExtensionRepositories`): `index.pb` (1,743 entries) is parsed
   in a detached task when the store is made; `loadBuiltIn()` puts it in place when the Extensions
   or a repository screen opens. A screen that lists it waits for that parse rather than
@@ -29,7 +30,11 @@ The first frame draws at once from the defaults: nothing is read on the launch t
 - **Optimized Run builds** (`Tachidoku.xcodeproj`): Debug compiles Swift with `-O` and C with `-O2`,
   so the app the Run button builds runs its interpreter, decoders and views at full speed.
 - **State saves** (`AppStore.save`): written on a background queue, one write at a time, with
-  the newest state winning; page turns and settings keystrokes never wait on the disk.
+  the newest state winning and writes at most a few times a second while something changes
+  quickly, so page turns and a scrolling webtoon never wait on the disk; `flush()` wakes the
+  queue at once when the app is about to be suspended. The reading time, download list and
+  chapter cache write off the main thread as well, and the chapter cache skips rewriting an
+  entry that came back unchanged.
 
 ## The reader
 
@@ -37,24 +42,33 @@ Each page is one image, and for extension sources one call through the host:
 
 - **One load per page** (`ImageStore.image(for:download:)`): the visible spread, the prefetch
   and the double-page width scan all ask for the same page; the first starts the download and
-  the others wait on it.
-- **Five at a time** (`ExtensionRuntime.workerCount`): the host runs five calls at once, and
+  the others wait on it. Prefetch drops pages already in memory instead of starting tasks for
+  them.
+- **Eight at a time** (`ExtensionRuntime.workerCount`): the host runs eight calls at once, and
   the app matches it — prefetch (`ImageStore.prefetch`), the width scan, chapter downloads
-  (`DownloadStore.parallelDownloads`) and global search/update checks all run five in parallel.
-  A spread loads its two pages together.
-- **Decoded to size** (`ImageStore.prepared`): ImageIO makes the thumbnail directly at the
-  display width (2000 px for pages, 640 px for covers) instead of decoding the full scan and
-  shrinking it; this runs away from the main thread.
+  (`DownloadStore.parallelDownloads`) and global search/update checks all run eight in parallel.
+  A spread loads its two pages together, and two chapters download side by side.
+- **Decoded to size, straight from the file** (`ImageStore.prepared`): ImageIO makes the
+  thumbnail directly at the display width (2000 px for pages, 512 px for covers) instead of
+  decoding the full scan or holding it in a `Data` first, and runs away from the main thread.
+  Covers and pages download on a session with eight connections per host, and the memory cache
+  keeps up to 400 pictures within its 384 MB budget.
 - **Kept on disk** (`RemoteImages`): extension pages are stored in the cache, so turning back
   to a page costs no network. The folder is trimmed to 512 MB, oldest first.
-- **Ahead of the reader** (`ReaderView.preloadUpcoming`): six pages ahead in webtoon mode and
-  three spreads ahead in paged mode are loadable at any time — asked for as the pages on
-  screen move (`.onAppear`, `onScrollTargetVisibilityChange`), not only when the scroll
-  settles; the chapter list (needed only at the last page) loads alongside the width scan
-  instead of before it.
+- **Ahead of the reader** (`ReaderView.preloadUpcoming`, `ReaderView.ensureAspects`): six pages
+  ahead in webtoon mode and three spreads ahead in paged mode are loadable at any time — asked
+  for as the pages on screen move (`.onAppear`, `onScrollTargetVisibilityChange`), not only when
+  the scroll settles. In double-page mode the page widths are worked out for the window just
+  ahead (eight pages), not the whole chapter at once, so opening a chapter no longer starts
+  every one of its pages downloading up front; the chapter list loads alongside the pages
+  instead of before them.
+- **Page lists in hand** (`AppStore.cachedPages`, `ReaderView.load`): the pages a chapter
+  answered with are kept for the session (24 chapters), so coming back to a chapter or moving
+  into the next one shows its pages immediately instead of asking the extension again.
 - **No list twice** (`ReaderView.loadChapters`): a chapter list the title page just read is
   reused by the reader for the next-chapter offer, so opening a chapter does not ask the
-  extension for the same list again while its pages are loading.
+  extension for the same list again while its pages are loading. Recording the same title's
+  list again skips encoding and writing an unchanged cache file (`ChapterCache.update`).
 - **Title pages in one call** (`MangaDetailView.loadTitle`, `HostApi.titleUpdate`): the details
   and chapter/episode/season list are fetched through the extension's combined update
   (`getMangaUpdate`, `getAnimeEpisodeUpdate`/`getAnimeSeasonUpdate`), so a source that reads
@@ -70,18 +84,32 @@ Each page is one image, and for extension sources one call through the host:
   parsed and written, with its icon, on a thread of its own; several packages picked together
   are installed side by side, the list they were added from stays live, and its spinner keeps
   turning while a large extension is installed.
-- **Extension icons** (`ImageStore.extensionIcon`, `ExtensionStore.iconImage`): a repository's
-  icon is decoded once and kept in memory like a cover, and an installed package's icon and size
-  are read once instead of on every redraw, so scrolling a long catalogue back and forth and
-  redrawing the imported packages cost no disk or ImageIO work.
-- **Extension catalogues** (`ExtensionRepositories.refreshIfStale`): opening Extensions lists
-  reads a repository's index again only when it is ten minutes old; a refresh added or pulled
-  down replaces it at once. The bundled catalogue is put in place first, without fetching it
-  again on the way to adding an extension.
+- **Extension icons** (`ImageStore.extensionIcon`, `ExtensionStore.iconImageAsync`): a
+  repository's icon is decoded once and kept in memory like a cover, and an installed package's
+  icon is read and decoded on a thread of its own while its size is read once, instead of
+  reading PNGs on the main thread as the list scrolls.
+- **Extension catalogues** (`ExtensionRepositories.refreshIfStale`, `refreshAllIfStale`): opening
+  Extensions lists reads a repository's index again only when it is ten minutes old, and stale
+  repositories refresh side by side instead of one after another. A JSON or protobuf index —
+  gzipped or not — is decompressed and parsed once for its entries, name and signing key. The
+  bundled catalogue is put in place first, without fetching it again on the way to adding an
+  extension.
+- **Sources and language tags** (`AppStore.source(id:)`, `sourceSummaries`, `ExtensionLanguage`):
+  the list of installed sources, a lookup by id and the summaries Browse reads are built once
+  per change instead of allocating interpreter sources on every row redraw, and a repository's
+  language tags split once and kept, so filtering a long catalogue does not re-split the same
+  tags for every extension on every redraw.
+- **Global search targets** (`GlobalSearchView.allTargets`): each source is asked for its
+  sub-sources side by side and the answers are put back in source order.
 - **Chapter rows** (`MangaDetailView`): lazy, filtered and sorted once per redraw. The chapters
   and details a title last came back with are kept in `ChapterCache` and shown at once on the
-  next open while the source is asked again; the details and chapters calls are applied as each
-  arrives instead of waiting for both, and update checks fill the same cache.
+  next open while the source is asked again; the stored copy is read side by side with the
+  network call, so the disk read never delays it. The details and chapters calls are applied as
+  each arrives instead of waiting for both, and update checks fill the same cache.
+- **Downloads** (`DownloadStore.state`, `pages(for:)`, `run`): downloaded and pending chapters
+  are looked up by key in constant time on every chapter row, two chapters download side by
+  side, a completed entry's pages are listed without checking every file on disk again, and the
+  download list is written off the main thread.
 - **Library** (`LibraryView`): the sort runs when the library or its order changes, not on
   every redraw; the category counts are one pass; the offline filter reads downloads once.
 - **Searches** (`SourceBrowserView`, `SubSourceBrowserView`, `TagSearchView`): 320 ms after
@@ -126,14 +154,16 @@ Each page is one image, and for extension sources one call through the host:
   signing key with the install, so the host no longer downloads and parses the whole 1.8 MB
   repository index on the JVM for every package installed. The repository's signing key is
   read from its repository metadata, JSON or protobuf index and kept with it.
-- **Warm machines** (`RuntimeSource.warmUp`): builds without the VM make each installed
-  extension's machine and source in the background after the first screen, so the first time
-  a source is opened it does not wait for them.
+- **Warm machines** (`RuntimeSource.warmUp`, `RuntimeSource.acquire`): builds without the VM
+  make each installed extension's machine and source in the background after the first screen,
+  so the first time a source is opened it does not wait for them. A package is read and stated
+  once per call, and a call waits for a busy machine or builds a new one outside the global
+  lock, so one source's slow setup or queued calls never hold up every other source.
 - **Host extensions warmed after launch** (`AppStore.warmHostExtensions`, `HostApi` `warm`): the
   host class-loads each installed package's extension, builds its sources and the first source's
-  HTTP client in the background, one package at a time, starting a couple of seconds after the
-  first screen. Launch stays lazy (cached sources show at once), and opening a source for the
-  first time no longer waits for its classes or client to load on the embedded JVM.
+  HTTP client in the background, several packages side by side, starting a little over a second
+  after the first screen. Launch stays lazy (cached sources show at once), and opening a source
+  for the first time no longer waits for its classes or client to load on the embedded JVM.
 - **Anime lazy hosters** (`HostApi.videos`): servers whose stream list is not embedded are
   returned as lazy choices, so the first playable server is resolved as soon as it is picked
   instead of every server being resolved before playback can start.

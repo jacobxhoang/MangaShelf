@@ -188,6 +188,7 @@ final class AppStore {
            hostInstalled.isEmpty, hostSources.isEmpty {
             hostInstalled = hostCache.installed
             hostSources = hostCache.sources.map { YomuRuntimeSource(info: $0) }
+            invalidateSourceCache()
         }
         if yomu_jvm_is_bundled() {
             // Read the host once the cached lists are in place, so unchanged packages keep their
@@ -196,14 +197,17 @@ final class AppStore {
                 await self?.refreshHost()
             }
         }
-        await extensionStore.loadIfNeeded()
+        // The side files are read side by side: each waits on the disk, and one after another
+        // added their waits together to the first screen.
+        async let extensionsLoaded: Void = extensionStore.loadIfNeeded()
+        async let downloadsLoaded: Void = downloads.loadIfNeeded()
+        async let readingTimeLoaded: Void = readingTime.loadIfNeeded()
+        async let repositoriesLoaded: Void = extensionRepositories.loadSaved()
+        async let backupsLoaded: Void = refreshAutomaticBackups()
+        _ = await (extensionsLoaded, downloadsLoaded, readingTimeLoaded, repositoriesLoaded, backupsLoaded)
         if !yomu_jvm_is_bundled() {
             warmRuntimeExtensions()
         }
-        await downloads.loadIfNeeded()
-        await readingTime.loadIfNeeded()
-        await extensionRepositories.loadSaved()
-        await refreshAutomaticBackups()
         await runScheduledBackupIfNeeded()
     }
 
@@ -219,20 +223,37 @@ final class AppStore {
         }
     }
 
-    /// Class-loads each installed extension on the host after the first screen, one package at a
-    /// time, so the first time one of its sources is opened it does not wait for its classes.
+    /// Class-loads each installed extension on the host after the first screen, three at a
+    /// time, so a library of several extensions is ready without waiting for each one in turn
+    /// and without keeping every worker busy when the first source is opened.
     private func warmHostExtensions(_ packages: [String]) {
         guard !packages.isEmpty else { return }
         Task {
-            try? await Task.sleep(for: .milliseconds(2500))
-            for package in packages {
-                let _: YomuWarm? = try? await ExtensionRuntime.shared.call("warm", ["package": package])
+            try? await Task.sleep(for: .milliseconds(1200))
+            await withTaskGroup(of: Void.self) { group in
+                var next = 0
+                let width = 3
+                while next < min(width, packages.count) {
+                    let package = packages[next]
+                    next += 1
+                    group.addTask {
+                        let _: YomuWarm? = try? await ExtensionRuntime.shared.call("warm", ["package": package])
+                    }
+                }
+                for await _ in group {
+                    guard next < packages.count else { continue }
+                    let package = packages[next]
+                    next += 1
+                    group.addTask {
+                        let _: YomuWarm? = try? await ExtensionRuntime.shared.call("warm", ["package": package])
+                    }
+                }
             }
         }
     }
 
     private nonisolated static func readState(at url: URL) -> PersistedState? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let state = try? JSONDecoder().decode(PersistedState.self, from: data)
         else { return nil }
         return state
@@ -272,7 +293,7 @@ final class AppStore {
     }
 
     private nonisolated static func readHostCache(at url: URL) -> HostCache? {
-        guard let data = try? Data(contentsOf: url),
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               let cache = try? JSONDecoder().decode(HostCache.self, from: data)
         else { return nil }
         return cache
@@ -375,6 +396,7 @@ final class AppStore {
                 || hostSources.count != sources.count
                 || zip(hostSources, sources).contains { pair in pair.0.info != pair.1 }
             hostSources = sources.map { YomuRuntimeSource(info: $0) }
+            invalidateSourceCache()
             hostError = nil
             if changed { saveHostCache(HostCache(installed: hostInstalled, sources: sources)) }
             warmHostExtensions(packages)
@@ -465,29 +487,64 @@ final class AppStore {
 
     var sources: [any MangaSource] {
         var items: [any MangaSource] = scriptedSources.map { $0 as any MangaSource }
-        items.append(contentsOf: runtimeSources.map { $0 as any MangaSource })
+        items.append(contentsOf: runtimeSources)
         return items
+    }
+
+    /// Lookups and listings built once and kept until the scripts, host sources or imported
+    /// packages change: a row asks for its source on every redraw, and building it each time
+    /// made the interpreter packages again for nothing.
+    @ObservationIgnored private var cachedRuntimeSources: [any MangaSource] = []
+    @ObservationIgnored private var sourceLookup: [String: any MangaSource] = [:]
+    @ObservationIgnored private var sourceCacheRevision = -1
+    @ObservationIgnored private var sourceCacheDirty = true
+    @ObservationIgnored private var cachedSummaries: [SourceSummary] = []
+    @ObservationIgnored private var summaryCacheRepositoriesRevision = -1
+
+    private func invalidateSourceCache() {
+        sourceCacheDirty = true
+    }
+
+    private func rebuildSourceCacheIfNeeded() {
+        let revision = extensionStore.revision
+        guard sourceCacheDirty || sourceCacheRevision != revision else { return }
+        sourceCacheDirty = false
+        sourceCacheRevision = revision
+
+        var lookup: [String: any MangaSource] = [:]
+        for source in scriptedSources { lookup[source.id] = source }
+
+        let hosted = Set(hostSources.map(\.packageName))
+        var runtime: [any MangaSource] = []
+        runtime.reserveCapacity(hostSources.count + extensionStore.extensions.count)
+        for source in hostSources {
+            runtime.append(source)
+            lookup[source.id] = source
+        }
+        for item in extensionStore.extensions where !hosted.contains(item.packageName) {
+            // The interpreter is a manga runtime: anime extensions run on the Yomu host.
+            guard !item.packageName.contains(".animeextension.") else { continue }
+            guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
+            let source = RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item))
+            runtime.append(source)
+            lookup[source.id] = source
+        }
+        cachedRuntimeSources = runtime
+        sourceLookup = lookup
+        cachedSummaries = []
     }
 
     /// Imported extensions that run on this device: the sources the Yomu host runs (the
     /// extensions' own code on the embedded JVM) and, for packages the host doesn't have,
     /// the app's interpreter.
     var runtimeSources: [any MangaSource] {
-        var items: [any MangaSource] = hostSources.map { $0 as any MangaSource }
-        let hosted = Set(hostSources.map(\.packageName))
-
-        for item in extensionStore.extensions where !hosted.contains(item.packageName) {
-            // The interpreter is a manga runtime: anime extensions run on the Yomu host.
-            guard !item.packageName.contains(".animeextension.") else { continue }
-            guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
-            items.append(RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item)))
-        }
-        return items
+        rebuildSourceCacheIfNeeded()
+        return cachedRuntimeSources
     }
 
     func source(id: String) -> (any MangaSource)? {
-        if let scripted = scriptedSources.first(where: { $0.id == id }) { return scripted }
-        if let runtime = runtimeSources.first(where: { $0.id == id }) { return runtime }
+        rebuildSourceCacheIfNeeded()
+        if let found = sourceLookup[id] { return found }
         // Titles saved under an older source id prefix still open: match the host source's own id.
         if let suffix = id.split(separator: ":").last,
            let host = hostSources.first(where: { $0.sourceID == String(suffix) }) {
@@ -497,8 +554,15 @@ final class AppStore {
     }
 
     var sourceSummaries: [SourceSummary] {
+        rebuildSourceCacheIfNeeded()
+        let repositoriesRevision = extensionRepositories.revision
+        if !cachedSummaries.isEmpty, summaryCacheRepositoriesRevision == repositoriesRevision {
+            return cachedSummaries
+        }
         var items: [SourceSummary] = scriptedSources.map { summary(for: $0) }
-        items.append(contentsOf: runtimeSources.map { summary(for: $0) })
+        items.append(contentsOf: cachedRuntimeSources.map { summary(for: $0) })
+        cachedSummaries = items
+        summaryCacheRepositoriesRevision = repositoriesRevision
         return items
     }
 
@@ -526,6 +590,7 @@ final class AppStore {
             guard let self else { return }
             scriptedSources = result.sources
             scriptErrors = result.errors
+            invalidateSourceCache()
         }
     }
 
@@ -533,12 +598,14 @@ final class AppStore {
         let source = try scriptLibrary.install(fileURL: url)
         scriptedSources.removeAll { $0.id == source.id }
         scriptedSources.insert(source, at: 0)
+        invalidateSourceCache()
         return source
     }
 
     func removeScript(_ source: ScriptedSource) {
         scriptLibrary.remove(source)
         scriptedSources.removeAll { $0.id == source.id }
+        invalidateSourceCache()
     }
 
     // MARK: - Library
@@ -864,6 +931,27 @@ final class AppStore {
         while listingCacheOrder.count > Self.listingCacheLimit {
             let oldest = listingCacheOrder.removeFirst()
             listingCache.removeValue(forKey: oldest)
+        }
+    }
+
+    /// The page list a chapter answered with this session, so opening it again — or coming back
+    /// to it from the next chapter — shows its pages at once instead of asking the source again.
+    @ObservationIgnored private var pageCache: [String: [PageRef]] = [:]
+    @ObservationIgnored private var pageCacheOrder: [String] = []
+    private static let pageCacheLimit = 24
+
+    func cachedPages(for chapter: Chapter) -> [PageRef]? {
+        pageCache[chapter.id]
+    }
+
+    func storePages(_ pages: [PageRef], for chapter: Chapter) {
+        guard !pages.isEmpty else { return }
+        pageCache[chapter.id] = pages
+        pageCacheOrder.removeAll { $0 == chapter.id }
+        pageCacheOrder.append(chapter.id)
+        while pageCacheOrder.count > Self.pageCacheLimit {
+            let oldest = pageCacheOrder.removeFirst()
+            pageCache.removeValue(forKey: oldest)
         }
     }
 
@@ -1208,18 +1296,21 @@ final class AppStore {
 
     /// The whole of what the app holds, as the text of a backup file.
     func backupData() throws -> Data {
-        try Self.encoder.encode(
-            Backup(
-                exported: Date(),
-                library: library,
-                progress: progress,
-                readChapters: readChapters,
-                settings: settings,
-                history: history,
-                categories: categories,
-                readingTime: readingTime.days.isEmpty ? nil : readingTime.days,
-                trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
-            )
+        try Self.encoder.encode(backupSnapshot(exported: Date()))
+    }
+
+    /// The whole of what the app holds as a backup value, ready to encode on any thread.
+    private func backupSnapshot(exported: Date = Date()) -> Backup {
+        Backup(
+            exported: exported,
+            library: library,
+            progress: progress,
+            readChapters: readChapters,
+            settings: settings,
+            history: history,
+            categories: categories,
+            readingTime: readingTime.days.isEmpty ? nil : readingTime.days,
+            trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
         )
     }
 
@@ -1263,11 +1354,12 @@ final class AppStore {
     func runScheduledBackupIfNeeded(now: Date = Date()) async {
         guard isLoaded, let interval = settings.backupSchedule.interval else { return }
         if let last = lastAutomaticBackup, now.timeIntervalSince(last) < interval { return }
-        guard let data = try? backupData() else { return }
+        let snapshot = backupSnapshot(exported: now)
 
         let directory = automaticBackupDirectory
         let url = directory.appendingPathComponent("Tachidoku auto \(Int(now.timeIntervalSince1970)).json")
         let backups = await Task.detached(priority: .utility) { () -> [AutomaticBackup]? in
+            guard let data = try? Self.encoder.encode(snapshot) else { return nil }
             let manager = FileManager.default
             try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
             guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
@@ -1366,13 +1458,19 @@ final class AppStore {
     }
 
     private let saveQueue = DispatchQueue(label: "Yomu.save", qos: .utility)
-    private let saveLock = NSLock()
+    private let saveCondition = NSCondition()
     private var pendingState: PersistedState?
     private var isSaving = false
+    private var flushRequested = false
+    private var lastSaveAt = Date.distantPast
+    /// How close together state writes may land while something changes quickly, as scrolling a
+    /// webtoon does: the newest state always wins, and page turns never wait on the disk.
+    private static let minimumSaveInterval: TimeInterval = 0.4
+    private let saveEncoder = JSONEncoder()
 
     /// Writes the state to disk off the main thread. Saves come in bursts — every page turn
     /// saves progress, and a mode change saves the settings — so only the newest state is
-    /// written: the reader never waits on the disk.
+    /// written, at most a few times a second: the reader never waits on the disk.
     func save() {
         let state = PersistedState(
             library: library,
@@ -1392,37 +1490,56 @@ final class AppStore {
             trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
         )
 
-        saveLock.lock()
+        saveCondition.lock()
         pendingState = state
         if isSaving {
-            saveLock.unlock()
+            saveCondition.unlock()
             return
         }
         isSaving = true
-        saveLock.unlock()
+        saveCondition.unlock()
 
         saveQueue.async { [weak self] in self?.drainSaves() }
     }
 
-    /// Writes the newest state, then again if another one came in while it was writing.
+    /// Writes the newest state, then again if another one came in while it was writing. Waiting
+    /// between writes lets the page turns of a quick scroll share one write.
     private func drainSaves() {
+        saveCondition.lock()
         while true {
-            saveLock.lock()
-            let state = pendingState
+            guard let state = pendingState else {
+                isSaving = false
+                saveCondition.unlock()
+                return
+            }
+            let wait = Self.minimumSaveInterval - Date().timeIntervalSince(lastSaveAt)
+            if wait > 0, !flushRequested {
+                _ = saveCondition.wait(until: Date().addingTimeInterval(wait))
+                continue
+            }
             pendingState = nil
-            if state == nil { isSaving = false }
-            saveLock.unlock()
+            flushRequested = false
+            saveCondition.unlock()
 
-            guard let state else { return }
-            guard let data = try? JSONEncoder().encode(state) else { continue }
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.write(to: stateURL, options: .atomic)
+            if let data = try? saveEncoder.encode(state) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? data.write(to: stateURL, options: .atomic)
+            }
+
+            saveCondition.lock()
+            lastSaveAt = Date()
         }
     }
 
     /// Waits for the queued writes: used when the app is about to be suspended, so the last
     /// page read and the last setting reach the disk.
     func flush() {
+        saveCondition.lock()
+        if pendingState != nil || isSaving {
+            flushRequested = true
+            saveCondition.broadcast()
+        }
+        saveCondition.unlock()
         saveQueue.sync {}
     }
 

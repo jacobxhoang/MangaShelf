@@ -9,7 +9,7 @@
 import Foundation
 import Observation
 
-struct RepositoryExtension: Identifiable, Hashable {
+struct RepositoryExtension: Identifiable, Hashable, Sendable {
     var id: String { packageName }
 
     let packageName: String
@@ -57,7 +57,7 @@ enum RepositoryError: LocalizedError {
 
 @Observable
 final class ExtensionRepositories {
-    struct Repository: Identifiable, Codable, Hashable {
+    struct Repository: Identifiable, Codable, Hashable, Sendable {
         var id: String { urlString }
 
         let urlString: String
@@ -134,6 +134,9 @@ final class ExtensionRepositories {
     private(set) var entries: [String: [RepositoryExtension]] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var loading: Set<String> = []
+    /// Bumped whenever the catalogues or repositories change, so the app store's source
+    /// summaries pick up a new language or a removed repository without asking again.
+    private(set) var revision = 0
 
     /// When each repository's index was last read: the Extensions list asks for
     /// a fresh one when it is old, instead of downloading every index on each visit.
@@ -177,6 +180,7 @@ final class ExtensionRepositories {
         guard !additions.isEmpty else { return }
         repositories.append(contentsOf: additions)
         packageIndex = nil
+        revision += 1
     }
 
     // MARK: - The embedded repository
@@ -231,6 +235,7 @@ final class ExtensionRepositories {
                 repositories[index].signingKey = signingKey
             }
             packageIndex = nil
+            revision += 1
         }
     }
 
@@ -240,8 +245,8 @@ final class ExtensionRepositories {
         else { return nil }
         // The icons sit beside the repository's indexes: the built-in repository's folder.
         let base = URL(string: defaultAddress)?.deletingLastPathComponent()
-        guard let entries = try? protobufIndex(data: data, baseURL: base) else { return nil }
-        return BundledIndex(entries: entries, signingKey: protobufSigningKey(data: data))
+        guard let parsed = try? protobufIndexDetails(data: data, baseURL: base) else { return nil }
+        return BundledIndex(entries: parsed.entries, signingKey: parsed.signingKey)
     }
 
     // MARK: - Reading
@@ -311,6 +316,7 @@ final class ExtensionRepositories {
         errors[repository.id] = nil
         refreshedAt[repository.id] = Date()
         packageIndex = nil
+        revision += 1
     }
 
     func refresh(_ repository: Repository) async {
@@ -323,22 +329,7 @@ final class ExtensionRepositories {
 
         do {
             let fetched = try await Self.fetchIndex(url: url)
-            entries[repository.id] = fetched.entries
-            var changed = false
-            if let index = repositories.firstIndex(where: { $0.id == repository.id }) {
-                if let name = fetched.name, repositories[index].name != name {
-                    repositories[index].name = name
-                    changed = true
-                }
-                if let signingKey = fetched.signingKey, repositories[index].signingKey != signingKey {
-                    repositories[index].signingKey = signingKey
-                    changed = true
-                }
-            }
-            if changed { save() }
-            errors[repository.id] = nil
-            refreshedAt[repository.id] = Date()
-            packageIndex = nil
+            apply(.success(fetched), to: repository)
         } catch {
             errors[repository.id] = error.localizedDescription
         }
@@ -356,6 +347,75 @@ final class ExtensionRepositories {
         await refresh(repository)
     }
 
+    private struct RefreshError: LocalizedError, Sendable {
+        let message: String
+
+        var errorDescription: String? { message }
+    }
+
+    /// Refreshes every repository whose index is old or missing at once, so several
+    /// repositories do not wait for their downloads one after another.
+    @MainActor
+    func refreshAllIfStale(within age: TimeInterval = 600) async {
+        let stale = repositories.filter { repository in
+            if loading.contains(repository.id) { return false }
+            if let read = refreshedAt[repository.id],
+               Date().timeIntervalSince(read) < age,
+               entries[repository.id] != nil {
+                return false
+            }
+            return true
+        }
+        guard !stale.isEmpty else { return }
+        for repository in stale { loading.insert(repository.id) }
+
+        await withTaskGroup(of: (Repository, Result<RepositoryIndex, RefreshError>).self) { group in
+            for repository in stale {
+                group.addTask {
+                    guard let url = URL(string: repository.urlString) else {
+                        return (repository, .failure(
+                            RefreshError(message: RepositoryError.badAddress.localizedDescription)
+                        ))
+                    }
+                    do {
+                        return (repository, .success(try await Self.fetchIndex(url: url)))
+                    } catch {
+                        return (repository, .failure(RefreshError(message: error.localizedDescription)))
+                    }
+                }
+            }
+            for await (repository, result) in group {
+                loading.remove(repository.id)
+                apply(result, to: repository)
+            }
+        }
+    }
+
+    private func apply(_ result: Result<RepositoryIndex, RefreshError>, to repository: Repository) {
+        switch result {
+        case .success(let fetched):
+            entries[repository.id] = fetched.entries
+            var changed = false
+            if let index = repositories.firstIndex(where: { $0.id == repository.id }) {
+                if let name = fetched.name, repositories[index].name != name {
+                    repositories[index].name = name
+                    changed = true
+                }
+                if let signingKey = fetched.signingKey, repositories[index].signingKey != signingKey {
+                    repositories[index].signingKey = signingKey
+                    changed = true
+                }
+            }
+            if changed { save() }
+            errors[repository.id] = nil
+            refreshedAt[repository.id] = Date()
+            packageIndex = nil
+            revision += 1
+        case .failure(let error):
+            errors[repository.id] = error.localizedDescription
+        }
+    }
+
     func remove(_ repository: Repository) {
         guard !repository.isBuiltIn else { return }
         repositories.removeAll { $0.id == repository.id }
@@ -363,6 +423,7 @@ final class ExtensionRepositories {
         errors[repository.id] = nil
         refreshedAt[repository.id] = nil
         packageIndex = nil
+        revision += 1
         save()
     }
 
@@ -370,7 +431,7 @@ final class ExtensionRepositories {
 
     /// An index as a repository publishes it: its extensions, and the key it signs them with
     /// when it names one.
-    struct RepositoryIndex {
+    struct RepositoryIndex: Sendable {
         let entries: [RepositoryExtension]
         let signingKey: String?
         let name: String?
@@ -403,20 +464,22 @@ final class ExtensionRepositories {
         let metadata = await metadataTask
 
         // Repositories publish index.json or index.min.json, or index.pb — a protobuf
-        // catalogue, sometimes gzipped. Pick the reader by what actually arrived.
+        // catalogue, sometimes gzipped. Pick the reader by what actually arrived, and read
+        // each catalogue once: an index can be megabytes of JSON or protobuf.
         if Gzip.isGzip(data) || isProtobuf(data) {
+            let parsed = try protobufIndexDetails(data: data, baseURL: base)
             return RepositoryIndex(
-                entries: try protobufIndex(data: data, baseURL: base),
-                signingKey: protobufSigningKey(data: data) ?? metadata.signingKey,
+                entries: parsed.entries,
+                signingKey: parsed.signingKey ?? metadata.signingKey,
                 name: metadata.name
             )
         }
 
-        let jsonName = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["name"] as? String
+        let parsed = try jsonIndexDetails(data: data, baseURL: url)
         return RepositoryIndex(
-            entries: try jsonIndex(data: data, baseURL: url),
-            signingKey: jsonSigningKey(data: data) ?? metadata.signingKey,
-            name: metadata.name ?? jsonName
+            entries: parsed.entries,
+            signingKey: parsed.signingKey ?? metadata.signingKey,
+            name: metadata.name ?? parsed.name
         )
     }
 
@@ -445,11 +508,30 @@ final class ExtensionRepositories {
 
     // MARK: - JSON index
 
+    private struct ParsedJSONIndex {
+        let entries: [RepositoryExtension]
+        let signingKey: String?
+        let name: String?
+    }
+
     static func jsonIndex(data: Data, baseURL: URL) throws -> [RepositoryExtension] {
+        try jsonIndexDetails(data: data, baseURL: baseURL).entries
+    }
+
+    /// Reads the JSON catalogue once: its entries, its name and the key it signs packages with
+    /// all come from the same parse.
+    private static func jsonIndexDetails(data: Data, baseURL: URL) throws -> ParsedJSONIndex {
         guard let root = try? JSONSerialization.jsonObject(with: data) else {
             throw RepositoryError.unreadable
         }
+        let entries = try jsonEntries(from: root, baseURL: baseURL)
+        let object = root as? [String: Any]
+        let key = (object?["signingKey"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        let name = (object?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return ParsedJSONIndex(entries: entries, signingKey: key, name: name)
+    }
 
+    private static func jsonEntries(from root: Any, baseURL: URL) throws -> [RepositoryExtension] {
         // Two shapes: older repositories publish a plain array of extensions, and newer
         // ones — Keiyoushi's index.json among them — wrap the same list in
         // extensionList.extensions with each package's resources in their own object.
@@ -507,14 +589,6 @@ final class ExtensionRepositories {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private static func jsonSigningKey(data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let key = root["signingKey"] as? String,
-              !key.isEmpty
-        else { return nil }
-        return key.lowercased()
-    }
-
     private static func integer(_ value: Any?) -> Int? {
         if let number = value as? NSNumber { return number.intValue }
         if let text = value as? String { return Int(text) }
@@ -559,9 +633,20 @@ final class ExtensionRepositories {
         return wireType == 2 && first & 0x80 == 0
     }
 
+    private struct ParsedProtobufIndex {
+        let entries: [RepositoryExtension]
+        let signingKey: String?
+    }
+
     /// Reads an index.pb — a protobuf catalogue — into its entries. An icon or package
     /// the catalogue names by a path alone is resolved against `baseURL`, the repository folder.
     static func protobufIndex(data: Data, baseURL: URL? = nil) throws -> [RepositoryExtension] {
+        try protobufIndexDetails(data: data, baseURL: baseURL).entries
+    }
+
+    /// Reads the whole index once: its entries and the key it signs packages with come from the
+    /// same parse, and a gzipped index is unpacked only once.
+    private static func protobufIndexDetails(data: Data, baseURL: URL?) throws -> ParsedProtobufIndex {
         let payload = Gzip.isGzip(data) ? try Gzip.decompress(data) : data
 
         let top: [ProtobufField]
@@ -571,6 +656,8 @@ final class ExtensionRepositories {
             throw RepositoryError.unreadable
         }
 
+        let key = top.first { $0.number == MetadataField.signingKey }?.string?.lowercased()
+
         guard let catalogue = top.first(where: { $0.number == CatalogueField.catalogue }) else {
             throw RepositoryError.unreadable
         }
@@ -578,7 +665,7 @@ final class ExtensionRepositories {
         let entries = catalogue.fields.filter { $0.number == 1 }
         guard !entries.isEmpty else { throw RepositoryError.unreadable }
 
-        return entries
+        let built = entries
             .compactMap { field -> RepositoryExtension? in
                 let fields = field.fields
 
@@ -620,22 +707,7 @@ final class ExtensionRepositories {
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    /// The key a protobuf repository index names at its top level (field 3).
-    private static func protobufSigningKey(data: Data) -> String? {
-        let payload: Data
-        if Gzip.isGzip(data) {
-            guard let unpacked = try? Gzip.decompress(data) else { return nil }
-            payload = unpacked
-        } else {
-            payload = data
-        }
-        guard let top = try? ProtobufReader.fields(in: payload),
-              let key = top.first(where: { $0.number == MetadataField.signingKey })?.string,
-              !key.isEmpty
-        else { return nil }
-        return key.lowercased()
+        return ParsedProtobufIndex(entries: built, signingKey: key?.isEmpty == false ? key : nil)
     }
 
     /// An address the index gives: a full URL as it is, or a path beside the repository

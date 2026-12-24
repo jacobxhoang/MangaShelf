@@ -17,11 +17,18 @@ final class Downloader: NSObject {
     }
 
     private var handlers: [Int: Handler] = [:]
+    private let lock = NSLock()
+    private let delegateQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        return queue
+    }()
 
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
     }()
 
     func download(
@@ -33,8 +40,22 @@ final class Downloader: NSObject {
         request.timeoutInterval = 60
 
         let task = session.downloadTask(with: request)
+        lock.lock()
         handlers[task.taskIdentifier] = Handler(progress: progress, completion: completion)
+        lock.unlock()
         task.resume()
+    }
+
+    private func handler(for id: Int) -> Handler? {
+        lock.lock()
+        defer { lock.unlock() }
+        return handlers[id]
+    }
+
+    private func removeHandler(for id: Int) -> Handler? {
+        lock.lock()
+        defer { lock.unlock() }
+        return handlers.removeValue(forKey: id)
     }
 }
 
@@ -46,11 +67,10 @@ extension Downloader: URLSessionDownloadDelegate {
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        guard let handler = handlers[downloadTask.taskIdentifier], totalBytesExpectedToWrite > 0 else {
-            return
-        }
-
-        handler.progress(min(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 1))
+        guard totalBytesExpectedToWrite > 0,
+              let handler = handler(for: downloadTask.taskIdentifier) else { return }
+        let value = min(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 1)
+        DispatchQueue.main.async { handler.progress(value) }
     }
 
     func urlSession(
@@ -58,24 +78,29 @@ extension Downloader: URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        guard let handler = handlers.removeValue(forKey: downloadTask.taskIdentifier) else { return }
+        guard let handler = removeHandler(for: downloadTask.taskIdentifier) else { return }
 
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            handler.completion(.failure(RepositoryError.badResponse(http.statusCode)))
+            DispatchQueue.main.async {
+                handler.completion(.failure(RepositoryError.badResponse(http.statusCode)))
+            }
             return
         }
 
         do {
+            // The package is read off the main thread; only the finished data comes back to it.
             let data = try Data(contentsOf: location)
-            handler.progress(1)
-            handler.completion(.success(data))
+            DispatchQueue.main.async {
+                handler.progress(1)
+                handler.completion(.success(data))
+            }
         } catch {
-            handler.completion(.failure(error))
+            DispatchQueue.main.async { handler.completion(.failure(error)) }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let handler = handlers.removeValue(forKey: task.taskIdentifier) else { return }
-        handler.completion(.failure(error))
+        guard let error, let handler = removeHandler(for: task.taskIdentifier) else { return }
+        DispatchQueue.main.async { handler.completion(.failure(error)) }
     }
 }

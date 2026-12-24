@@ -149,8 +149,11 @@ struct MangaDetailView: View {
         }
         .task {
             if chapters.isEmpty && seasons.isEmpty {
-                await showCached()
-                await load()
+                // The stored copy shows at once while the source is asked, and the disk read
+                // does not hold up the network call.
+                async let cached: Void = showCached()
+                async let fresh: Void = load()
+                _ = await (cached, fresh)
             }
             await store.refreshTrackerLinks(for: shown)
         }

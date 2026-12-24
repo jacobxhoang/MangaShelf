@@ -19,6 +19,7 @@ struct RepositoryView: View {
     @State private var errorMessage: String?
     @State private var query = ""
     @State private var languageFilter: ExtensionLanguage.Filter = .preferred
+    @State private var availableLanguageCodes: [String] = []
 
     private var entries: [RepositoryExtension] {
         store.extensionRepositories.extensions(for: repository)
@@ -29,33 +30,33 @@ struct RepositoryView: View {
     }
 
     /// The catalogue, narrowed to the chosen languages.
-    private var languageFilteredEntries: [RepositoryExtension] {
+    private func filteredEntries(_ all: [RepositoryExtension]) -> [RepositoryExtension] {
         switch languageFilter {
         case .all:
-            return entries
+            return all
         case .preferred:
             let code = preferredCode
-            return entries.filter { ExtensionLanguage.matches($0.language, code: code) }
+            return all.filter { ExtensionLanguage.matches($0.language, code: code) }
         case .language(let code):
-            return entries.filter { ExtensionLanguage.matches($0.language, code: code) }
+            return all.filter { ExtensionLanguage.matches($0.language, code: code) }
         }
     }
 
-    /// The catalogue, narrowed by the language filter and the search field.
-    private var visibleEntries: [RepositoryExtension] {
+    /// The catalogue, narrowed by the search field from the language-filtered list.
+    private func searchEntries(_ filtered: [RepositoryExtension]) -> [RepositoryExtension] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return languageFilteredEntries }
+        guard !trimmed.isEmpty else { return filtered }
 
-        return languageFilteredEntries.filter { entry in
+        return filtered.filter { entry in
             entry.name.localizedCaseInsensitiveContains(trimmed)
                 || entry.language.localizedCaseInsensitiveContains(trimmed)
                 || entry.packageName.localizedCaseInsensitiveContains(trimmed)
         }
     }
 
-    /// The single languages this repository offers, so the menu can stop at
-    /// those instead of listing every language in the world.
-    private var availableLanguages: [String] {
+    /// The single languages this repository offers, worked out when its index changes instead
+    /// of on every keystroke in the search field.
+    private func computeAvailableLanguages() -> [String] {
         var seen = Set<String>()
         var codes: [String] = []
         for entry in entries {
@@ -110,6 +111,9 @@ struct RepositoryView: View {
             // row offers are the ones the repository publishes now.
             await store.extensionRepositories.refreshIfStale(repository)
         }
+        .task(id: store.extensionRepositories.revision) {
+            availableLanguageCodes = computeAvailableLanguages()
+        }
         .refreshable {
             await store.extensionRepositories.refresh(repository)
         }
@@ -127,7 +131,11 @@ struct RepositoryView: View {
     }
 
     private var list: some View {
-        List {
+        let allEntries = entries
+        let filtered = filteredEntries(allEntries)
+        let visible = searchEntries(filtered)
+
+        return List {
             if let message = store.extensionRepositories.error(for: repository) {
                 Section {
                     Label {
@@ -141,11 +149,11 @@ struct RepositoryView: View {
                 }
             }
 
-            if languageFilteredEntries.isEmpty {
+            if filtered.isEmpty {
                 ContentUnavailableView {
                     Label("No matching languages", systemImage: "globe")
                 } description: {
-                    Text("None of this repository’s \(entries.count) extensions match \(languageFilterTitle).")
+                    Text("None of this repository’s \(allEntries.count) extensions match \(languageFilterTitle).")
                 } actions: {
                     Button("Show all languages") {
                         languageFilter = .all
@@ -153,7 +161,7 @@ struct RepositoryView: View {
                     .buttonStyle(.borderedProminent)
                 }
                 .listRowSeparator(.hidden)
-            } else if visibleEntries.isEmpty {
+            } else if visible.isEmpty {
                 ContentUnavailableView {
                     Label("No extensions match", systemImage: "magnifyingglass")
                 } description: {
@@ -163,7 +171,7 @@ struct RepositoryView: View {
             } else {
                 if languageFilter != .all {
                     HStack(spacing: 8) {
-                        Label("Showing \(languageFilteredEntries.count) of \(entries.count)", systemImage: "globe")
+                        Label("Showing \(filtered.count) of \(allEntries.count)", systemImage: "globe")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
@@ -176,13 +184,13 @@ struct RepositoryView: View {
                     .listRowSeparator(.hidden)
                 }
 
-                ForEach(visibleEntries) { entry in
+                ForEach(visible) { entry in
                     row(for: entry)
                 }
             }
         }
         .listStyle(.plain)
-        .searchable(text: $query, prompt: "Search \(languageFilteredEntries.count) extensions")
+        .searchable(text: $query, prompt: "Search \(filtered.count) extensions")
         .overlay(alignment: .top) {
             if store.extensionRepositories.isRefreshing(repository) {
                 ProgressView()
@@ -198,7 +206,7 @@ struct RepositoryView: View {
                     .tag(ExtensionLanguage.Filter.preferred)
                 Text("All languages")
                     .tag(ExtensionLanguage.Filter.all)
-                ForEach(availableLanguages, id: \.self) { code in
+                ForEach(availableLanguageCodes, id: \.self) { code in
                     Text(ExtensionLanguage.name(code))
                         .tag(ExtensionLanguage.Filter.language(code))
                 }
@@ -301,14 +309,8 @@ struct RepositoryView: View {
     @ViewBuilder
     private func icon(for entry: RepositoryExtension, isInstalled: Bool) -> some View {
         if isInstalled,
-           let installed = store.extensionStore.extensions.first(where: { $0.packageName == entry.packageName }),
-           let image = store.extensionStore.iconImage(for: installed) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 34, height: 34)
-                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+           let installed = store.extensionStore.extensions.first(where: { $0.packageName == entry.packageName }) {
+            LocalExtensionIcon(item: installed)
         } else {
             // The icon the repository publishes, for an entry that isn't installed here yet.
             ExtensionIcon(url: entry.iconURL, size: 34)
@@ -393,5 +395,36 @@ struct RepositoryView: View {
                 }
             }
         })
+    }
+}
+
+
+/// An installed package's own icon, read off the main thread so scrolling the catalogue
+/// never decodes a PNG while the next rows are being laid out.
+private struct LocalExtensionIcon: View {
+    let item: InstalledExtension
+
+    @Environment(AppStore.self) private var store
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "shippingbox")
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+            }
+        }
+        .frame(width: 34, height: 34)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: "\(item.packageName)|\(item.importedAt.timeIntervalSince1970)") {
+            image = await store.extensionStore.iconImageAsync(for: item)
+        }
+        .accessibilityHidden(true)
     }
 }

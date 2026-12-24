@@ -84,6 +84,12 @@ final class DownloadStore {
     /// queue has already dropped by then.
     private var failedJobs: [String: Job] = [:]
 
+    /// Lookups kept beside the lists, so a chapter row answers "downloaded?" in constant time on
+    /// every redraw instead of scanning every entry and pending job.
+    @ObservationIgnored private var entryByKey: [String: Entry] = [:]
+    @ObservationIgnored private var pendingStates: [String: State] = [:]
+    private let saveQueue = DispatchQueue(label: "Yomu.downloads.save", qos: .utility)
+
     private struct Job {
         let chapter: Chapter
         let manga: Manga
@@ -116,6 +122,19 @@ final class DownloadStore {
 
         let known = Set(entries.map(\.key))
         entries = saved.filter { !known.contains($0.key) } + entries
+        refreshLookups()
+    }
+
+    private func refreshLookups() {
+        var byKey: [String: Entry] = [:]
+        byKey.reserveCapacity(entries.count)
+        for entry in entries { byKey[entry.key] = entry }
+        entryByKey = byKey
+
+        var states: [String: State] = [:]
+        states.reserveCapacity(pending.count)
+        for item in pending { states[item.key] = item.state }
+        pendingStates = states
     }
 
     // MARK: - What there is
@@ -143,8 +162,8 @@ final class DownloadStore {
     }
 
     func state(of chapter: Chapter) -> State? {
-        if entries.contains(where: { $0.key == chapter.id }) { return .downloaded }
-        return pending.first(where: { $0.key == chapter.id })?.state
+        if entryByKey[chapter.id] != nil { return .downloaded }
+        return pendingStates[chapter.id]
     }
 
     /// Whether a chapter can be asked for now: not downloaded and not waiting.
@@ -174,6 +193,7 @@ final class DownloadStore {
         guard let job = failedJobs[key] else { return }
         failedJobs[key] = nil
         pending.removeAll { $0.key == key }
+        pendingStates[key] = nil
         enqueue(job.chapter, manga: job.manga)
     }
 
@@ -195,20 +215,13 @@ final class DownloadStore {
     /// A downloaded chapter's pages, read from the container. Nil when there is
     /// no complete copy.
     func pages(for chapter: Chapter) -> [PageRef]? {
-        guard let entry = entries.first(where: { $0.key == chapter.id }) else { return nil }
+        guard let entry = entryByKey[chapter.id] else { return nil }
 
         let folder = folderURL(for: chapter.id)
-        var pages: [PageRef] = []
-
-        for index in 0..<entry.pageCount {
+        return (0..<entry.pageCount).map { index in
             let file = folder.appendingPathComponent(Self.fileName(for: index))
-            guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-            pages.append(
-                PageRef(id: "\(chapter.id)|downloaded|\(index)", index: index, kind: .file(file))
-            )
+            return PageRef(id: "\(chapter.id)|downloaded|\(index)", index: index, kind: .file(file))
         }
-
-        return pages
     }
 
     // MARK: - Asking for downloads
@@ -227,6 +240,7 @@ final class DownloadStore {
                 state: .queued
             )
         )
+        pendingStates[key] = .queued
         jobs.append(Job(chapter: chapter, manga: manga))
         start()
     }
@@ -239,6 +253,7 @@ final class DownloadStore {
 
     func remove(_ entry: Entry) {
         entries.removeAll { $0.key == entry.key }
+        entryByKey[entry.key] = nil
         let folder = folderURL(for: entry.key)
         Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: folder)
@@ -248,11 +263,12 @@ final class DownloadStore {
 
     /// Removes a download by its chapter, or drops a chapter that is waiting.
     func remove(key: String) {
-        if let entry = entries.first(where: { $0.key == key }) {
+        if let entry = entryByKey[key] {
             remove(entry)
         } else {
             jobs.removeAll { $0.chapter.id == key }
             pending.removeAll { $0.key == key }
+            pendingStates[key] = nil
             failedJobs[key] = nil
         }
     }
@@ -267,11 +283,22 @@ final class DownloadStore {
         }
     }
 
+    /// Chapters downloading side by side, so a queue of them keeps the extension runtime and the
+    /// network busy instead of waiting for one chapter's page list before starting the next.
+    private static let parallelChapters = 2
+
     @MainActor
     private func run() async {
         while !jobs.isEmpty {
-            let job = jobs.removeFirst()
-            await process(job)
+            let batch = Array(jobs.prefix(Self.parallelChapters))
+            jobs.removeFirst(batch.count)
+            await withTaskGroup(of: Void.self) { group in
+                for job in batch {
+                    group.addTask { @MainActor in
+                        await self.process(job)
+                    }
+                }
+            }
         }
         isRunning = false
     }
@@ -285,9 +312,11 @@ final class DownloadStore {
             let entry = try await download(job)
             failedJobs[key] = nil
 
-            if pending.contains(where: { $0.key == key }) {
+            if pendingStates[key] != nil {
                 entries.append(entry)
+                entryByKey[entry.key] = entry
                 pending.removeAll { $0.key == key }
+                pendingStates[key] = nil
                 save()
             } else {
                 // The chapter was removed while it was downloading.
@@ -303,6 +332,7 @@ final class DownloadStore {
     private func setState(_ state: State, for key: String) {
         guard let index = pending.firstIndex(where: { $0.key == key }) else { return }
         pending[index].state = state
+        pendingStates[key] = state
     }
 
     // MARK: - Writing the pages
@@ -384,9 +414,11 @@ final class DownloadStore {
                 destination: file
             )
             if downloaded.standardizedFileURL != file.standardizedFileURL {
-                let data = try Data(contentsOf: downloaded)
-                try data.write(to: file, options: .atomic)
-                return Int64(data.count)
+                let manager = FileManager.default
+                try? manager.removeItem(at: file)
+                try manager.copyItem(at: downloaded, to: file)
+                let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return Int64(size)
             }
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return Int64(size)
@@ -443,7 +475,11 @@ final class DownloadStore {
     // MARK: - Persistence
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: metadataURL, options: .atomic)
+        let snapshot = entries
+        let url = metadataURL
+        saveQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
 }
