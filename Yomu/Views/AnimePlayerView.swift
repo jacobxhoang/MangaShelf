@@ -194,6 +194,36 @@ struct AnimePlayerView: View {
 
     private var source: (any MangaSource)? { store.source(id: manga.sourceID) }
 
+    /// An opening, ending or recap the playhead is inside, with the label the skip button shows.
+    private struct SkipRange: Equatable {
+        let timestamp: VideoTimestamp
+        let title: String
+    }
+
+    private var activeSkipRange: SkipRange? {
+        guard let stream = selectedStream, playback.isReady, playback.error == nil else { return nil }
+        let time = playback.currentTime
+        for timestamp in stream.timestamps where time >= timestamp.start && time < timestamp.end {
+            if let title = Self.skipTitle(for: timestamp.type) {
+                return SkipRange(timestamp: timestamp, title: title)
+            }
+        }
+        return nil
+    }
+
+    private static func skipTitle(for type: String) -> String? {
+        switch type.lowercased() {
+        case "opening", "mixedop": return "Skip intro"
+        case "ending": return "Skip outro"
+        case "recap": return "Skip recap"
+        default: return nil
+        }
+    }
+
+    private func secondsLeft(in range: SkipRange) -> Int {
+        max(Int((range.timestamp.end - playback.currentTime).rounded(.up)), 0)
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -231,8 +261,41 @@ struct AnimePlayerView: View {
                         .transition(.opacity)
                 }
             }
+
+            if let skip = activeSkipRange {
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button {
+                            skipActive(skip)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.caption.weight(.semibold))
+                                Text(skip.title)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("\(secondsLeft(in: skip))s")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(.black.opacity(0.55), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(skip.title), \(secondsLeft(in: skip)) seconds left")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, controlsVisible ? 132 : 28)
+                }
+                .transition(.opacity)
+                .zIndex(1)
+            }
         }
         .animation(.easeInOut(duration: 0.2), value: controlsVisible)
+        .animation(.easeInOut(duration: 0.2), value: activeSkipRange != nil)
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
         .task(id: episode.id) { await loadHosters() }
@@ -629,6 +692,11 @@ struct AnimePlayerView: View {
             withAnimation { controlsVisible = true }
             scheduleHide()
         }
+    }
+
+    private func skipActive(_ range: SkipRange) {
+        playback.seek(to: range.timestamp.end)
+        if controlsVisible { scheduleHide() }
     }
 
     private func scheduleHide() {

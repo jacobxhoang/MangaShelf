@@ -86,6 +86,15 @@ struct StatisticsView: View {
         }
         .navigationTitle("Statistics")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    YearRecapView()
+                } label: {
+                    Label("Year in Reading", systemImage: "trophy")
+                }
+            }
+        }
     }
 
     private func variableCount(_ count: Int) -> String {

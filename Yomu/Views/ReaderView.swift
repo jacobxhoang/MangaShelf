@@ -63,6 +63,8 @@ struct ReaderView: View {
     @State private var viewSize: CGSize = .zero
     /// The title's chapter list, opened to move to another chapter without leaving the page.
     @State private var showsChapters = false
+    /// Whether the brightness slider is open beneath the reader's top bar.
+    @State private var showsBrightness = false
 
     /// When the chapter came on screen. The time until it leaves, or the app goes behind another,
     /// is added to the reading statistics.
@@ -175,6 +177,14 @@ struct ReaderView: View {
             content
                 .ignoresSafeArea()
 
+            if store.settings.readerBrightness > 0 {
+                Color.black
+                    .opacity(min(max(store.settings.readerBrightness, 0), 1) * 0.85)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             if isLoading {
                 ProgressView()
                     .controlSize(.large)
@@ -216,6 +226,25 @@ struct ReaderView: View {
 
             if showChrome && !isLoading {
                 chrome
+            }
+
+            if incognito && !(showChrome && !isLoading) {
+                VStack {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Image(systemName: "theatermasks.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 34, height: 34)
+                            .glassEffect(.regular, in: .circle)
+                            .padding(.top, Space.tight)
+                            .padding(.trailing, Space.edge)
+                            .accessibilityLabel("Incognito")
+                    }
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
         }
         .statusBarHidden(!showChrome)
@@ -443,6 +472,11 @@ struct ReaderView: View {
     private var chrome: some View {
         VStack(spacing: 0) {
             topBar
+            if showsBrightness {
+                brightnessControl
+                    .padding(.top, Space.snug)
+                    .transition(.opacity)
+            }
             Spacer(minLength: 0)
             bottomBar
         }
@@ -459,20 +493,35 @@ struct ReaderView: View {
                     close()
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(manga.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(chapter.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(spacing: Space.tight) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(manga.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(chapter.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if incognito {
+                        Image(systemName: "theatermasks.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel("Incognito")
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 7)
                 .frame(minHeight: 44)
                 .glassEffect(.regular, in: .capsule)
+
+                glassIconButton(showsBrightness ? "sun.max.fill" : "sun.min", label: showsBrightness ? "Hide brightness" : "Brightness") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showsBrightness.toggle()
+                    }
+                }
 
                 glassIconButton("list.bullet", label: "Chapters") {
                     showsChapters = true
@@ -490,6 +539,9 @@ struct ReaderView: View {
                         }
                     }
                     Divider()
+                    Toggle(isOn: incognitoBinding) {
+                        Label("Incognito", systemImage: "theatermasks")
+                    }
                     if mode.isPaged {
                         Toggle("Double page", isOn: $doublePage)
                     }
@@ -510,10 +562,28 @@ struct ReaderView: View {
                         .contentShape(.circle)
                         .glassEffect(.regular.interactive(), in: .circle)
                 }
-                .accessibilityLabel("Reading mode, tap zones and page layout")
+                .accessibilityLabel("Reading mode, tap zones, incognito and page layout")
             }
         }
         .frame(maxWidth: 560)
+    }
+
+    private var brightnessControl: some View {
+        HStack(spacing: Space.snug) {
+            Image(systemName: "sun.min")
+                .accessibilityHidden(true)
+            Slider(value: brightnessBinding, in: 0...1)
+                .accessibilityLabel("Brightness")
+                .accessibilityValue("\(Int((store.settings.readerBrightness * 100).rounded())) percent")
+            Image(systemName: "sun.max.fill")
+                .accessibilityHidden(true)
+        }
+        .font(.caption)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 520)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private func glassIconButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
@@ -613,7 +683,40 @@ struct ReaderView: View {
     private func toggleChrome() {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             showChrome.toggle()
+            if !showChrome { showsBrightness = false }
         }
+    }
+
+    /// Whether reading should leave history, progress, read marks and statistics untouched.
+    private var incognito: Bool { store.settings.incognito }
+
+    private var incognitoBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.incognito },
+            set: { value in
+                // Time read belongs to the setting it was read under.
+                recordReadingTime()
+                store.settings.incognito = value
+                store.save()
+                readingSince = Date()
+            }
+        )
+    }
+
+    private var brightnessBinding: Binding<Double> {
+        Binding(
+            get: { min(max(store.settings.readerBrightness, 0), 1) },
+            set: { value in
+                store.settings.readerBrightness = min(max(value, 0), 1)
+                store.save()
+            }
+        )
+    }
+
+    /// Marks a chapter read for the reader, unless incognito reading is on.
+    private func markRead(_ target: Chapter) {
+        guard !incognito else { return }
+        store.markRead(target, manga: manga)
     }
 
     private var tapHint: String {
@@ -792,10 +895,10 @@ struct ReaderView: View {
         guard let passed = later.max() else { return }
 
         if !store.isRead(chapter) {
-            store.markRead(chapter, manga: manga)
+            markRead(chapter)
         }
         for section in webtoonFeed[(activeIndex + 1)..<passed] where !store.isRead(section.chapter) {
-            store.markRead(section.chapter, manga: manga)
+            markRead(section.chapter)
         }
     }
 
@@ -863,10 +966,10 @@ struct ReaderView: View {
         guard section.chapter.id != chapter.id else { return }
 
         for earlier in webtoonFeed[..<index] where !store.isRead(earlier.chapter) {
-            store.markRead(earlier.chapter, manga: manga)
+            markRead(earlier.chapter)
         }
         if index > 0, !store.isRead(chapter) {
-            store.markRead(chapter, manga: manga)
+            markRead(chapter)
         }
         chapter = section.chapter
         pages = section.pages
@@ -901,7 +1004,9 @@ struct ReaderView: View {
     /// leaves or the app goes behind another one. Time spent in another app does not count.
     private func recordReadingTime() {
         let now = Date()
-        store.readingTime.record(now.timeIntervalSince(readingSince))
+        if !incognito {
+            store.readingTime.record(now.timeIntervalSince(readingSince))
+        }
         readingSince = now
     }
 
@@ -935,7 +1040,7 @@ struct ReaderView: View {
     /// keeps whatever marks it had.
     private func open(_ next: Chapter, finished: Bool = true) {
         if finished {
-            store.markRead(chapter, manga: manga)
+            markRead(chapter)
             store.flush()
         }
 

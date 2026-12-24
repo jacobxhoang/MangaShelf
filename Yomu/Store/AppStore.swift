@@ -648,6 +648,24 @@ final class AppStore {
         save()
     }
 
+    /// Whether a title is kept at the top of the library.
+    func isPinned(_ manga: Manga) -> Bool {
+        library.first(where: { $0.manga.id == manga.id })?.pinned ?? false
+    }
+
+    /// Pins a title above the chosen sort order, or lets it fall back into it.
+    func setPinned(_ pinned: Bool, for manga: Manga) {
+        guard let index = library.firstIndex(where: { $0.manga.id == manga.id }) else { return }
+        let value: Bool? = pinned ? true : nil
+        guard library[index].pinned != value else { return }
+        library[index].pinned = value
+        save()
+    }
+
+    func togglePinned(_ manga: Manga) {
+        setPinned(!isPinned(manga), for: manga)
+    }
+
     /// Asks every source in the library for its chapter list and keeps what is newer than the
     /// newest chapter already seen. A title checked for the first time is only marked as seen:
     /// its whole list is not "new".
@@ -858,9 +876,9 @@ final class AppStore {
     private static let historyLimit = 300
 
     /// Records a chapter being opened or turned: the entry moves to the top with the page it
-    /// reached.
+    /// reached. Incognito reading leaves history untouched.
     func recordHistory(manga: Manga, chapter: Chapter, page: Int, total: Int) {
-        guard total > 0 else { return }
+        guard !settings.incognito, total > 0 else { return }
 
         let entry = HistoryEntry(
             manga: manga,
@@ -928,7 +946,7 @@ final class AppStore {
     }
 
     func updateProgress(manga: Manga, chapter: Chapter, page: Int, total: Int) {
-        guard total > 0 else { return }
+        guard !settings.incognito, total > 0 else { return }
         let clamped = min(max(page, 0), total - 1)
 
         progress[manga.id] = ReadingProgress(

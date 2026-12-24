@@ -32,6 +32,9 @@ struct LibraryView: View {
         sortTask = Task {
             let sorted = await Task.detached(priority: .userInitiated) {
                 library.sorted { left, right in
+                    let leftPinned = left.pinned ?? false
+                    let rightPinned = right.pinned ?? false
+                    if leftPinned != rightPinned { return leftPinned }
                     switch order {
                     case .title:
                         return left.manga.title.localizedStandardCompare(right.manga.title) == .orderedAscending
@@ -412,6 +415,10 @@ struct LibraryView: View {
             isSelecting = true
             selection = [entry.manga.id]
         }
+        let isPinned = entry.pinned == true
+        Button(isPinned ? "Unpin from top" : "Pin to top", systemImage: isPinned ? "pin.slash" : "pin") {
+            store.setPinned(!isPinned, for: entry.manga)
+        }
         Button("Remove from library", systemImage: "trash", role: .destructive) {
             store.removeFromLibrary(entry.manga)
         }
@@ -613,6 +620,17 @@ private struct LibraryCell: View {
             subtitle: subtitle,
             progress: readingFraction
         )
+        .overlay(alignment: .topLeading) {
+            if entry.pinned == true {
+                Image(systemName: "pin.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(5)
+                    .background(.black.opacity(0.55), in: Circle())
+                    .padding(6)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if isSelected {
                 Image(systemName: "checkmark.circle.fill")
@@ -624,7 +642,7 @@ private struct LibraryCell: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([entry.pinned == true ? "Pinned" : nil, entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -678,6 +696,13 @@ private struct LibraryListCell: View {
 
             Spacer(minLength: Space.tight)
 
+            if entry.pinned == true {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+
             if isSelected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
@@ -694,7 +719,7 @@ private struct LibraryListCell: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.manga.title), \(countsLine)")
+        .accessibilityLabel([entry.pinned == true ? "Pinned" : nil, entry.manga.title, countsLine].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 

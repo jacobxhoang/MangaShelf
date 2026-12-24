@@ -117,6 +117,7 @@ struct MangaDetailView: View {
             if let link = store.source(id: shown.sourceID)?.webURL(for: shown) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        pinButton
                         categoriesButton
                         migrateButton
                         if !isAnime { autoDownloadButton }
@@ -133,6 +134,7 @@ struct MangaDetailView: View {
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        pinButton
                         categoriesButton
                         migrateButton
                         if !isAnime { autoDownloadButton }
@@ -358,6 +360,16 @@ struct MangaDetailView: View {
                 count == 0 ? "Categories" : "Categories (\(count))",
                 systemImage: "square.stack"
             )
+        }
+        .disabled(!store.isInLibrary(shown))
+    }
+
+    private var pinButton: some View {
+        let pinned = store.isPinned(shown)
+        return Button {
+            store.setPinned(!pinned, for: shown)
+        } label: {
+            Label(pinned ? "Unpin from top" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin")
         }
         .disabled(!store.isInLibrary(shown))
     }

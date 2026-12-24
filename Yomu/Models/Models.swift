@@ -288,6 +288,8 @@ struct LibraryEntry: Codable, Hashable, Identifiable {
     var resumePage: Int? = nil
     /// Download new chapters of this title as an update check finds them.
     var autoDownload: Bool? = nil
+    /// Kept at the top of the library, ahead of the chosen sort order.
+    var pinned: Bool? = nil
 
     var id: String { manga.id }
 
@@ -557,6 +559,10 @@ struct Settings: Codable, Hashable {
     var readerTapLayout: ReaderTapLayout = .edgesAndCenter
     /// How often the app keeps an automatic backup in its own folder.
     var backupSchedule: BackupSchedule = .off
+    /// Reading without keeping history, progress, read marks, statistics or tracker progress.
+    var incognito: Bool = false
+    /// How much the reader dims the pages, from 0 (off) to 1 (nearly black).
+    var readerBrightness: Double = 0
 
     init() {}
 
@@ -574,6 +580,8 @@ struct Settings: Codable, Hashable {
         case readerBackground
         case readerTapLayout
         case backupSchedule
+        case incognito
+        case readerBrightness
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -592,6 +600,8 @@ struct Settings: Codable, Hashable {
         readerBackground = try container.decodeIfPresent(ReaderBackground.self, forKey: .readerBackground) ?? .black
         readerTapLayout = try container.decodeIfPresent(ReaderTapLayout.self, forKey: .readerTapLayout) ?? .edgesAndCenter
         backupSchedule = try container.decodeIfPresent(BackupSchedule.self, forKey: .backupSchedule) ?? .off
+        incognito = try container.decodeIfPresent(Bool.self, forKey: .incognito) ?? false
+        readerBrightness = min(max(try container.decodeIfPresent(Double.self, forKey: .readerBrightness) ?? 0, 0), 1)
     }
 }
 
