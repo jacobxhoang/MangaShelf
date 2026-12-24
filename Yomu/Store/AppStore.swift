@@ -24,6 +24,19 @@ final class AppStore {
     let extensionStore: ExtensionStore
     let extensionRepositories: ExtensionRepositories
     let downloads: DownloadStore
+    /// Titles linked to MyAnimeList or AniList, by the title's id.
+    var trackerLinks: [String: TrackerLink] = [:]
+
+    @ObservationIgnored private var trackerStore: TrackerStore?
+
+    /// MyAnimeList and AniList sign-ins and requests, made when first looked at.
+    @MainActor
+    var trackers: TrackerStore {
+        if let trackerStore { return trackerStore }
+        let store = TrackerStore()
+        trackerStore = store
+        return store
+    }
 
     /// How long the reader was open, by the day: Mihon's statistics adds it up as time read.
     let readingTime: ReadingTime
@@ -138,6 +151,7 @@ final class AppStore {
             categories = state.categories ?? []
             readingTime.restore(state.readingTime ?? [:])
             lastAutomaticBackup = state.lastAutomaticBackup
+            trackerLinks = state.trackerLinks ?? [:]
         }
 
         if state != nil {
@@ -878,6 +892,7 @@ final class AppStore {
         if clamped >= total - 1 {
             if readChapters.insert(chapter.id).inserted {
                 adjustUnreadCount(for: manga.id, by: -1)
+                syncTracker(mangaID: manga.id, chapterNumber: chapter.number)
             }
             settleUpdate(for: chapter, mangaID: manga.id)
         }
@@ -888,6 +903,7 @@ final class AppStore {
     func markRead(_ chapter: Chapter, manga: Manga) {
         if readChapters.insert(chapter.id).inserted {
             adjustUnreadCount(for: manga.id, by: -1)
+            syncTracker(mangaID: manga.id, chapterNumber: chapter.number)
         }
         settleUpdate(for: chapter, mangaID: manga.id)
         save()
@@ -910,12 +926,20 @@ final class AppStore {
     /// Every chapter of a title at once, as Mihon's "Mark all as read" does.
     func markAllRead(_ chapters: [Chapter], manga: Manga) {
         guard !chapters.isEmpty else { return }
-        var newlyRead = 0
+        var newlyRead: [Chapter] = []
         for chapter in chapters {
-            if readChapters.insert(chapter.id).inserted { newlyRead += 1 }
+            if readChapters.insert(chapter.id).inserted { newlyRead.append(chapter) }
             settleUpdate(for: chapter, mangaID: manga.id)
         }
-        if newlyRead > 0 { adjustUnreadCount(for: manga.id, by: -newlyRead) }
+        if !newlyRead.isEmpty {
+            adjustUnreadCount(for: manga.id, by: -newlyRead.count)
+            if let highest = newlyRead
+                .filter({ TrackerLink.chapterProgress($0.number) != nil })
+                .map(\.number)
+                .max() {
+                syncTracker(mangaID: manga.id, chapterNumber: highest)
+            }
+        }
         save()
     }
 
@@ -934,6 +958,72 @@ final class AppStore {
             }
         }
         save()
+    }
+
+    // MARK: - Tracking
+
+    func trackerLink(for manga: Manga, service: TrackerService) -> TrackerLink? {
+        guard let link = trackerLinks[manga.id], link.service == service else { return nil }
+        return link
+    }
+
+    @MainActor
+    func linkTracker(manga: Manga, service: TrackerService, result: TrackerSearchResult) async throws {
+        let link = try await trackers.fetchLink(entryID: result.id, on: service)
+        trackerLinks[manga.id] = link
+        save()
+    }
+
+    @MainActor
+    func refreshTrackerLink(for manga: Manga, service: TrackerService) async throws {
+        guard let link = trackerLink(for: manga, service: service) else { return }
+        let updated = try await trackers.refresh(link)
+        trackerLinks[manga.id] = updated
+        save()
+    }
+
+    /// Pulls the linked entry's current score and progress as a title's page opens.
+    @MainActor
+    func refreshTrackerLinks(for manga: Manga) async {
+        guard let link = trackerLinks[manga.id], trackers.isSignedIn(link.service) else { return }
+        guard let updated = try? await trackers.refresh(link) else { return }
+        guard let current = trackerLinks[manga.id],
+              current.service == link.service,
+              current.entryID == link.entryID
+        else { return }
+        trackerLinks[manga.id] = updated
+        save()
+    }
+
+    @MainActor
+    func unlinkTracker(for manga: Manga, service: TrackerService) {
+        guard trackerLinks[manga.id]?.service == service else { return }
+        trackerLinks.removeValue(forKey: manga.id)
+        save()
+    }
+
+    @MainActor
+    func signOutTracker(_ service: TrackerService) {
+        trackers.signOut(of: service)
+        trackerLinks = trackerLinks.filter { $0.value.service != service }
+        save()
+    }
+
+    /// Sends a chapter that has just been read to the service the title is linked to.
+    private func syncTracker(mangaID: String, chapterNumber: Double) {
+        guard let link = trackerLinks[mangaID],
+              let progress = TrackerLink.chapterProgress(chapterNumber)
+        else { return }
+        Task { @MainActor in
+            guard trackers.isSignedIn(link.service) else { return }
+            guard let updated = try? await trackers.sendProgress(progress, link: link) else { return }
+            guard let current = trackerLinks[mangaID],
+                  current.service == link.service,
+                  current.entryID == link.entryID
+            else { return }
+            trackerLinks[mangaID] = updated
+            save()
+        }
     }
 
     // MARK: - Backup
@@ -955,6 +1045,8 @@ final class AppStore {
         var categories: [LibraryCategory] = []
         /// Optional so a backup written before reading time existed still restores.
         var readingTime: [String: Double]? = nil
+        /// Optional so a backup written before tracking existed still restores.
+        var trackerLinks: [String: TrackerLink]? = nil
     }
 
     enum BackupError: LocalizedError {
@@ -989,7 +1081,8 @@ final class AppStore {
                 settings: settings,
                 history: history,
                 categories: categories,
-                readingTime: readingTime.days.isEmpty ? nil : readingTime.days
+                readingTime: readingTime.days.isEmpty ? nil : readingTime.days,
+                trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
             )
         )
     }
@@ -1103,6 +1196,7 @@ final class AppStore {
         history = backup.history
         categories = backup.categories
         readingTime.restore(backup.readingTime ?? [:])
+        trackerLinks = backup.trackerLinks ?? [:]
         updates = [:]
         // Backups written while the sample shelf or the local-file source existed can name
         // titles those sources no longer offer.
@@ -1132,6 +1226,7 @@ final class AppStore {
         var lastAutomaticBackup: Date? = nil
         var categories: [LibraryCategory]? = nil
         var readingTime: [String: Double]? = nil
+        var trackerLinks: [String: TrackerLink]? = nil
     }
 
     private let saveQueue = DispatchQueue(label: "Yomu.save", qos: .utility)
@@ -1157,7 +1252,8 @@ final class AppStore {
             lastBackup: lastBackup,
             lastAutomaticBackup: lastAutomaticBackup,
             categories: categories.isEmpty ? nil : categories,
-            readingTime: readingTime.days.isEmpty ? nil : readingTime.days
+            readingTime: readingTime.days.isEmpty ? nil : readingTime.days,
+            trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
         )
 
         saveLock.lock()

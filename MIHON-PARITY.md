@@ -20,16 +20,18 @@ history, backup, categories and migration.
 | Updates: check the library for new chapters | Yes, with per-title counts, unread counts and auto-download | `Store/AppStore.swift`, `Views/LibraryView.swift` |
 | History | Yes, newest first, with the page reached | `Views/HistoryView.swift` |
 | Downloads for offline reading | Chapters and whole unread lists; remove read chapters or everything | `Sources/DownloadStore.swift`, `Views/DownloadsView.swift` |
-| Backup and restore | One JSON file with the library, progress, marks, settings, history, categories | `Views/BackupView.swift` |
+| Backup and restore | One JSON file with the library, progress, marks, settings, history, categories and tracker links; daily or weekly automatic backups kept in the app | `Views/BackupView.swift`, `Store/AppStore.swift` |
+| Tracking: MyAnimeList and AniList | Sign in from a title page, search and link the entry, see its score and progress, send progress as chapters are read or marked read | `Store/TrackerStore.swift`, `Views/TrackerLinkView.swift` |
 | Migrate a title to another source | Yes; read marks and place come back by chapter number | `Views/MigrateView.swift` |
 | Extensions: install, update, remove | Repositories, updates per extension, update all | `Views/ExtensionsView.swift`, `Views/RepositoryView.swift` |
 | Extension sources themselves | The extension's own Kotlin on an embedded JVM (Nobu host) | `Sources/NobuRuntimeSource.swift`, `ExtensionRuntime/` |
 
 ## Deliberate gaps
 
-- **Tracking** (MAL, AniList, Kitsu, Shikimori, Bangumi). These need OAuth apps registered with
-  each service and a client secret kept server-side; there is nowhere here to hold that, and
-  signing in cannot be tested from this device. Not started rather than half-built.
+- **Other trackers** (Kitsu, Shikimori, Bangumi). MyAnimeList and AniList are built; the other
+  services need their own OAuth apps and API mappings.
+- **Background backups and updates.** iOS does not run the app on a schedule; scheduled backups
+  and the update check run when the app opens, comes back to the front or the user asks.
 - **Reading a novel source as text.** Novel extensions run (the host reports them), but the
   reader is a page reader; a text chapter has no pages to show.
 - **Anime sources.** The app is a manga reader; anime extensions are listed as installed but

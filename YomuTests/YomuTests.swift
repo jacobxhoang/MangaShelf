@@ -504,7 +504,17 @@ struct BackupShapeTests {
             readChapters: [chapter.id],
             settings: Settings(),
             history: [HistoryEntry(manga: manga, chapter: chapter, page: 4, total: 20, date: Date(timeIntervalSince1970: 1_700_000_000))],
-            categories: [LibraryCategory(id: "c1", name: "Romance")]
+            categories: [LibraryCategory(id: "c1", name: "Romance")],
+            trackerLinks: [manga.id: TrackerLink(
+                service: .myAnimeList,
+                entryID: 42,
+                entryTitle: "One",
+                score: 8,
+                progress: 3,
+                total: 12,
+                status: "reading",
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+            )]
         )
 
         // The view writes with ISO dates and reads them back the same way.
@@ -521,6 +531,101 @@ struct BackupShapeTests {
         #expect(restored.readChapters.contains(chapter.id))
         #expect(restored.history.first?.total == 20)
         #expect(restored.categories.first?.name == "Romance")
+        #expect(restored.trackerLinks?[manga.id]?.entryID == 42)
+        #expect(restored.trackerLinks?[manga.id]?.progress == 3)
+    }
+}
+
+struct TrackerTests {
+    @Test func aChapterNumberBecomesProgress() {
+        #expect(TrackerLink.chapterProgress(12.7) == 12)
+        #expect(TrackerLink.chapterProgress(1) == 1)
+        #expect(TrackerLink.chapterProgress(0) == 0)
+        #expect(TrackerLink.chapterProgress(-1) == nil)
+        #expect(TrackerLink.chapterProgress(.infinity) == nil)
+    }
+
+    @Test func aLinkedEntryReadsAsProgressAndScore() {
+        let mal = TrackerLink(
+            service: .myAnimeList,
+            entryID: 1,
+            entryTitle: "One",
+            score: 8,
+            progress: 12,
+            total: 250,
+            status: "reading",
+            updatedAt: nil
+        )
+        #expect(mal.progressText == "12 / 250 chapters")
+        #expect(mal.scoreText == "Score 8 / 10")
+        #expect(mal.statusText == "Reading")
+        #expect(mal.summary == "12 / 250 chapters · Score 8 / 10")
+
+        let aniList = TrackerLink(
+            service: .aniList,
+            entryID: 2,
+            entryTitle: "Two",
+            score: 85,
+            progress: 0,
+            total: nil,
+            status: "CURRENT",
+            updatedAt: nil
+        )
+        #expect(aniList.progressText == "Not started")
+        #expect(aniList.scoreText == "Score 85 / 100")
+        #expect(aniList.statusText == "Reading")
+    }
+
+    @Test func myAnimeListSearchAndEntryAreRead() throws {
+        let search = Data("""
+        {"data":[{"node":{"id":7,"title":"One Piece","num_chapters":1100,"start_date":"1997-07-22"}}]}
+        """.utf8)
+        let found = try TrackerStore.parseMALSearch(search)
+        #expect(found.count == 1)
+        #expect(found.first?.id == 7)
+        #expect(found.first?.title == "One Piece")
+        #expect(found.first?.subtitle == "1997 · 1100 chapters")
+
+        let entry = Data("""
+        {"id":7,"title":"One Piece","num_chapters":1100,
+         "my_list_status":{"status":"reading","score":9,"num_chapters_read":42}}
+        """.utf8)
+        let link = try TrackerStore.parseMALMangaDetail(entry)
+        #expect(link.service == .myAnimeList)
+        #expect(link.entryID == 7)
+        #expect(link.progress == 42)
+        #expect(link.total == 1100)
+        #expect(link.score == 9)
+        #expect(link.status == "reading")
+    }
+
+    @Test func aniListSearchAndEntryAreRead() throws {
+        let search = Data("""
+        {"data":{"Page":{"media":[
+          {"id":30013,"title":{"userPreferred":"One Piece"},"chapters":1100,"startDate":{"year":1997}}
+        ]}}}
+        """.utf8)
+        let found = try TrackerStore.parseAniListSearch(search)
+        #expect(found.first?.id == 30013)
+        #expect(found.first?.title == "One Piece")
+        #expect(found.first?.subtitle == "1997 · 1100 chapters")
+
+        let entry = Data("""
+        {"data":{"Media":{"id":30013,"title":{"userPreferred":"One Piece"},"chapters":1100,
+          "mediaListEntry":{"status":"CURRENT","score":75,"progress":12}}}}
+        """.utf8)
+        let link = try TrackerStore.parseAniListMedia(entry)
+        #expect(link.service == .aniList)
+        #expect(link.progress == 12)
+        #expect(link.total == 1100)
+        #expect(link.score == 75)
+        #expect(link.statusText == "Reading")
+
+        let updated = Data("""
+        {"data":{"SaveMediaListEntry":{"status":"CURRENT","score":75,"progress":13}}}
+        """.utf8)
+        let saved = try TrackerStore.parseAniListEntry(updated, updating: link)
+        #expect(saved.progress == 13)
     }
 }
 

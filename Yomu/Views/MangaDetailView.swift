@@ -20,6 +20,7 @@ struct MangaDetailView: View {
     @State private var tagSearch: TagSearch?
     @State private var showsCategories = false
     @State private var showsMigrate = false
+    @State private var linkingService: TrackerService?
 
     /// Heights of the summary at full length and at three lines, measured to know whether
     /// the preview cuts it off, whatever the screen width and text size.
@@ -73,6 +74,7 @@ struct MangaDetailView: View {
                     summary
                 }
                 downloadsRow
+                trackingSection
                 chapterSection
             }
             .padding(Space.edge)
@@ -123,6 +125,7 @@ struct MangaDetailView: View {
                 await showCached()
                 await load()
             }
+            await store.refreshTrackerLinks(for: shown)
         }
         .navigationDestination(item: $tagSearch) { search in
             TagSearchView(
@@ -136,6 +139,9 @@ struct MangaDetailView: View {
         }
         .sheet(isPresented: $showsMigrate) {
             MigrateView(manga: shown)
+        }
+        .sheet(item: $linkingService) { service in
+            TrackerLinkView(manga: shown, service: service)
         }
         .fullScreenCover(item: $reading) { chapter in
             ReaderView(manga: shown, chapter: chapter)
@@ -397,6 +403,55 @@ struct MangaDetailView: View {
             pieces.append("\(active) in progress")
         }
         return pieces.isEmpty ? "None" : pieces.joined(separator: " · ")
+    }
+
+    // MARK: - Tracking
+
+    private var trackingSection: some View {
+        VStack(alignment: .leading, spacing: Space.snug) {
+            Text("Tracking")
+                .font(.headline)
+
+            VStack(spacing: 0) {
+                ForEach(TrackerService.allCases) { service in
+                    trackingRow(service)
+                    if service != TrackerService.allCases.last {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    private func trackingRow(_ service: TrackerService) -> some View {
+        let link = store.trackerLink(for: shown, service: service)
+        return HStack(spacing: Space.snug) {
+            Image(systemName: service.symbol)
+                .foregroundStyle(.tint)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(service.title)
+                    .font(.subheadline)
+                Text(trackingDetail(link, service: service))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: Space.tight)
+            Button(link == nil ? "Link" : "Manage") {
+                linkingService = service
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func trackingDetail(_ link: TrackerLink?, service: TrackerService) -> String {
+        if let link {
+            return link.summary
+        }
+        return store.trackers.isSignedIn(service) ? "Not linked" : "Sign in to track progress"
     }
 
     /// Unread chapters with nothing downloaded or waiting yet.

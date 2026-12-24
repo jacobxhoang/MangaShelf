@@ -32,8 +32,9 @@ on device — no server required.
 | **Offline downloads** | Download a chapter or every unread chapter of a title, see queued, downloading, downloaded and failed states, retry failures, read downloaded chapters in airplane mode, and manage storage from Downloads. |
 | **Search everywhere** | Search inside a source with its own filters, search every source at once with results grouped by source, or tap a genre tag to search the source it came from. |
 | **Your history and statistics** | Every opened chapter is kept with the page reached; reopen it straight in the reader. Reading time is tracked by day, with totals for today, this week and all time. |
+| **Progress tracking** | Link a title to MyAnimeList or AniList from its page, see the score and progress the service holds, and send chapter progress as you read. |
 | **Backup and restore** | Export the library, progress, read marks, categories, history and settings as one JSON file to Files, restore it on another device, or let Yomu keep daily or weekly automatic backups in the app with the last five kept. |
-| **Private by design** | State, downloads, caches and extension packages live in the app's container. There is no account and no backend service. |
+| **Private by design** | State, downloads, caches and extension packages live in the app's container. There is no account and no backend service; optional tracker tokens stay in the Keychain. |
 
 ---
 
@@ -136,10 +137,9 @@ Built and working today:
 - On-device extension runtime, repository installs, updates and JavaScript sources
 - Offline downloads, global search with recent searches, reading history, statistics and backups
 - Scheduled automatic backups kept in the app with restore and delete
+- MyAnimeList and AniList progress tracking from the title page
 
-Planned next:
-
-- MyAnimeList and AniList progress tracking
+Everything on the roadmap has been built.
 
 ---
 
