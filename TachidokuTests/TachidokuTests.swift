@@ -803,6 +803,35 @@ struct ExtensionIndexTests {
         #expect(entries.first?.language == "ja")
     }
 
+    @Test func aBarePackageNameIsReadFromTheApkFolder() throws {
+        let json = """
+        [{"name":"Aniyomi: AnimeSama","pkg":"eu.kanade.tachiyomi.animeextension.fr.animesama","apk":"aniyomi-fr.animesama-v16.39.apk","lang":"fr","code":39,"version":"16.39","sources":[{"name":"AnimeSama","lang":"fr"}]}]
+        """
+
+        let entries = try ExtensionRepositories.jsonIndex(
+            data: Data(json.utf8),
+            baseURL: URL(string: "https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json")!
+        )
+
+        let entry = try #require(entries.first)
+        #expect(entry.apkURL?.absoluteString == "https://raw.githubusercontent.com/yuzono/anime-repo/repo/apk/aniyomi-fr.animesama-v16.39.apk")
+    }
+
+    @Test func aMissingDownloadIsAnHTTP404FromTheHost() {
+        let missing = ExtensionRuntime.RuntimeError.host(
+            message: "Download failed (HTTP 404): https://example.com/a.apk",
+            type: "ExtensionInstallException"
+        )
+        let other = ExtensionRuntime.RuntimeError.host(
+            message: "Download failed (HTTP 503): https://example.com/a.apk",
+            type: "ExtensionInstallException"
+        )
+
+        #expect(ExtensionRuntime.isMissingDownload(missing))
+        #expect(!ExtensionRuntime.isMissingDownload(other))
+        #expect(!ExtensionRuntime.isMissingDownload(RepositoryError.badResponse(404)))
+    }
+
     @Test func anIndexOfAnotherShapeIsUnreadable() {
         #expect(throws: RepositoryError.self) {
             _ = try ExtensionRepositories.jsonIndex(

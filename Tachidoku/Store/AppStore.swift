@@ -418,10 +418,24 @@ final class AppStore {
     func updateHostExtension(_ item: YomuInstalled) async throws {
         guard let (repository, entry) = update(for: item) else { return }
 
-        let _: YomuInstalled = try await ExtensionRuntime.shared.call(
-            "install",
-            hostInstallParams(for: entry, in: repository)
-        )
+        do {
+            let _: YomuInstalled = try await ExtensionRuntime.shared.call(
+                "install",
+                hostInstallParams(for: entry, in: repository)
+            )
+        } catch {
+            // An index entry can name a package the repository has since moved: read the
+            // catalogue again and try the address it gives now, once.
+            guard ExtensionRuntime.isMissingDownload(error) else { throw error }
+            await extensionRepositories.refresh(repository)
+            guard let (freshRepository, fresh) = update(for: item),
+                  let freshURL = fresh.apkURL, freshURL != entry.apkURL
+            else { throw error }
+            let _: YomuInstalled = try await ExtensionRuntime.shared.call(
+                "install",
+                hostInstallParams(for: fresh, in: freshRepository)
+            )
+        }
         await refreshHost()
     }
 

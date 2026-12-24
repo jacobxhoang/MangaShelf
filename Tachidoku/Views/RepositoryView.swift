@@ -231,7 +231,19 @@ struct RepositoryView: View {
                         store.hostInstallParams(for: entry, in: repository)
                     )
                 } catch {
-                    errorMessage = error.localizedDescription
+                    let message = error.localizedDescription
+                    // An index entry can name a package the repository has since moved: read the
+                    // catalogue again and try the address it gives now, once.
+                    if canRefresh, ExtensionRuntime.isMissingDownload(error) {
+                        await store.extensionRepositories.refresh(repository)
+                        if let fresh = store.extensionRepositories.extensions(for: repository)
+                            .first(where: { $0.packageName == entry.packageName }),
+                           let freshURL = fresh.apkURL, freshURL != entry.apkURL {
+                            install(fresh, canRefresh: false)
+                            return
+                        }
+                    }
+                    errorMessage = message
                 }
                 await store.refreshHost()
                 installingPackage = nil

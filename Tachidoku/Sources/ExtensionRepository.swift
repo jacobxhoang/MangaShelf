@@ -496,7 +496,7 @@ final class ExtensionRepositories {
                     version: version,
                     versionCode: versionCode,
                     sourceCount: sources.count,
-                    apkURL: resolved(apk, base: base) ?? resolved(jar, base: base),
+                    apkURL: resolvedPackage(apk, base: base) ?? resolved(jar, base: base),
                     jarURL: resolved(jar, base: base),
                     // A repository that names its icons in the index is followed; the
                     // classic ones keep one beside the index for each package.
@@ -645,6 +645,16 @@ final class ExtensionRepositories {
         if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
         guard let base else { return nil }
         return URL(string: value, relativeTo: base)?.absoluteURL
+    }
+
+    /// The package an index names: a full URL as it is, a path beside the repository folder, or
+    /// a bare file name, which classic Aniyomi indexes leave to the `apk` folder beside them.
+    private static func resolvedPackage(_ value: String?, base: URL?) -> URL? {
+        guard let value, !value.isEmpty else { return nil }
+        if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+        guard let base else { return nil }
+        let path = value.contains("/") ? value : "apk/\(value)"
+        return URL(string: path, relativeTo: base)?.absoluteURL
     }
 
     /// The name an extension shows under: Mihon and Aniyomi indexes prefix it with the app it is

@@ -35,6 +35,13 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     /// Whether this build carries the Java runtime.
     var isBundled: Bool { yomu_jvm_is_bundled() }
 
+    /// Whether a host call failed because what it tried to download is no longer at its address.
+    static func isMissingDownload(_ error: Error) -> Bool {
+        guard case let RuntimeError.host(message, type) = error else { return false }
+        if case .http(404) = ExtensionFailure(message: message, type: type) { return true }
+        return false
+    }
+
     /// Extension calls run on these threads. Some parse pages with deep recursion, which in the
     /// interpreter-only JVM needs up to 32 MB; the memory is only used as the stack grows.
     /// Eight, so a chapter's pages, a title's details and its chapter list, and several
