@@ -1,6 +1,6 @@
 --- a/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
 +++ b/host/src/main/kotlin/nobuyomi/host/api/HostApi.kt
-@@ -501,13 +501,26 @@
+@@ -501,13 +501,27 @@
  
 +    /** The last PEM written; the trust store doesn't change while the app runs. */
 +    @Volatile
@@ -18,25 +18,26 @@
 -        file.writeText(text)
 -        return file.absolutePath
 +        certificatesPath?.let { return it }
-+        synchronized(this) {
-+            certificatesPath?.let { return it }
-+            val file = File(HostRuntime.dataDir, "cacert.pem")
-+            // Reuse the PEM from an earlier run: walking the JVM's trust store and encoding
-+            // every root is slow on the interpreter-only JVM, and the roots don't change.
-+            if (!file.isFile || file.length() <= 0L) {
-+                val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
-+                factory.init(null as java.security.KeyStore?)
-+                val encoder = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
-+                val text = factory.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>()
-+                    .flatMap { it.acceptedIssuers.toList() }
-+                    .joinToString("") { "-----BEGIN CERTIFICATE-----\n${encoder.encodeToString(it.encoded)}\n-----END CERTIFICATE-----\n" }
-+                file.writeText(text)
-+            }
-+            certificatesPath = file.absolutePath
-+            return file.absolutePath
++        return synchronized(this) {
++            certificatesPath ?: buildCertificates().also { certificatesPath = it }
 +        }
++    }
++
++    private fun buildCertificates(): String {
++        val file = File(HostRuntime.dataDir, "cacert.pem")
++        // Reuse the PEM from an earlier run: walking the JVM's trust store and encoding
++        // every root is slow on the interpreter-only JVM, and the roots don't change.
++        if (file.isFile && file.length() > 0L) return file.absolutePath
++        val factory = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
++        factory.init(null as java.security.KeyStore?)
++        val encoder = java.util.Base64.getMimeEncoder(64, "\n".toByteArray())
++        val text = factory.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>()
++            .flatMap { it.acceptedIssuers.toList() }
++            .joinToString("") { "-----BEGIN CERTIFICATE-----\n${encoder.encodeToString(it.encoded)}\n-----END CERTIFICATE-----\n" }
++        file.writeText(text)
++        return file.absolutePath
      }
-@@ -589,4 +602,24 @@
+@@ -589,4 +603,24 @@
      private fun selfTest(): JsonElement {
          val failures = mutableListOf<String>()
 +        val started = System.nanoTime()
@@ -44,14 +45,14 @@
 +        // JVM's trust store generation and a network request no longer hold the screen longer
 +        // than HTTPS_WAIT_NS.
 +        val httpsResult = java.util.concurrent.CompletableFuture<String>()
-+        Thread(Runnable {
++        Thread({
 +            httpsResult.complete(runCatching { httpsProbe() }.getOrElse { "failed: ${it.message}" })
 +        }, "self-test-https").apply {
 +            isDaemon = true
 +            start()
 +        }
 +        val certificatesResult = java.util.concurrent.CompletableFuture<String>()
-+        Thread(Runnable {
++        Thread({
 +            certificatesResult.complete(runCatching {
 +                File(certificates()).let { if (it.isFile && it.length() > 0L) "ok" else "empty" }
 +            }.getOrElse { "${it.javaClass.simpleName}: ${it.message}" })
@@ -61,7 +62,7 @@
 +        }
          val results = buildJsonObject {
              fun check(name: String, expected: Any?, value: () -> Any?) {
-@@ -621,6 +654,6 @@
+@@ -621,6 +655,6 @@
                  check("js spread", 9) { js("Math.max(...[1, 9, 4])") }
                  check("js async", "function") { js("async function h() { return 1 } typeof h") }
              }
@@ -69,7 +70,7 @@
 +            check("certificates", "ok") { certificatesResult.get() }
              check("dns message", listOf("192.0.2.7")) { SecureDns.selfTest() }
              check("html", "two") { org.jsoup.Jsoup.parse("<p>one<p class=a>two").selectFirst("p.a")?.text() }
-@@ -628,9 +661,11 @@
+@@ -628,9 +662,11 @@
              check("webview library", emptyList<String>()) { nobuyomi.host.web.WebViewGlue.selfTest() }
              // The network may be unavailable where this runs, so it is reported but doesn't fail the test.
 -            put(
@@ -87,7 +88,7 @@
 +            }
 +            put("https", https)
          }
-@@ -637,5 +672,39 @@
+@@ -637,6 +673,40 @@
          if (failures.isNotEmpty()) error("Self-test failed: " + failures.joinToString("; "))
          return results
      }
