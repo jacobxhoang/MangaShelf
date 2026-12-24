@@ -271,7 +271,7 @@ object HostApi {
                     p.stringOrNull("cachePath"),
                 ),
             )
-            "cover" -> encode(cover(p.source(), p.string("url")))
+            "cover" -> encode(cover(p.source(), p.string("url"), p.stringOrNull("cachePath")))
             "text" -> encode(text(p.mangaSource(), p.chapter()))
             "episodes" -> encode(
                 episodes(
@@ -439,14 +439,39 @@ object HostApi {
                 }.toDto()
             is LoadedSource.Anime -> {
                 val input = anime(url, title, memo, seasons)
-                val fresh = try {
-                    loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = true, fetchEpisodes = false).anime
-                } catch (_: UnsupportedOperationException) {
-                    loaded.source.getAnimeDetails(input)
-                } catch (_: AbstractMethodError) {
-                    loaded.source.getAnimeDetails(input)
-                } catch (_: NoSuchMethodError) {
-                    loaded.source.getAnimeDetails(input)
+                val key = "${loaded.source.id}|$url"
+                val fresh: SAnime = if (seasons) {
+                    val update = try {
+                        loaded.source.getAnimeSeasonUpdate(input, emptyList(), fetchDetails = true, fetchSeasons = false)
+                    } catch (_: UnsupportedOperationException) {
+                        null
+                    } catch (_: AbstractMethodError) {
+                        null
+                    } catch (_: NoSuchMethodError) {
+                        null
+                    }
+                    if (update != null) {
+                        if (update.seasons.isNotEmpty()) sharedSeasons[key] = System.currentTimeMillis() to update.seasons
+                        update.anime
+                    } else {
+                        loaded.source.getAnimeDetails(input)
+                    }
+                } else {
+                    val update = try {
+                        loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = true, fetchEpisodes = false)
+                    } catch (_: UnsupportedOperationException) {
+                        null
+                    } catch (_: AbstractMethodError) {
+                        null
+                    } catch (_: NoSuchMethodError) {
+                        null
+                    }
+                    if (update != null) {
+                        if (update.episodes.isNotEmpty()) sharedEpisodes[key] = System.currentTimeMillis() to update.episodes
+                        update.anime
+                    } else {
+                        loaded.source.getAnimeDetails(input)
+                    }
                 }
                 fresh.also {
                     it.url = url
@@ -531,7 +556,7 @@ object HostApi {
         }.getOrNull().orEmpty()
 
     /** Downloads a cover with the extension's client and headers, as Mihon does. */
-    private fun cover(loaded: LoadedSource, url: String): ImageDto {
+    private fun cover(loaded: LoadedSource, url: String, cachePath: String? = null): ImageDto {
         val client: OkHttpClient
         val headers: Headers
         val base: String
@@ -554,7 +579,9 @@ object HostApi {
         client.newCall(Request.Builder().url(address).headers(headers).build()).execute().use { response ->
             if (!response.isSuccessful) error("The cover returned HTTP ${response.code}.")
             val type = response.body.contentType()
-            val file = File(dir, "cover-${sha1(loaded.id.toString() + url)}.${type?.subtype ?: "img"}")
+            val file = cachePath?.takeIf { it.isNotEmpty() }?.let(::File)
+                ?: File(dir, "cover-${sha1(loaded.id.toString() + url)}.${type?.subtype ?: "img"}")
+            file.parentFile?.mkdirs()
             file.outputStream().buffered(COPY_BUFFER).use { out ->
                 response.body.byteStream().use { input -> input.copyTo(out, COPY_BUFFER) }
             }
@@ -1065,6 +1092,31 @@ object HostApi {
 
     // ---- anime ----
 
+    /** What a combined details call returned for the list call that follows it, for a moment. */
+    private val sharedEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SEpisode>>>()
+    private val sharedSeasons = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SAnime>>>()
+    private const val SHARED_UPDATE_MS = 20_000L
+
+    private fun sharedListEpisodes(key: String): List<SEpisode>? {
+        val (at, list) = sharedEpisodes.remove(key) ?: return null
+        return list.takeIf { list.isNotEmpty() && System.currentTimeMillis() - at < SHARED_UPDATE_MS }
+    }
+
+    private fun sharedListSeasons(key: String): List<SAnime>? {
+        val (at, list) = sharedSeasons.remove(key) ?: return null
+        return list.takeIf { list.isNotEmpty() && System.currentTimeMillis() - at < SHARED_UPDATE_MS }
+    }
+
+    private fun episodeItems(title: String, list: List<SEpisode>): List<ItemDto> = list.map { episode ->
+        // Sources may leave the number unset (-1); work it out from the name as Aniyomi does.
+        val dto = episode.toDto()
+        if (dto.number >= 0) {
+            dto
+        } else {
+            dto.copy(number = ChapterRecognition.parseChapterNumber(title, dto.name, dto.number.toDouble()).toFloat())
+        }
+    }
+
     private suspend fun episodes(
         loaded: LoadedSource.Anime,
         url: String,
@@ -1072,6 +1124,7 @@ object HostApi {
         memo: String?,
         seasons: Boolean,
     ): List<ItemDto> {
+        sharedListEpisodes("${loaded.source.id}|$url")?.let { return episodeItems(title, it) }
         val input = anime(url, title, memo, seasons)
         val list = try {
             loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = false, fetchEpisodes = true).episodes
@@ -1082,19 +1135,12 @@ object HostApi {
         } catch (_: NoSuchMethodError) {
             loaded.source.getEpisodeList(input)
         }
-        return list.map { episode ->
-            // Sources may leave the number unset (-1); work it out from the name as Aniyomi does.
-            val dto = episode.toDto()
-            if (dto.number >= 0) {
-                dto
-            } else {
-                dto.copy(number = ChapterRecognition.parseChapterNumber(title, dto.name, dto.number.toDouble()).toFloat())
-            }
-        }
+        return episodeItems(title, list)
     }
 
     /** The seasons of an anime that lists those instead of episodes (extension-lib 16/17). */
     private suspend fun seasons(loaded: LoadedSource.Anime, url: String, title: String, memo: String?): List<EntryDto> {
+        sharedListSeasons("${loaded.source.id}|$url")?.let { return it.map { season -> season.toDto() } }
         val input = anime(url, title, memo, seasons = true)
         val list = try {
             loaded.source.getAnimeSeasonUpdate(input, emptyList(), fetchDetails = false, fetchSeasons = true).seasons
@@ -1112,22 +1158,27 @@ object HostApi {
     private suspend fun videos(loaded: LoadedSource.Anime, episode: SEpisode): List<HosterDto> {
         val source = loaded.source
         val http = source as? AnimeHttpSource
-        val hosters: List<Hoster> =
-            if (http != null && hasHosters(http)) {
-                with(http) { getHosterList(episode).sortHosters() }
-            } else {
-                listOf(Hoster(hosterName = Hoster.NO_HOSTER_LIST, videoList = source.getVideoList(episode)))
+        if (http == null || !hasHosters(http)) {
+            val hoster = Hoster(hosterName = Hoster.NO_HOSTER_LIST, videoList = source.getVideoList(episode))
+            val found = load(loaded, listOf(hoster))
+            if (found.all { it.videos.isEmpty() }) {
+                found.firstNotNullOfOrNull { it.error }?.let { error(it) }
             }
-
-        // Servers are asked side by side, and one that fails doesn't take the others down with it.
-        val (later, now) = hosters.partition { it.lazy && it.videoList == null }
-        val found = load(loaded, now)
-        if (found.any { it.videos.isNotEmpty() }) {
-            return found + later.map { HosterDto(it.hosterName, it.hosterUrl, emptyList(), lazyKey = listOf(it).serialize()) }
+            return found
         }
-        val all = found + load(loaded, later)
-        if (all.all { it.videos.isEmpty() }) all.firstNotNullOfOrNull { it.error }?.let { error(it) }
-        return all
+
+        val hosters = with(http) { source.getHosterList(episode).sortHosters() }
+        if (hosters.isEmpty()) error("The extension found no servers for this episode")
+        // Hosters that already carry a video list are resolved now; the rest are handed over as
+        // lazy choices so the first playable server answers at once instead of every server's
+        // streams being resolved (and awaited) before playback can begin.
+        val embedded = hosters.filter { it.videoList != null }
+        val deferred = hosters.filter { it.videoList == null }
+        val found = if (embedded.isEmpty()) emptyList() else load(loaded, embedded)
+        val lazyDtos = deferred.map { HosterDto(it.hosterName, it.hosterUrl, emptyList(), lazyKey = listOf(it).serialize()) }
+        if (found.any { it.videos.isNotEmpty() } || lazyDtos.isNotEmpty()) return found + lazyDtos
+        found.firstNotNullOfOrNull { it.error }?.let { error(it) }
+        return found
     }
 
     private suspend fun load(loaded: LoadedSource.Anime, hosters: List<Hoster>): List<HosterDto> = coroutineScope {
@@ -1215,7 +1266,7 @@ object HostApi {
         return resolved?.takeIf { it.videoUrl.isNotBlank() && it.videoUrl != "null" }
     }
 
-    private const val MAX_PARALLEL = 4
+    private const val MAX_PARALLEL = 6
     private const val RESOLVE_TIMEOUT = 40_000L
 
     /** A resolve that finished, holding null when the extension turned the video down. */

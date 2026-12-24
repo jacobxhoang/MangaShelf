@@ -322,11 +322,20 @@ final class ImageStore: @unchecked Sendable {
             do {
                 let cover: YomuImage = try await yomuSourceCall(
                     "cover",
-                    ["source": sourceID, "package": packageName, "url": url.absoluteString]
+                    [
+                        "source": sourceID,
+                        "package": packageName,
+                        "url": url.absoluteString,
+                        "cachePath": file.path,
+                    ]
                 )
-                let data = try Data(contentsOf: URL(fileURLWithPath: cover.path))
-                guard let image = self.prepared(data, maxWidth: Self.coverWidth) else { return nil }
-                try? data.write(to: file, options: .atomic)
+                let saved = URL(fileURLWithPath: cover.path)
+                let source = saved.standardizedFileURL == file.standardizedFileURL ? file : saved
+                guard let data = try? Data(contentsOf: source),
+                      let image = self.prepared(data, maxWidth: Self.coverWidth) else { return nil }
+                if source != file {
+                    try? data.write(to: file, options: .atomic)
+                }
                 self.noteWrite()
                 return image
             } catch {
