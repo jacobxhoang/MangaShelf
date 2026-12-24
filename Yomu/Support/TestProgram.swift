@@ -173,6 +173,46 @@ enum InterpreterSelfTest {
             )
         }
 
+        check("divideCaught()", "7") {
+            try vm.run(
+                className: "test.Sample",
+                methodName: "divideCaught",
+                descriptor: "()I"
+            )
+        }
+
+        check("throwCaught()", "9") {
+            try vm.run(
+                className: "test.Sample",
+                methodName: "throwCaught",
+                descriptor: "()I"
+            )
+        }
+
+        check("rxChain()", "\"abc!\"") {
+            try vm.run(
+                className: "test.Sample",
+                methodName: "rxChain",
+                descriptor: "()Ljava/lang/String;"
+            )
+        }
+
+        check("kotlinChain()", "\"abc!\"") {
+            try vm.run(
+                className: "test.Sample",
+                methodName: "kotlinChain",
+                descriptor: "()Ljava/lang/String;"
+            )
+        }
+
+        check("uriChain()", "\"https://example.com/manga?q=one%20two#top\"") {
+            try vm.run(
+                className: "test.Sample",
+                methodName: "uriChain",
+                descriptor: "()Ljava/lang/String;"
+            )
+        }
+
         return results
     }
 }
@@ -186,6 +226,13 @@ private enum TestProgram {
         let isStatic: Bool
     }
 
+    struct TryBlock {
+        let start: Int
+        let count: Int
+        let type: String?
+        let address: Int
+    }
+
     struct TestMethod {
         let name: String
         let descriptor: String
@@ -193,6 +240,7 @@ private enum TestProgram {
         let isDirect: Bool
         let registers: Int
         let code: (Pools) -> [UInt16]
+        var tries: [TryBlock] = []
     }
 
     struct TestClass {
@@ -258,10 +306,120 @@ private enum TestProgram {
                 ]
             ),
             TestClass(
+                name: "Ltest/Thunk;",
+                superName: "Ljava/lang/Object;",
+                fields: [],
+                methods: [
+                    TestMethod(
+                        name: "<init>",
+                        descriptor: "()V",
+                        isStatic: false,
+                        isDirect: true,
+                        registers: 1,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.invoke(0x70, [0], pools.methodIndex("Ljava/lang/Object;", "<init>", "()V"))
+                            code.one(0x0E)
+                            return code.words
+                        }
+                    ),
+                    TestMethod(
+                        name: "call",
+                        descriptor: "()Ljava/lang/Object;",
+                        isStatic: false,
+                        isDirect: false,
+                        registers: 1,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.constantString(0, pools.stringIndex("abc"))
+                            code.reg(0x11, 0)
+                            return code.words
+                        }
+                    ),
+                ]
+            ),
+            TestClass(
+                name: "Ltest/Doubler;",
+                superName: "Ljava/lang/Object;",
+                fields: [],
+                methods: [
+                    TestMethod(
+                        name: "<init>",
+                        descriptor: "()V",
+                        isStatic: false,
+                        isDirect: true,
+                        registers: 1,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.invoke(0x70, [0], pools.methodIndex("Ljava/lang/Object;", "<init>", "()V"))
+                            code.one(0x0E)
+                            return code.words
+                        }
+                    ),
+                    TestMethod(
+                        name: "apply",
+                        descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                        isStatic: false,
+                        isDirect: false,
+                        registers: 3,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.constantString(0, pools.stringIndex("!"))
+                            code.invoke(
+                                0x6E,
+                                [2, 0],
+                                pools.methodIndex(
+                                    "Ljava/lang/String;",
+                                    "concat",
+                                    "(Ljava/lang/String;)Ljava/lang/String;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.reg(0x11, 0)
+                            return code.words
+                        }
+                    ),
+                ]
+            ),
+            TestClass(
+                name: "Ltest/Collector;",
+                superName: "Ljava/lang/Object;",
+                fields: [],
+                methods: [
+                    TestMethod(
+                        name: "<init>",
+                        descriptor: "()V",
+                        isStatic: false,
+                        isDirect: true,
+                        registers: 1,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.invoke(0x70, [0], pools.methodIndex("Ljava/lang/Object;", "<init>", "()V"))
+                            code.one(0x0E)
+                            return code.words
+                        }
+                    ),
+                    TestMethod(
+                        name: "accept",
+                        descriptor: "(Ljava/lang/Object;)V",
+                        isStatic: false,
+                        isDirect: false,
+                        registers: 2,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.field(0x69, 1, pools.fieldIndex("Ltest/Sample;", "rxResult", "Ljava/lang/String;"))
+                            code.one(0x0E)
+                            return code.words
+                        }
+                    ),
+                ]
+            ),
+            TestClass(
                 name: "Ltest/Sample;",
                 superName: "Ljava/lang/Object;",
                 fields: [
-                    TestField(name: "counter", type: "I", isStatic: true)
+                    TestField(name: "counter", type: "I", isStatic: true),
+                    TestField(name: "rxResult", type: "Ljava/lang/String;", isStatic: true),
                 ],
                 methods: [
                     TestMethod(
@@ -404,16 +562,330 @@ private enum TestProgram {
                             return code.words
                         }
                     ),
+                    TestMethod(
+                        name: "divideCaught",
+                        descriptor: "()I",
+                        isStatic: true,
+                        isDirect: true,
+                        registers: 3,
+                        code: { _ in
+                            var code = CodeWriter()
+                            code.nibble(0x12, 0, 10)
+                            code.nibble(0x12, 1, 0)
+                            code.pair(0xB3, 0, 1)
+                            code.nibble(0x12, 0, 1)
+                            code.reg(0x0F, 0)
+                            code.reg(0x0D, 2)
+                            code.nibble(0x12, 0, 7)
+                            code.reg(0x0F, 0)
+                            return code.words
+                        },
+                        tries: [
+                            TryBlock(
+                                start: 0,
+                                count: 3,
+                                type: "Ljava/lang/ArithmeticException;",
+                                address: 5
+                            ),
+                        ]
+                    ),
+                    TestMethod(
+                        name: "throwCaught",
+                        descriptor: "()I",
+                        isStatic: true,
+                        isDirect: true,
+                        registers: 4,
+                        code: { pools in
+                            var code = CodeWriter()
+                            code.type(0x22, 0, pools.typeIndex("Ljava/io/IOException;"))
+                            code.constantString(1, pools.stringIndex("boom"))
+                            code.invoke(
+                                0x70,
+                                [0, 1],
+                                pools.methodIndex(
+                                    "Ljava/io/IOException;",
+                                    "<init>",
+                                    "(Ljava/lang/String;)V"
+                                )
+                            )
+                            code.reg(0x27, 0)
+                            code.nibble(0x12, 0, 1)
+                            code.reg(0x0F, 0)
+                            code.reg(0x0D, 2)
+                            code.short(0x13, 0, 9)
+                            code.reg(0x0F, 0)
+                            return code.words
+                        },
+                        tries: [
+                            TryBlock(
+                                start: 0,
+                                count: 8,
+                                type: "Ljava/io/IOException;",
+                                address: 10
+                            ),
+                        ]
+                    ),
+                    TestMethod(
+                        name: "rxChain",
+                        descriptor: "()Ljava/lang/String;",
+                        isStatic: true,
+                        isDirect: true,
+                        registers: 3,
+                        code: { pools in
+                            var code = CodeWriter()
+                            let objectInit = pools.methodIndex("Ljava/lang/Object;", "<init>", "()V")
+                            code.type(0x22, 0, pools.typeIndex("Ltest/Thunk;"))
+                            code.invoke(0x70, [0], objectInit)
+                            code.invoke(
+                                0x71,
+                                [0],
+                                pools.methodIndex(
+                                    "Lio/reactivex/Observable;",
+                                    "fromCallable",
+                                    "(Ljava/util/concurrent/Callable;)Lio/reactivex/Observable;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.type(0x22, 1, pools.typeIndex("Ltest/Doubler;"))
+                            code.invoke(0x70, [1], objectInit)
+                            code.invoke(
+                                0x6E,
+                                [0, 1],
+                                pools.methodIndex(
+                                    "Lio/reactivex/Observable;",
+                                    "map",
+                                    "(Lio/reactivex/functions/Function;)Lio/reactivex/Observable;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.type(0x22, 1, pools.typeIndex("Ltest/Collector;"))
+                            code.invoke(0x70, [1], objectInit)
+                            code.invoke(
+                                0x6E,
+                                [0, 1],
+                                pools.methodIndex(
+                                    "Lio/reactivex/Observable;",
+                                    "subscribe",
+                                    "(Lio/reactivex/functions/Consumer;)Lio/reactivex/disposables/Disposable;"
+                                )
+                            )
+                            code.reg(0x0C, 2)
+                            code.field(0x62, 0, pools.fieldIndex("Ltest/Sample;", "rxResult", "Ljava/lang/String;"))
+                            code.reg(0x11, 0)
+                            return code.words
+                        }
+                    ),
+                    TestMethod(
+                        name: "kotlinChain",
+                        descriptor: "()Ljava/lang/String;",
+                        isStatic: true,
+                        isDirect: true,
+                        registers: 2,
+                        code: { pools in
+                            var code = CodeWriter()
+                            let objectInit = pools.methodIndex("Ljava/lang/Object;", "<init>", "()V")
+                            code.type(0x22, 1, pools.typeIndex("Ltest/Doubler;"))
+                            code.invoke(0x70, [1], objectInit)
+                            code.constantString(0, pools.stringIndex("abc"))
+                            code.invoke(
+                                0x71,
+                                [0],
+                                pools.methodIndex(
+                                    "Lkotlin/collections/CollectionsKt;",
+                                    "listOf",
+                                    "(Ljava/lang/Object;)Ljava/util/List;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.invoke(
+                                0x71,
+                                [0, 1],
+                                pools.methodIndex(
+                                    "Lkotlin/collections/CollectionsKt;",
+                                    "map",
+                                    "(Ljava/lang/Iterable;Lkotlin/jvm/functions/Function1;)Ljava/util/List;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.nibble(0x12, 1, 0)
+                            code.invoke(
+                                0x72,
+                                [0, 1],
+                                pools.methodIndex(
+                                    "Ljava/util/List;",
+                                    "get",
+                                    "(I)Ljava/lang/Object;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.reg(0x11, 0)
+                            return code.words
+                        }
+                    ),
+                    TestMethod(
+                        name: "uriChain",
+                        descriptor: "()Ljava/lang/String;",
+                        isStatic: true,
+                        isDirect: true,
+                        registers: 3,
+                        code: { pools in
+                            var code = CodeWriter()
+                            let builder = "Landroid/net/Uri$Builder;"
+                            code.constantString(0, pools.stringIndex("https://example.com"))
+                            code.invoke(
+                                0x71,
+                                [0],
+                                pools.methodIndex(
+                                    "Landroid/net/Uri;",
+                                    "parse",
+                                    "(Ljava/lang/String;)Landroid/net/Uri;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.invoke(
+                                0x6E,
+                                [0],
+                                pools.methodIndex(
+                                    "Landroid/net/Uri;",
+                                    "buildUpon",
+                                    "()Landroid/net/Uri$Builder;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.constantString(1, pools.stringIndex("manga"))
+                            code.invoke(
+                                0x6E,
+                                [0, 1],
+                                pools.methodIndex(
+                                    builder,
+                                    "appendPath",
+                                    "(Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.constantString(1, pools.stringIndex("q"))
+                            code.constantString(2, pools.stringIndex("one two"))
+                            code.invoke(
+                                0x6E,
+                                [0, 1, 2],
+                                pools.methodIndex(
+                                    builder,
+                                    "appendQueryParameter",
+                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.constantString(1, pools.stringIndex("top"))
+                            code.invoke(
+                                0x6E,
+                                [0, 1],
+                                pools.methodIndex(
+                                    builder,
+                                    "fragment",
+                                    "(Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.invoke(
+                                0x6E,
+                                [0],
+                                pools.methodIndex(
+                                    builder,
+                                    "build",
+                                    "()Landroid/net/Uri;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.invoke(
+                                0x6E,
+                                [0],
+                                pools.methodIndex(
+                                    "Landroid/net/Uri;",
+                                    "toString",
+                                    "()Ljava/lang/String;"
+                                )
+                            )
+                            code.reg(0x0C, 0)
+                            code.reg(0x11, 0)
+                            return code.words
+                        }
+                    ),
                 ]
             ),
         ]
 
         let externals = External(
-            strings: ["hello from dalvik"],
-            types: ["[I"],
+            strings: [
+                "hello from dalvik", "boom", "abc", "!",
+                "https://example.com", "manga", "q", "one two", "top",
+            ],
+            types: ["[I", "Ljava/io/IOException;", "Ljava/lang/ArithmeticException;"],
             methods: [
                 ("Ljava/lang/Object;", "<init>", "()V"),
                 ("Ljava/lang/String;", "length", "()I"),
+                ("Ljava/lang/String;", "concat", "(Ljava/lang/String;)Ljava/lang/String;"),
+                ("Ljava/io/IOException;", "<init>", "(Ljava/lang/String;)V"),
+                (
+                    "Lio/reactivex/Observable;",
+                    "fromCallable",
+                    "(Ljava/util/concurrent/Callable;)Lio/reactivex/Observable;"
+                ),
+                (
+                    "Lio/reactivex/Observable;",
+                    "map",
+                    "(Lio/reactivex/functions/Function;)Lio/reactivex/Observable;"
+                ),
+                (
+                    "Lio/reactivex/Observable;",
+                    "subscribe",
+                    "(Lio/reactivex/functions/Consumer;)Lio/reactivex/disposables/Disposable;"
+                ),
+                (
+                    "Lkotlin/collections/CollectionsKt;",
+                    "listOf",
+                    "(Ljava/lang/Object;)Ljava/util/List;"
+                ),
+                (
+                    "Lkotlin/collections/CollectionsKt;",
+                    "map",
+                    "(Ljava/lang/Iterable;Lkotlin/jvm/functions/Function1;)Ljava/util/List;"
+                ),
+                ("Ljava/util/List;", "get", "(I)Ljava/lang/Object;"),
+                (
+                    "Landroid/net/Uri;",
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;"
+                ),
+                (
+                    "Landroid/net/Uri;",
+                    "buildUpon",
+                    "()Landroid/net/Uri$Builder;"
+                ),
+                (
+                    "Landroid/net/Uri;",
+                    "toString",
+                    "()Ljava/lang/String;"
+                ),
+                (
+                    "Landroid/net/Uri$Builder;",
+                    "appendPath",
+                    "(Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                ),
+                (
+                    "Landroid/net/Uri$Builder;",
+                    "appendQueryParameter",
+                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                ),
+                (
+                    "Landroid/net/Uri$Builder;",
+                    "fragment",
+                    "(Ljava/lang/String;)Landroid/net/Uri$Builder;"
+                ),
+                (
+                    "Landroid/net/Uri$Builder;",
+                    "build",
+                    "()Landroid/net/Uri;"
+                ),
             ]
         )
 
@@ -649,11 +1121,35 @@ private enum TestProgram {
             writer.u16(UInt16(definition.registers))
             writer.u16(UInt16(argumentWords(of: definition.descriptor, isStatic: definition.isStatic)))
             writer.u16(UInt16(outgoingWords(words)))
-            writer.u16(0)
+            writer.u16(UInt16(definition.tries.count))
             writer.u32(0)
             writer.u32(UInt32(words.count))
             for word in words { writer.u16(word) }
             if words.count % 2 == 1 { writer.u16(0) }
+            if !definition.tries.isEmpty {
+                let triesStart = writer.count
+                writer.reserve(definition.tries.count * 8)
+                let handlersStart = writer.count
+                writer.uleb128(UInt32(definition.tries.count))
+                var handlerOffsets: [Int] = []
+                for block in definition.tries {
+                    handlerOffsets.append(writer.count - handlersStart)
+                    if let type = block.type {
+                        writer.sleb128(1)
+                        writer.uleb128(UInt32(typeIndex[type] ?? 0))
+                        writer.uleb128(UInt32(block.address))
+                    } else {
+                        writer.sleb128(0)
+                        writer.uleb128(UInt32(block.address))
+                    }
+                }
+                for (index, block) in definition.tries.enumerated() {
+                    let base = triesStart + index * 8
+                    writer.patchU32(UInt32(block.start), at: base)
+                    writer.patchU16(UInt16(block.count), at: base + 4)
+                    writer.patchU16(UInt16(handlerOffsets[index]), at: base + 6)
+                }
+            }
         }
 
         // Class data
@@ -989,6 +1485,22 @@ private struct ByteWriter {
         } while remaining != 0
     }
 
+    mutating func sleb128(_ value: Int32) {
+        var remaining = value
+        var more = true
+        while more {
+            var byte = UInt8(remaining & 0x7F)
+            remaining >>= 7
+            let signBit = (byte & 0x40) != 0
+            if (remaining == 0 && !signBit) || (remaining == -1 && signBit) {
+                more = false
+            } else {
+                byte |= 0x80
+            }
+            bytes.append(byte)
+        }
+    }
+
     mutating func reserve(_ length: Int) {
         bytes.append(contentsOf: [UInt8](repeating: 0, count: max(length, 0)))
     }
@@ -1003,6 +1515,12 @@ private struct ByteWriter {
         bytes[offset + 1] = UInt8((value >> 8) & 0xFF)
         bytes[offset + 2] = UInt8((value >> 16) & 0xFF)
         bytes[offset + 3] = UInt8((value >> 24) & 0xFF)
+    }
+
+    mutating func patchU16(_ value: UInt16, at offset: Int) {
+        guard offset >= 0, offset + 2 <= bytes.count else { return }
+        bytes[offset] = UInt8(value & 0xFF)
+        bytes[offset + 1] = UInt8((value >> 8) & 0xFF)
     }
 
     mutating func patchBytes(_ patch: [UInt8], at offset: Int) {

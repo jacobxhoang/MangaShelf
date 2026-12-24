@@ -492,6 +492,9 @@ extension VirtualMachine {
         installSerializationStandIns()
         installResourceStandIns()
         installWebViewStandIns()
+        installRxStandIns()
+        installKotlinExtraStandIns()
+        installAndroidSurfaceStandIns()
     }
 
     func handle(_ arguments: [UInt32], _ index: Int) -> UInt32 {

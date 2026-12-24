@@ -58,13 +58,11 @@ struct RuntimeReport: Sendable {
         selfTest.filter(\.passed).count
     }
 
-    /// What a full runtime still needs before an extension can be read with.
+    /// What a full runtime still needs before every extension can be read with.
     static let missingPieces: [String] = [
-        "Stand-ins for the libraries an extension calls: RxJava chains, OkHttp requests and jsoup selectors",
-        "java.lang / java.util behaviour: ArrayList, HashMap and StringBuilder",
-        "The Kotlin standard library: Intrinsics, collections and text helpers",
-        "Android surface: Context, WebView/WebViewClient, Uri, Settings and resources",
-        "Try/catch handling and throw in the interpreter",
+        "The rest of the Android view system: layouts, activities and the app's own resources",
+        "The remaining third-party libraries: only the calls extensions make are answered",
+        "Real background threads: work runs in order when it is subscribed",
     ]
 }
 
@@ -76,8 +74,12 @@ enum AndroidRuntime {
         "Fields: instance and static, every width",
         "Objects, arrays, type checks and string constants",
         "Calls between the package’s own methods: static, direct, virtual, super and interface",
+        "Try/catch blocks, move-exception and throw, with typed handlers",
+        "RxJava 2 and 3 chains, subjects, disposables and schedulers",
+        "OkHttp requests and jsoup selectors against real HTML",
+        "Kotlin stdlib, java.lang/java.util and Android Context, Uri, Settings, Intent and resources",
         "Creates a source class and asks it its name, language and base URL",
-        "Stand-ins: Object.<init>/getClass, String.length/isEmpty/equals, Intrinsics, Lazy, AtomicBoolean/AtomicInteger, ConcurrentHashMap, Regex, kotlin.Result, ContinuationImpl",
+        "Stand-ins: Object, String, Intrinsics, Lazy, atomics, collections, Regex, kotlin.Result, ContinuationImpl",
     ]
 
     /// Reads an extension's bytecode and, when a source class is given, runs

@@ -87,7 +87,7 @@ struct RuntimeView: View {
                 Section {
                     Label("Interpreter runs the package’s own code", systemImage: "cpu")
                         .foregroundStyle(.green)
-                    Text("The register machine executes Dalvik bytecode on its own register file and heap, and it created the source class above and called its methods. Fetching a chapter also calls libraries — RxJava, OkHttp, jsoup, Android — that have no stand-in yet.")
+                    Text("The register machine executes Dalvik bytecode on its own register file and heap, and it created the source class above and called its methods. Library calls — RxJava, OkHttp, jsoup, the Kotlin stdlib and the Android surface — are answered by stand-ins, and each source, chapter and page request goes through them.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

@@ -63,6 +63,65 @@ enum InterpreterError: LocalizedError {
     }
 }
 
+extension InterpreterError {
+    /// The Java exception class this error stands for, for an extension's own catch blocks.
+    var thrownType: String {
+        switch self {
+        case .nullReference: return "java.lang.NullPointerException"
+        case .cast: return "java.lang.ClassCastException"
+        case .arrayIndex: return "java.lang.ArrayIndexOutOfBoundsException"
+        case .divideByZero: return "java.lang.ArithmeticException"
+        case .javaException(let detail):
+            let head = detail.split(separator: ":", maxSplits: 1)
+                .first.map(String.init)?
+                .trimmingCharacters(in: .whitespaces) ?? detail
+            let token = head.split(separator: " ").first.map(String.init) ?? head
+            if token.contains(".") {
+                if token.hasSuffix("Exception") || token.hasSuffix("Error") || token.hasSuffix("Throwable") {
+                    return token
+                }
+                return "java.lang.Exception"
+            }
+            if token.hasSuffix("Exception") || token.hasSuffix("Error") || token.hasSuffix("Throwable") {
+                switch token {
+                case "IOException", "FileNotFoundException": return "java.io.\(token)"
+                case "SerializationException", "MissingFieldException": return "kotlinx.serialization.\(token)"
+                case "HttpException": return "eu.kanade.tachiyomi.network.HttpException"
+                default: return "java.lang.\(token)"
+                }
+            }
+            return "java.lang.Exception"
+        default:
+            return "java.lang.Exception"
+        }
+    }
+
+    /// The message without the class name in front of it.
+    var thrownMessage: String {
+        switch self {
+        case .nullReference(let name): return "Null reference in \(name)"
+        case .cast(let detail): return detail
+        case .arrayIndex(let index, let count): return "Array index \(index) outside 0..<\(count)"
+        case .divideByZero(let detail): return "Division by zero in \(detail)"
+        case .javaException(let detail):
+            if let separator = detail.firstIndex(of: ":") {
+                let head = String(detail[..<separator]).trimmingCharacters(in: .whitespaces)
+                let isClassName = !head.isEmpty
+                    && !head.contains(" ")
+                    && head.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "$" }
+                    && (head.contains(".") || thrownType.hasSuffix(".\(head)"))
+                if isClassName {
+                    return String(detail[detail.index(after: separator)...])
+                        .trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return detail
+        default:
+            return localizedDescription
+        }
+    }
+}
+
 /// A value a method returned, or an object held on the heap. `.object` carries
 /// a handle, where 0 is null.
 enum RuntimeValue {
@@ -910,7 +969,7 @@ final class VirtualMachine {
 
     /// The supertypes of the library classes the runtime models itself, so
     /// `is` and `as` answer for them the way the library's own classes do.
-    private static let librarySupertypes: [String: [String]] = [
+    static var librarySupertypes: [String: [String]] = [
         "java.lang.Object": [],
         "eu.kanade.tachiyomi.source.model.Filter": [],
         "eu.kanade.tachiyomi.source.model.Filter$Header": ["eu.kanade.tachiyomi.source.model.Filter"],
@@ -967,6 +1026,25 @@ final class VirtualMachine {
         "java.util.Set": ["java.util.Collection"],
         "java.util.Map": [],
         "java.util.Map$Entry": [],
+        "java.lang.Throwable": [],
+        "java.lang.Exception": ["java.lang.Throwable"],
+        "java.lang.RuntimeException": ["java.lang.Exception"],
+        "java.lang.IllegalArgumentException": ["java.lang.RuntimeException"],
+        "java.lang.IllegalStateException": ["java.lang.RuntimeException"],
+        "java.lang.NullPointerException": ["java.lang.RuntimeException"],
+        "java.lang.ArithmeticException": ["java.lang.RuntimeException"],
+        "java.lang.ClassCastException": ["java.lang.RuntimeException"],
+        "java.lang.IndexOutOfBoundsException": ["java.lang.RuntimeException"],
+        "java.lang.ArrayIndexOutOfBoundsException": ["java.lang.IndexOutOfBoundsException"],
+        "java.lang.NumberFormatException": ["java.lang.IllegalArgumentException"],
+        "java.lang.NoSuchElementException": ["java.lang.RuntimeException"],
+        "java.lang.UnsupportedOperationException": ["java.lang.RuntimeException"],
+        "java.io.IOException": ["java.lang.Exception"],
+        "java.io.FileNotFoundException": ["java.io.IOException"],
+        "eu.kanade.tachiyomi.network.HttpException": ["java.lang.RuntimeException"],
+        "kotlin.NoWhenBranchMatchedException": ["java.lang.RuntimeException"],
+        "kotlinx.serialization.SerializationException": ["java.lang.IllegalArgumentException"],
+        "kotlinx.serialization.MissingFieldException": ["kotlinx.serialization.SerializationException"],
         "kotlinx.serialization.StringFormat": ["kotlinx.serialization.SerialFormat"],
         "kotlinx.serialization.SerialFormat": [],
         "java.lang.Integer": ["java.lang.Number", "java.lang.Comparable", "java.io.Serializable"],
@@ -1280,16 +1358,12 @@ final class VirtualMachine {
             case 0x0D:
                 if let thrown = raised {
                     raised = nil
-                    let message: String
-                    switch thrown {
-                    case .javaException(let detail): message = detail
-                    case .nullReference(let name): message = "Null reference in \(name)"
-                    case .cast(let detail): message = detail
-                    case .arrayIndex(let index, let count): message = "Array index \(index) outside 0..<\(count)"
-                    case .divideByZero(let detail): message = "Division by zero in \(detail)"
-                    default: message = thrown.localizedDescription
-                    }
-                    let handle = allocateForeign("java.lang.Throwable", NativeThrowable(message))
+                    let type = thrown.thrownType
+                    let message = thrown.thrownMessage
+                    let handle = allocateForeign(
+                        type,
+                        NativeThrowable(message.isEmpty ? nil : message)
+                    )
                     try regs.setWord(handle, op.a)
                 } else {
                     try regs.setWord(0, op.a)
@@ -1347,7 +1421,16 @@ final class VirtualMachine {
                 try regs.setInt(handle != 0 && isInstance(handle, of: type) ? 1 : 0, op.a)
             case 0x27:
                 let handle = try regs.word(op.a)
-                throw InterpreterError.javaException(message(of: handle) ?? describe(.object(handle)))
+                guard handle != 0 else { throw InterpreterError.nullReference("throw") }
+                var type = "java.lang.Throwable"
+                if case .instance(let instance)? = object(at: handle) {
+                    let name = instance.className
+                    if name.hasSuffix("Exception") || name.hasSuffix("Error") || name.hasSuffix("Throwable") {
+                        type = name
+                    }
+                }
+                let detail = message(of: handle) ?? ""
+                throw InterpreterError.javaException(detail.isEmpty ? "\(type):" : "\(type): \(detail)")
 
             // MARK: arrays
             case 0x21:
@@ -1701,7 +1784,7 @@ final class VirtualMachine {
     /// runtime's own gaps still come through as they are.
     private func handler(for error: InterpreterError, at pc: Int, in method: DexMethodInfo) -> Int? {
         guard !method.tries.isEmpty, Self.isJavaThrown(error) else { return nil }
-        let thrown = Self.exceptionName(of: error)
+        let thrown = error.thrownType
         for block in method.tries where pc >= block.start && pc < block.start + block.count {
             for entry in block.handlers {
                 if let type = entry.type {
@@ -1722,32 +1805,45 @@ final class VirtualMachine {
     }
 
     private static func exceptionName(of error: InterpreterError) -> String {
-        switch error {
-        case .nullReference: return "java.lang.NullPointerException"
-        case .cast: return "java.lang.ClassCastException"
-        case .arrayIndex: return "java.lang.ArrayIndexOutOfBoundsException"
-        case .divideByZero: return "java.lang.ArithmeticException"
-        case .javaException(let detail):
-            let head = detail.split(separator: ":", maxSplits: 1).first.map(String.init) ?? detail
-            let token = head.split(separator: " ").first.map(String.init) ?? head
-            if token.hasSuffix("Exception") || token.hasSuffix("Error") || token.hasSuffix("Throwable") {
-                return "java.lang.\(token)"
-            }
-            return "java.lang.Exception"
-        default:
-            return "java.lang.Exception"
-        }
+        error.thrownType
     }
 
     private static func catches(handlerType: String, thrown: String) -> Bool {
         let target = DexFile.className(from: handlerType)
-        let bare = thrown.split(separator: ".").last.map(String.init) ?? thrown
         if target == "java.lang.Throwable" || target == "java.lang.Exception" { return true }
-        if target == thrown || target == bare { return true }
-        if thrown.hasPrefix("java.lang.") && target.hasPrefix("java.lang.") {
-            return target == "java.lang.RuntimeException"
+        if target == thrown { return true }
+        var current = superclass(of: thrown)
+        var seen = Set<String>()
+        while let name = current, seen.insert(name).inserted {
+            if name == target { return true }
+            current = superclass(of: name)
         }
-        return thrown.hasPrefix(target) || target.hasSuffix(bare)
+        return false
+    }
+
+    /// The Java class a thrown exception extends, for the catch blocks that take it.
+    private static func superclass(of name: String) -> String? {
+        switch name {
+        case "java.io.FileNotFoundException": return "java.io.IOException"
+        case "java.io.IOException": return "java.lang.Exception"
+        case "java.lang.NumberFormatException": return "java.lang.IllegalArgumentException"
+        case "java.lang.ArrayIndexOutOfBoundsException": return "java.lang.IndexOutOfBoundsException"
+        case "java.lang.IllegalArgumentException",
+             "java.lang.IllegalStateException",
+             "java.lang.NullPointerException",
+             "java.lang.ArithmeticException",
+             "java.lang.ClassCastException",
+             "java.lang.IndexOutOfBoundsException",
+             "java.lang.NoSuchElementException",
+             "java.lang.UnsupportedOperationException",
+             "eu.kanade.tachiyomi.network.HttpException":
+            return "java.lang.RuntimeException"
+        case "kotlinx.serialization.MissingFieldException": return "kotlinx.serialization.SerializationException"
+        case "kotlinx.serialization.SerializationException": return "java.lang.IllegalArgumentException"
+        case "java.lang.RuntimeException": return "java.lang.Exception"
+        case "java.lang.Exception": return "java.lang.Throwable"
+        default: return nil
+        }
     }
 
     private func compare(_ op: Dalvik.Operation, in regs: Registers) throws -> Int32 {

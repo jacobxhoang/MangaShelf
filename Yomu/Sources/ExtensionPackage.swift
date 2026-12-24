@@ -27,7 +27,7 @@ struct ExtensionPackageInfo {
         if !hasDex {
             reasons.append("The package contains no classes.dex.")
         }
-        reasons.append("The runtime executes the bytecode, but the libraries an extension calls (RxJava, OkHttp, jsoup, Android) have no stand-in yet.")
+        reasons.append("The interpreter executes the extension's bytecode through stand-ins for RxJava, OkHttp, jsoup, the Kotlin stdlib and the Android surface; a call outside them is reported by name.")
         return reasons
     }
 

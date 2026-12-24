@@ -63,8 +63,9 @@ flowchart LR
   their own Kotlin code on device, with Android compatibility stand-ins, cookies, TLS, web views
   and Cloudflare challenge handling wired through a small Swift/C bridge.
 - **Dalvik interpreter** — builds without the embedded JVM (including the simulator) run
-  extensions in the app's own bytecode interpreter, backed by stand-ins for the Android and
-  Kotlin libraries extensions commonly call.
+  extensions in the app's own bytecode interpreter, backed by stand-ins for RxJava 2 and 3,
+  OkHttp, jsoup, the Kotlin standard library, java.lang/java.util and the Android surface
+  (Context, Uri, Settings, Intents, resources and WebView), with try/catch and throw.
 - **JavaScript sources** — `.js` sources added from Files run in JavaScriptCore against the same
   source interface.
 - **Fast where it counts** — the extension host starts with the first frame, the library and
