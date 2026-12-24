@@ -53,99 +53,112 @@ struct BrowseView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     NavigationLink {
                         GlobalSearchView()
                     } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.title3)
-                                .foregroundStyle(.tint)
-                                .frame(width: 36, height: 36)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            IconBadge(systemName: "magnifyingglass", size: 44)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Search all sources")
-                                    .font(.body.weight(.medium))
+                                    .font(TypeScale.cardTitle)
+                                    .foregroundStyle(Palette.ink)
                                 Text("One query for every source.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Palette.muted)
                                     .lineLimit(2)
                             }
-                        }
-                        .padding(.vertical, 3)
-                    }
-                } header: {
-                    Text("Search")
-                }
 
-                if store.scriptedSources.isEmpty && otherSources.isEmpty {
-                    Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("No sources yet")
-                                .font(.headline)
-                            Text("Install an extension from a repository, import a package, or add a JavaScript source with the + button.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            RowChevron()
                         }
-                        NavigationLink {
-                            ExtensionsView()
-                        } label: {
-                            Label("Install an extension", systemImage: "puzzlepiece.extension")
-                        }
-                    } header: {
-                        Text("Sources")
+                        .panelCard(padding: 13, radius: 18)
                     }
-                }
+                    .buttonStyle(PressedButtonStyle())
+                    .padding(.bottom, 12)
 
-                if !store.scriptedSources.isEmpty {
-                    Section {
-                        ForEach(store.scriptedSources) { script in
-                            NavigationLink(value: SourceRoute(id: script.id)) {
-                                SourceRow(item: SourceSummary(source: script, itemCount: 0))
-                            }
-                            .contextMenu {
-                                Button("Remove source", systemImage: "trash", role: .destructive) {
-                                    store.removeScript(script)
+                    if store.scriptedSources.isEmpty && otherSources.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionTitle("Sources")
+
+                            Panel(padding: 18) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    IconBadge(systemName: "puzzlepiece.extension", size: 42)
+                                    Text("No sources yet")
+                                        .font(TypeScale.cardTitle)
+                                        .foregroundStyle(Palette.ink)
+                                    Text("Install an extension from a repository, import a package, or add a JavaScript source with the + button.")
+                                        .font(.footnote)
+                                        .foregroundStyle(Palette.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    NavigationLink {
+                                        ExtensionsView()
+                                    } label: {
+                                        Label("Install an extension", systemImage: "puzzlepiece.extension")
+                                    }
+                                    .buttonStyle(PrimaryButtonStyle())
+                                    .padding(.top, 2)
                                 }
                             }
                         }
-                    } header: {
-                        Text("On-device sources")
-                    } footer: {
-                        Text("JavaScript sources that run entirely on this device. Add one from the Files app with the + button.")
                     }
-                }
 
-                if !animeSources.isEmpty {
-                    Section {
-                        ForEach(animeSources) { item in
-                            NavigationLink(value: SourceRoute(id: item.id)) {
-                                SourceRow(item: item)
+                    if !store.scriptedSources.isEmpty {
+                        BrowseSection(
+                            title: "On-device sources",
+                            footer: "JavaScript sources that run entirely on this device. Add one from the Files app with the + button."
+                        ) {
+                            ForEach(store.scriptedSources) { script in
+                                NavigationLink(value: SourceRoute(id: script.id)) {
+                                    SourceRow(item: SourceSummary(source: script, itemCount: 0), showsChevron: true)
+                                }
+                                .buttonStyle(PressedButtonStyle())
+                                .contextMenu {
+                                    Button("Remove source", systemImage: "trash", role: .destructive) {
+                                        store.removeScript(script)
+                                    }
+                                }
                             }
                         }
-                    } header: {
-                        Text("Anime sources")
-                    } footer: {
-                        Text("Aniyomi extensions run on the app’s runtime; their episodes play in the app.")
                     }
-                }
 
-                if !mangaSources.isEmpty {
-                    Section {
-                        ForEach(mangaSources) { item in
-                            NavigationLink(value: SourceRoute(id: item.id)) {
-                                SourceRow(item: item)
+                    if !animeSources.isEmpty {
+                        BrowseSection(
+                            title: "Anime sources",
+                            detail: "\(animeSources.count)",
+                            footer: "Aniyomi extensions run on the app’s runtime; their episodes play in the app."
+                        ) {
+                            ForEach(animeSources) { item in
+                                NavigationLink(value: SourceRoute(id: item.id)) {
+                                    SourceRow(item: item, showsChevron: true)
+                                }
+                                .buttonStyle(PressedButtonStyle())
                             }
                         }
-                    } header: {
-                        Text(animeSources.isEmpty ? "Sources" : "Manga sources")
-                    } footer: {
-                        Text("Extensions you install run on the app's own runtime.")
+                    }
+
+                    if !mangaSources.isEmpty {
+                        BrowseSection(
+                            title: animeSources.isEmpty ? "Sources" : "Manga sources",
+                            detail: "\(mangaSources.count)",
+                            footer: "Extensions you install run on the app's own runtime."
+                        ) {
+                            ForEach(mangaSources) { item in
+                                NavigationLink(value: SourceRoute(id: item.id)) {
+                                    SourceRow(item: item, showsChevron: true)
+                                }
+                                .buttonStyle(PressedButtonStyle())
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, Space.edge)
+                .padding(.top, Space.snug)
+                .padding(.bottom, Space.section)
             }
+            .background(ScreenBackground())
             .navigationTitle("Browse")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -207,22 +220,56 @@ struct BrowseView: View {
     }
 }
 
-private struct SourceRow: View {
-    let item: SourceSummary
+private struct BrowseSection<Content: View>: View {
+    let title: String
+    var detail: String? = nil
+    var footer: String? = nil
+    private let content: Content
+
+    init(title: String, detail: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.detail = detail
+        self.footer = footer
+        self.content = content()
+    }
 
     var body: some View {
-        HStack(spacing: 14) {
+        Group {
+            SectionTitle(title, detail: detail)
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+            content
+            if let footer {
+                Text(footer)
+                    .font(.caption2)
+                    .foregroundStyle(Palette.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+private struct SourceRow: View {
+    let item: SourceSummary
+    var showsChevron = false
+
+    var body: some View {
+        HStack(spacing: 13) {
             SourceIcon(item: item)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
-                    .font(.body.weight(.medium))
+                    .font(.system(size: 15.5, weight: .semibold, design: .serif))
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                 if !item.summary.isEmpty {
                     Text(item.summary)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
                         .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
             }
 
@@ -230,23 +277,33 @@ private struct SourceRow: View {
 
             if let languageBadge {
                 Text(languageBadge)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.bold))
                     .monospaced()
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(Palette.accent)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Palette.accent.opacity(0.12), in: Capsule())
                     .accessibilityLabel("Language \(languageBadge)")
             }
 
             if item.itemCount > 0 {
                 Text("\(item.itemCount)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Palette.muted)
+            }
+
+            if showsChevron {
+                RowChevron()
             }
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 0.8)
+        }
+        .shadow(color: Color.black.opacity(0.045), radius: 7, x: 0, y: 3)
     }
 
     private var languageBadge: String? {
@@ -280,17 +337,17 @@ private struct SourceIcon: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 38, height: 38)
-                    .background(Color.secondary.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .frame(width: 40, height: 40)
+                    .background(Palette.surfaceRaised)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Palette.hairline, lineWidth: 0.7)
+                    }
             } else if let url = remoteIconURL {
-                ExtensionIcon(url: url, size: 38)
+                ExtensionIcon(url: url, size: 40)
             } else {
-                Image(systemName: item.symbol)
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .frame(width: 38, height: 38)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                IconBadge(systemName: item.symbol, size: 40)
             }
         }
         .accessibilityHidden(true)
@@ -333,22 +390,27 @@ struct SourceBrowserView: View {
     var body: some View {
         Group {
             if source == nil {
-                ContentUnavailableView {
-                    Label("Source unavailable", systemImage: "tray")
-                } description: {
-                    Text("The extension that provided this source is not installed anymore.")
+                ScrollView {
+                    EmptyStateView(
+                        icon: "tray",
+                        title: "Source unavailable",
+                        message: "The extension that provided this source is not installed anymore."
+                    )
+                    .padding(.top, 60)
                 }
             } else if subSources.isEmpty {
                 VStack(spacing: 0) {
                     if source?.supportsLatest == true {
-                        Picker("List", selection: $mode) {
-                            Text("Popular").tag(BrowseMode.popular)
-                            Text("Latest").tag(BrowseMode.latest)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        EditorialSegmentedControl(
+                            segments: [
+                                EditorialSegment(value: BrowseMode.popular, title: "Popular", icon: "flame"),
+                                EditorialSegment(value: BrowseMode.latest, title: "Latest", icon: "sparkles"),
+                            ],
+                            selection: $mode
+                        )
                         .padding(.horizontal, Space.edge)
-                        .padding(.top, Space.snug)
+                        .padding(.top, Space.tight)
+                        .padding(.bottom, 4)
                     }
 
                     mangaGrid
@@ -360,12 +422,14 @@ struct SourceBrowserView: View {
                     if isLoading && !mangas.isEmpty {
                         ProgressView()
                             .progressViewStyle(.linear)
+                            .tint(Palette.accent)
                     }
                 }
             } else {
                 subSourceList
             }
         }
+        .background(ScreenBackground())
         .navigationTitle(source?.name ?? "Source")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: subSources.isEmpty ? "Search source" : "Search extensions")
@@ -387,7 +451,7 @@ struct SourceBrowserView: View {
                             store.removeRecentSearch(search)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.subtle)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove \(search)")
@@ -469,25 +533,31 @@ struct SourceBrowserView: View {
                     )) {
                         HStack(spacing: 12) {
                             Text(subSource.language.uppercased())
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption2.weight(.bold))
                                 .monospaced()
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(Palette.accent)
                                 .frame(width: 34, height: 24)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .background(Palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                             Text(subSource.name)
-                                .font(.body)
+                                .font(.system(size: 15, weight: .medium, design: .serif))
+                                .foregroundStyle(Palette.ink)
                                 .lineLimit(1)
 
                             Spacer(minLength: 0)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
                     }
+                    .paperRow()
                 }
             } footer: {
                 Text("\(subSources.count) extensions in this source.")
+                    .foregroundStyle(Palette.subtle)
             }
         }
+        .listStyle(.insetGrouped)
+        .paperListBackground()
+        .tint(Palette.accent)
     }
 
     @ViewBuilder
@@ -495,17 +565,25 @@ struct SourceBrowserView: View {
         if mangas.isEmpty {
             if isLoading {
                 CoverPlaceholders()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Could not load", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try again") { Task { await load() } }
-                        .buttonStyle(.borderedProminent)
+                ScrollView {
+                    EmptyStateView(
+                        icon: "exclamationmark.triangle",
+                        title: "Could not load",
+                        message: errorMessage,
+                        actionTitle: "Try again",
+                        action: { Task { await load() } }
+                    )
+                    .padding(.top, 50)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                emptyState
+                ScrollView {
+                    emptyState
+                        .padding(.top, 50)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
             MangaGrid {
@@ -520,13 +598,13 @@ struct SourceBrowserView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("Nothing here yet", systemImage: "tray")
-        } description: {
-            Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !didApplyFilters
-                 ? "This source returned no titles."
-                 : "No titles match this search.")
-        }
+        EmptyStateView(
+            icon: "tray",
+            title: "Nothing here yet",
+            message: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !didApplyFilters
+                ? "This source returned no titles."
+                : "No titles match this search."
+        )
     }
 
     private func load() async {
@@ -634,28 +712,34 @@ struct SubSourceBrowserView: View {
     var body: some View {
         Group {
             if source == nil {
-                ContentUnavailableView {
-                    Label("Source unavailable", systemImage: "tray")
-                } description: {
-                    Text("The extension that provided this source is not installed anymore.")
+                ScrollView {
+                    EmptyStateView(
+                        icon: "tray",
+                        title: "Source unavailable",
+                        message: "The extension that provided this source is not installed anymore."
+                    )
+                    .padding(.top, 60)
                 }
             } else {
                 VStack(spacing: 0) {
                     if supportsLatest {
-                        Picker("List", selection: $mode) {
-                            Text("Popular").tag(BrowseMode.popular)
-                            Text("Latest").tag(BrowseMode.latest)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        EditorialSegmentedControl(
+                            segments: [
+                                EditorialSegment(value: BrowseMode.popular, title: "Popular", icon: "flame"),
+                                EditorialSegment(value: BrowseMode.latest, title: "Latest", icon: "sparkles"),
+                            ],
+                            selection: $mode
+                        )
                         .padding(.horizontal, Space.edge)
-                        .padding(.top, Space.snug)
+                        .padding(.top, Space.tight)
+                        .padding(.bottom, 4)
                     }
 
                     content
                 }
             }
         }
+        .background(ScreenBackground())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search \(title)")
@@ -677,7 +761,7 @@ struct SubSourceBrowserView: View {
                             store.removeRecentSearch(search)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.subtle)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove \(search)")
@@ -711,25 +795,29 @@ struct SubSourceBrowserView: View {
         if mangas.isEmpty {
             if isLoading {
                 CoverPlaceholders()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Could not load", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try again") { Task { await reload() } }
-                        .buttonStyle(.borderedProminent)
+                ScrollView {
+                    EmptyStateView(
+                        icon: "exclamationmark.triangle",
+                        title: "Could not load",
+                        message: errorMessage,
+                        actionTitle: "Try again",
+                        action: { Task { await reload() } }
+                    )
+                    .padding(.top, 50)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView {
-                    Label(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          ? "No titles here" : "Nothing found",
-                          systemImage: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          ? "tray" : "magnifyingglass")
-                } description: {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "This source returned no titles."
-                         : "This source returned no titles for that search.")
+                ScrollView {
+                    EmptyStateView(
+                        icon: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "tray" : "magnifyingglass",
+                        title: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "No titles here" : "Nothing found",
+                        message: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "This source returned no titles."
+                            : "This source returned no titles for that search."
+                    )
+                    .padding(.top, 50)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -747,6 +835,7 @@ struct SubSourceBrowserView: View {
                 if isLoading {
                     ProgressView()
                         .progressViewStyle(.linear)
+                        .tint(Palette.accent)
                 }
             }
             .refreshable { await reload() }

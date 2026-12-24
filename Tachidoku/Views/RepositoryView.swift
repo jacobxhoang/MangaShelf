@@ -134,59 +134,67 @@ struct RepositoryView: View {
                         Text(message)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Palette.warning)
                     }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
+                    .paperRow()
                 }
             }
 
             if languageFilteredEntries.isEmpty {
-                ContentUnavailableView {
-                    Label("No matching languages", systemImage: "globe")
-                } description: {
-                    Text("None of this repository’s \(entries.count) extensions match \(languageFilterTitle).")
-                } actions: {
-                    Button("Show all languages") {
-                        languageFilter = .all
-                    }
-                    .buttonStyle(.borderedProminent)
+                Section {
+                    EmptyStateView(
+                        icon: "globe",
+                        title: "No matching languages",
+                        message: "None of this repository’s \(entries.count) extensions match \(languageFilterTitle).",
+                        actionTitle: "Show all languages",
+                        action: { languageFilter = .all }
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .listRowSeparator(.hidden)
             } else if visibleEntries.isEmpty {
-                ContentUnavailableView {
-                    Label("No extensions match", systemImage: "magnifyingglass")
-                } description: {
-                    Text("Nothing in this repository matches “\(query)”.")
+                Section {
+                    EmptyStateView(
+                        icon: "magnifyingglass",
+                        title: "No extensions match",
+                        message: "Nothing in this repository matches “\(query)”."
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
-                .listRowSeparator(.hidden)
             } else {
                 if languageFilter != .all {
                     HStack(spacing: 8) {
                         Label("Showing \(languageFilteredEntries.count) of \(entries.count)", systemImage: "globe")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                         Spacer(minLength: 8)
                         Button("Show all languages") {
                             languageFilter = .all
                         }
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.borderless)
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.accent)
                     }
-                    .listRowSeparator(.hidden)
+                    .paperRow()
                 }
 
                 ForEach(visibleEntries) { entry in
                     row(for: entry)
+                        .paperRow()
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .paperListBackground()
         .searchable(text: $query, prompt: "Search \(languageFilteredEntries.count) extensions")
         .overlay(alignment: .top) {
             if store.extensionRepositories.isRefreshing(repository) {
                 ProgressView()
                     .progressViewStyle(.linear)
+                    .tint(Palette.accent)
             }
         }
     }
@@ -205,6 +213,7 @@ struct RepositoryView: View {
             }
         } label: {
             Image(systemName: "globe")
+                .foregroundStyle(Palette.accent)
         }
         .accessibilityLabel("Language filter")
     }
@@ -212,24 +221,33 @@ struct RepositoryView: View {
     @ViewBuilder
     private var placeholder: some View {
         if isLoading {
-            ProgressView("Loading the index…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 14) {
+                ProgressView()
+                    .tint(Palette.accent)
+                Text("Loading the index…")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let message = store.extensionRepositories.error(for: repository) {
-            ContentUnavailableView {
-                Label("The index could not be read", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Try again") {
-                    Task { await store.extensionRepositories.refresh(repository) }
-                }
-                .buttonStyle(.borderedProminent)
+            ScrollView {
+                EmptyStateView(
+                    icon: "exclamationmark.triangle",
+                    title: "The index could not be read",
+                    message: message,
+                    actionTitle: "Try again",
+                    action: { Task { await store.extensionRepositories.refresh(repository) } }
+                )
+                .padding(.top, 50)
             }
         } else {
-            ContentUnavailableView {
-                Label("Nothing here yet", systemImage: "tray")
-            } description: {
-                Text("This repository’s index lists no extensions.")
+            ScrollView {
+                EmptyStateView(
+                    icon: "tray",
+                    title: "Nothing here yet",
+                    message: "This repository’s index lists no extensions."
+                )
+                .padding(.top, 50)
             }
         }
     }
@@ -258,12 +276,13 @@ struct RepositoryView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.name)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(2)
 
                 Text(subtitle(for: entry))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
             }
 
@@ -272,30 +291,31 @@ struct RepositoryView: View {
             if isInstalled {
                 Label("Installed", systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Palette.positive)
             } else if installingPackage == entry.packageName {
                 if ExtensionRuntime.shared.isBundled {
                     ProgressView()
                         .controlSize(.small)
+                        .tint(Palette.accent)
                         .frame(width: 22)
                 } else {
                     ProgressView(value: installProgress)
                         .progressViewStyle(.circular)
+                        .tint(Palette.accent)
                         .frame(width: 22)
                 }
             } else {
                 Button("Get") {
                     install(entry)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(PillButtonStyle(filled: true))
                 // The button stays small; the whole 44-point height takes the tap.
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .accessibilityLabel("Install \(entry.name)")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 
     @ViewBuilder
@@ -306,12 +326,16 @@ struct RepositoryView: View {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 34, height: 34)
-                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 40, height: 40)
+                .background(Palette.surfaceRaised)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Palette.hairline, lineWidth: 0.7)
+                }
         } else {
             // The icon the repository publishes, for an entry that isn't installed here yet.
-            ExtensionIcon(url: entry.iconURL, size: 34)
+            ExtensionIcon(url: entry.iconURL, size: 40)
         }
     }
 

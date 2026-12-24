@@ -43,19 +43,21 @@ struct DownloadsView: View {
     var body: some View {
         Group {
             if pending.isEmpty && downloaded.isEmpty {
-                ContentUnavailableView {
-                    Label("No downloads yet", systemImage: "arrow.down.circle")
-                } description: {
-                    if let mangaTitle {
-                        Text("No chapters of “\(mangaTitle)” are saved yet. Download one from its chapter list to read it offline.")
-                    } else {
-                        Text("Download a chapter from a manga’s chapter list to read it offline.")
-                    }
+                ScrollView {
+                    EmptyStateView(
+                        icon: "arrow.down.circle",
+                        title: "No downloads yet",
+                        message: mangaTitle.map { "No chapters of “\($0)” are saved yet. Download one from its chapter list to read it offline." }
+                            ?? "Download a chapter from a manga’s chapter list to read it offline."
+                    )
+                    .padding(.top, 60)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 list
             }
         }
+        .background(ScreenBackground())
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -110,9 +112,11 @@ struct DownloadsView: View {
     private var list: some View {
         List {
             if !pending.isEmpty {
-                Section("In progress") {
+                Section {
                     ForEach(pending) { item in
                         pendingRow(item)
+                            .listRowBackground(Palette.surface)
+                            .listRowSeparatorTint(Palette.hairline)
                             .swipeActions(edge: .trailing) {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
                                     store.downloads.remove(key: item.key)
@@ -123,10 +127,16 @@ struct DownloadsView: View {
                                     Button("Retry", systemImage: "arrow.clockwise") {
                                         store.downloads.retry(key: item.key)
                                     }
-                                    .tint(.accentColor)
+                                    .tint(Palette.accent)
                                 }
                             }
                     }
+                } header: {
+                    Text("In progress")
+                        .font(TypeScale.eyebrow)
+                        .tracking(1.2)
+                        .foregroundStyle(Palette.muted)
+                        .textCase(nil)
                 }
             }
 
@@ -139,6 +149,8 @@ struct DownloadsView: View {
                             row(entry)
                         }
                         .buttonStyle(PressedButtonStyle())
+                        .listRowBackground(Palette.surface)
+                        .listRowSeparatorTint(Palette.hairline)
                         .swipeActions(edge: .trailing) {
                             Button("Remove", systemImage: "trash", role: .destructive) {
                                 store.downloads.remove(entry)
@@ -155,12 +167,19 @@ struct DownloadsView: View {
                     }
                 } header: {
                     Text("Downloaded")
+                        .font(TypeScale.eyebrow)
+                        .tracking(1.2)
+                        .foregroundStyle(Palette.muted)
+                        .textCase(nil)
                 } footer: {
                     let count = downloaded.count == 1 ? "1 chapter" : "\(downloaded.count) chapters"
                     Text("\(count) · \(totalSize) on this device")
+                        .foregroundStyle(Palette.subtle)
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .paperListBackground()
     }
 
     /// Rebuilds the title and chapter a download belongs to, so the reader can open it from
@@ -224,28 +243,28 @@ struct DownloadsView: View {
     private func row(_ entry: DownloadStore.Entry) -> some View {
         let size = ByteCountFormatter.string(fromByteCount: entry.byteCount, countStyle: .file)
         return HStack(spacing: Space.snug) {
+            IconBadge(systemName: "arrow.down.circle.fill", size: 32)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.chapterName)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 Text(entry.mangaTitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
             }
 
             Spacer(minLength: Space.tight)
 
             Text(size)
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Palette.subtle)
 
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            RowChevron()
         }
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(entry.chapterName), \(entry.mangaTitle), \(size)")
@@ -254,20 +273,23 @@ struct DownloadsView: View {
 
     private func pendingRow(_ item: DownloadStore.Pending) -> some View {
         HStack(spacing: Space.snug) {
+            IconBadge(systemName: "arrow.down.circle", size: 32)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.chapterName)
-                    .font(.subheadline)
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                 Text(item.mangaTitle)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
 
                 // What went wrong, so a retry can be told apart from a site that is down.
                 if case .failed(let reason) = item.state {
                     Text(reason)
                         .font(.caption2)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Palette.warning)
                         .lineLimit(2)
                 }
             }
@@ -278,17 +300,16 @@ struct DownloadsView: View {
             case .queued:
                 Text("Queued")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
             case .downloading:
                 ProgressView()
                     .controlSize(.mini)
+                    .tint(Palette.accent)
             case .failed(_):
                 Button("Retry") {
                     store.downloads.retry(key: item.key)
                 }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(PillButtonStyle(filled: true))
             case .downloaded:
                 EmptyView()
             }

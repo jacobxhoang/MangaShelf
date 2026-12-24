@@ -35,35 +35,40 @@ struct RuntimeHomeView: View {
                 if !ExtensionRuntime.shared.isBundled {
                     Text("The extension runtime is not in this build.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
+                        .paperRow()
                 } else if isTestingHost && hostTest.isEmpty && hostError == nil {
                     HStack(spacing: Space.snug) {
                         ProgressView()
+                            .tint(Palette.accent)
                         Text("Running the host self-test")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                     }
+                    .paperRow()
                 } else if let hostError {
                     Text(hostError)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
+                        .paperRow()
                 } else {
                     ForEach(hostTest) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.passed ? .green : .red)
+                                .foregroundStyle(check.passed ? Palette.positive : Palette.danger)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(check.name)
                                     .font(.caption.monospaced())
                                 Text(check.value)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Palette.muted)
                             }
                         }
+                        .paperRow()
                     }
                 }
             } header: {
-                Text("Runtime self-test")
+                listHeader("Runtime self-test")
             } footer: {
                 Text("The extension runtime (the extensions' own code on the JVM) checks the parts extensions stand on: JavaScript, HTML parsing, JSON, TLS, DNS and an HTTPS request.")
             }
@@ -72,16 +77,19 @@ struct RuntimeHomeView: View {
                 if isTestingInterpreter && selfTest.isEmpty {
                     HStack(spacing: Space.snug) {
                         ProgressView()
+                            .tint(Palette.accent)
                         Text("Running the interpreter self-test")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                     }
+                    .paperRow()
                 } else {
                     LabeledContent("Checks passed", value: "\(passedCount) of \(selfTest.count)")
+                        .paperRow()
                     ForEach(selfTest) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.passed ? .green : .red)
+                                .foregroundStyle(check.passed ? Palette.positive : Palette.danger)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(check.name)
                                     .font(.caption.monospaced())
@@ -89,13 +97,14 @@ struct RuntimeHomeView: View {
                                      ? "\(check.actual) · \(check.instructions) instructions"
                                      : "expected \(check.expected), got \(check.actual)")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Palette.muted)
                             }
                         }
+                        .paperRow()
                     }
                 }
             } header: {
-                Text("Interpreter self-test")
+                listHeader("Interpreter self-test")
             } footer: {
                 Text("The fallback interpreter runs a small program written in Dalvik bytecode inside the app: arithmetic, a loop, a call between methods, strings, fields, an object and an array. These are its answers.")
             }
@@ -104,9 +113,10 @@ struct RuntimeHomeView: View {
                 ForEach(AndroidRuntime.capabilities, id: \.self) { capability in
                     Text(capability)
                         .font(.footnote)
+                        .paperRow()
                 }
             } header: {
-                Text("What it runs")
+                listHeader("What it runs")
             } footer: {
                 Text("The register machine carries out the instructions on this device. Calls are answered by the package’s own code or by a native stand-in; a call to anything else is reported by name.")
             }
@@ -115,14 +125,17 @@ struct RuntimeHomeView: View {
                 if isLoadingPackages && packages.isEmpty {
                     HStack(spacing: Space.snug) {
                         ProgressView()
+                            .tint(Palette.accent)
                         Text("Reading the imported packages")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                     }
+                    .paperRow()
                 } else if packages.isEmpty {
                     Text("No packages imported yet. Import a Mihon/Tachiyomi extension from Extensions.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
+                        .paperRow()
                 } else {
                     ForEach(packages) { entry in
                         NavigationLink {
@@ -130,38 +143,45 @@ struct RuntimeHomeView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.item.displayName)
+                                    .font(.system(size: 15.5, weight: .semibold, design: .serif))
+                                    .foregroundStyle(Palette.ink)
                                     .lineLimit(1)
                                 if let report = entry.report {
                                     if let name = report.sourceProbe?.values.first(where: { $0.label == "Name" })?.value {
                                         Text("Source: \(name)")
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Palette.muted)
                                     }
                                     Text("\(String(format: "%.1f%%", report.implementedShare * 100)) of \(report.instructionsDecoded) instructions covered · \(report.classCount) classes")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Palette.muted)
                                 } else {
                                     Text(entry.error ?? "Could not read the package.")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Palette.muted)
                                 }
                             }
                         }
+                        .paperRow()
                     }
                 }
             } header: {
-                Text("Imported packages")
+                listHeader("Imported packages")
             }
 
             Section {
                 ForEach(RuntimeReport.missingPieces, id: \.self) { piece in
                     Text(piece)
                         .font(.footnote)
+                        .paperRow()
                 }
             } header: {
-                Text("What it still needs")
+                listHeader("What it still needs")
             }
         }
+        .listStyle(.insetGrouped)
+        .paperListBackground()
+        .tint(Palette.accent)
         .navigationTitle("Extension runtime")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -174,6 +194,14 @@ struct RuntimeHomeView: View {
         .task {
             if selfTest.isEmpty { run() }
         }
+    }
+
+    private func listHeader(_ title: String) -> some View {
+        Text(title)
+            .font(TypeScale.eyebrow)
+            .tracking(1.2)
+            .foregroundStyle(Palette.muted)
+            .textCase(nil)
     }
 
     private var passedCount: Int {

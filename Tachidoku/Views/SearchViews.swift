@@ -84,25 +84,26 @@ struct SearchResultRow: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        HStack(spacing: Space.snug) {
+        HStack(spacing: 12) {
             MangaCover(manga: manga, source: store.source(id: manga.sourceID))
-                .frame(width: 42)
+                .frame(width: 44)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(manga.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(Palette.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(manga.author.isEmpty ? sourceName : "\(manga.author) · \(sourceName)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 }
 
@@ -124,24 +125,33 @@ struct GlobalSearchView: View {
         Group {
             if !didSearch {
                 if store.recentSearches.isEmpty {
-                    ContentUnavailableView {
-                        Label("Search every source", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("Type a title and press Search: the query goes to every source at once.")
+                    ScrollView {
+                        EmptyStateView(
+                            icon: "magnifyingglass",
+                            title: "Search every source",
+                            message: "Type a title and press Search: the query goes to every source at once."
+                        )
+                        .padding(.top, 60)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     recentSearchesList
                 }
             } else if groups.isEmpty && !isSearching {
-                ContentUnavailableView {
-                    Label("Nothing found", systemImage: "magnifyingglass")
-                } description: {
-                    Text("No source matched “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
+                ScrollView {
+                    EmptyStateView(
+                        icon: "magnifyingglass",
+                        title: "Nothing found",
+                        message: "No source matched “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”."
+                    )
+                    .padding(.top, 60)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 results
             }
         }
+        .background(ScreenBackground())
         .navigationTitle("All sources")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search every source")
@@ -178,17 +188,21 @@ struct GlobalSearchView: View {
                     Button {
                         pick(search)
                     } label: {
-                        HStack(spacing: Space.snug) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            IconBadge(systemName: "clock.arrow.circlepath", size: 32)
                             Text(search)
-                                .foregroundStyle(.primary)
+                                .font(.system(size: 15, weight: .medium, design: .serif))
+                                .foregroundStyle(Palette.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
+                            RowChevron()
                         }
+                        .padding(.vertical, 3)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PressedButtonStyle())
+                    .listRowBackground(Palette.surface)
+                    .listRowSeparatorTint(Palette.hairline)
                     .swipeActions(edge: .trailing) {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             store.removeRecentSearch(search)
@@ -202,9 +216,14 @@ struct GlobalSearchView: View {
                 }
             } header: {
                 Text("Recent searches")
+                    .font(TypeScale.eyebrow)
+                    .tracking(1.2)
+                    .foregroundStyle(Palette.muted)
+                    .textCase(nil)
             }
         }
         .listStyle(.insetGrouped)
+        .paperListBackground()
     }
 
     private var results: some View {
@@ -213,10 +232,12 @@ struct GlobalSearchView: View {
                 Section {
                     HStack(spacing: Space.snug) {
                         ProgressView()
+                            .tint(Palette.accent)
                         Text("Searched \(finished) of \(targets.count) sources")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                     }
+                    .listRowBackground(Palette.surface)
                 }
             }
 
@@ -225,27 +246,36 @@ struct GlobalSearchView: View {
                     if group.mangas.isEmpty {
                         Text(group.error ?? "Nothing found")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
+                            .listRowBackground(Palette.surface)
                     } else {
                         ForEach(group.mangas) { manga in
                             NavigationLink(value: manga) {
                                 SearchResultRow(manga: manga, sourceName: group.target.name)
                             }
+                            .listRowBackground(Palette.surface)
+                            .listRowSeparatorTint(Palette.hairline)
                         }
                     }
                 } header: {
                     HStack {
                         Text(group.target.name)
+                            .font(TypeScale.eyebrow)
+                            .tracking(1.2)
+                            .foregroundStyle(Palette.muted)
+                            .textCase(nil)
                         Spacer()
                         if !group.mangas.isEmpty {
                             Text("\(group.mangas.count)")
-                                .monospacedDigit()
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(Palette.accent)
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .paperListBackground()
     }
 
     private func allTargets() async -> [SearchTarget] {
@@ -347,33 +377,40 @@ struct TagSearchView: View {
     var body: some View {
         Group {
             if source == nil {
-                ContentUnavailableView {
-                    Label("Source unavailable", systemImage: "tray")
-                } description: {
-                    Text("The extension that provided this source is not installed anymore.")
+                ScrollView {
+                    EmptyStateView(
+                        icon: "tray",
+                        title: "Source unavailable",
+                        message: "The extension that provided this source is not installed anymore."
+                    )
+                    .padding(.top, 60)
                 }
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("The search failed", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try again") { Task { await run() } }
-                        .buttonStyle(.borderedProminent)
+                ScrollView {
+                    EmptyStateView(
+                        icon: "exclamationmark.triangle",
+                        title: "The search failed",
+                        message: errorMessage,
+                        actionTitle: "Try again",
+                        action: { Task { await run() } }
+                    )
+                    .padding(.top, 60)
                 }
             } else if mangas.isEmpty {
                 if isLoading {
                     ProgressView()
+                        .tint(Palette.accent)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ContentUnavailableView {
-                        Label("Nothing found", systemImage: "magnifyingglass")
-                    } description: {
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Search \(source?.name ?? "this source") for a title.")
-                        } else {
-                            Text("No title in this source carries the tag “\(tag)”.")
-                        }
+                    ScrollView {
+                        EmptyStateView(
+                            icon: "magnifyingglass",
+                            title: "Nothing found",
+                            message: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? "Search \(source?.name ?? "this source") for a title."
+                                : "No title in this source carries the tag “\(tag)”."
+                        )
+                        .padding(.top, 60)
                     }
                 }
             } else {
@@ -383,14 +420,19 @@ struct TagSearchView: View {
                             NavigationLink(value: manga) {
                                 SearchResultRow(manga: manga, sourceName: source?.name ?? "")
                             }
+                            .listRowBackground(Palette.surface)
+                            .listRowSeparatorTint(Palette.hairline)
                         }
                     } footer: {
                         Text("\(mangas.count) titles tagged “\(tag)”.")
+                            .foregroundStyle(Palette.subtle)
                     }
                 }
                 .listStyle(.insetGrouped)
+                .paperListBackground()
             }
         }
+        .background(ScreenBackground())
         .navigationTitle(tag)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search in \(source?.name ?? "source")")

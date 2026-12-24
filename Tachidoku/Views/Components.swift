@@ -14,20 +14,26 @@ struct MangaCover: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color.secondary.opacity(0.12))
+            .fill(Palette.surfaceRaised)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
                 if let image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: "book.closed")
+                        .font(.title3)
+                        .foregroundStyle(Palette.subtle.opacity(0.55))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                    .strokeBorder(Palette.ink.opacity(0.10), lineWidth: 0.6)
             }
+            .shadow(color: Color.black.opacity(0.14), radius: 7, x: 0, y: 3)
             .accessibilityHidden(true)
             .task(id: coverKey) {
                 image = await ImageStore.shared.coverImage(for: manga, source: source)
@@ -49,7 +55,7 @@ struct MangaGridCell: View {
     var progress: Double? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.inline) {
+        VStack(alignment: .leading, spacing: 7) {
             MangaCover(manga: manga, source: source)
                 .overlay(alignment: .bottom) {
                     if let progress, progress > 0.001, progress < 0.999 {
@@ -58,16 +64,16 @@ struct MangaGridCell: View {
                 }
 
             Text(manga.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
+                .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                .foregroundStyle(Palette.ink)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let subtitle {
+            if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
             }
         }
@@ -82,9 +88,9 @@ private struct CoverProgressBar: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.black.opacity(0.35))
+                    .fill(Color.black.opacity(0.45))
                 Capsule()
-                    .fill(Color.white)
+                    .fill(Palette.amber)
                     .frame(width: max(geometry.size.width * progress, 4))
             }
         }
@@ -104,7 +110,7 @@ struct ExtensionIcon: View {
     @State private var image: UIImage?
     @State private var loadedURL: URL?
 
-    private var corner: CGFloat { size >= 34 ? 9 : 8 }
+    private var corner: CGFloat { size >= 34 ? 11 : 9 }
 
     var body: some View {
         Group {
@@ -115,11 +121,15 @@ struct ExtensionIcon: View {
             } else {
                 Image(systemName: "shippingbox")
                     .font(size >= 34 ? .title3 : .footnote)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(Palette.accent)
             }
         }
         .frame(width: size, height: size)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .background(Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 0.7)
+        }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: url) {
             if loadedURL == url, image != nil { return }
@@ -143,19 +153,20 @@ struct DownloadBadge: View {
         switch state {
         case .queued:
             Image(systemName: "clock")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.muted)
                 .accessibilityLabel("Queued to download")
         case .downloading:
             ProgressView()
                 .controlSize(.mini)
+                .tint(Palette.accent)
                 .accessibilityLabel("Downloading")
         case .downloaded:
             Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(.tint)
+                .foregroundStyle(Palette.accent)
                 .accessibilityLabel("Downloaded")
         case .failed(_):
             Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Palette.warning)
                 .accessibilityLabel("Download failed")
         }
     }
@@ -186,11 +197,15 @@ struct CoverPlaceholders: View {
         MangaGrid {
             ForEach(0..<count, id: \.self) { _ in
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
+                    .fill(Palette.surface)
                     .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Palette.hairline.opacity(0.8), lineWidth: 0.8)
+                    }
             }
         }
-        .opacity(dimmed ? 0.5 : 1)
+        .opacity(dimmed ? 0.45 : 1)
         .animation(
             reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
             value: dimmed
@@ -213,29 +228,33 @@ struct ChapterPlaceholders: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<count, id: \.self) { index in
                 HStack(spacing: 12) {
-                    Circle()
-                        .fill(Color.secondary.opacity(0.12))
-                        .frame(width: 30, height: 30)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Palette.surfaceRaised)
+                        .frame(width: 32, height: 32)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(Palette.hairline.opacity(0.8), lineWidth: 0.7)
+                        }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Capsule()
-                            .fill(Color.secondary.opacity(0.12))
+                            .fill(Palette.paperShade)
                             .frame(width: 180, height: 12)
                         Capsule()
-                            .fill(Color.secondary.opacity(0.1))
-                            .frame(width: 110, height: 10)
+                            .fill(Palette.paperShade)
+                            .frame(width: 110, height: 9)
                     }
 
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, 11)
 
                 if index < count - 1 {
-                    Divider()
+                    RowDivider(inset: 44)
                 }
             }
         }
-        .opacity(dimmed ? 0.5 : 1)
+        .opacity(dimmed ? 0.45 : 1)
         .animation(
             reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
             value: dimmed

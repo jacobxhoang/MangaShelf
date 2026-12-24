@@ -36,7 +36,7 @@ struct YearRecapView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .background(ScreenBackground())
         .navigationTitle("Year in Reading")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: years) { _, list in
@@ -78,13 +78,13 @@ struct YearRecapView: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Space.tight) {
                     Text(String(selectedYear))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.system(size: 38, weight: .bold, design: .serif))
                         .monospacedDigit()
+                        .foregroundStyle(Palette.ink)
                     Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Palette.accent)
                 }
-                .foregroundStyle(.primary)
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("Year")
@@ -92,10 +92,7 @@ struct YearRecapView: View {
 
             Spacer(minLength: 0)
 
-            Image(systemName: "trophy")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
+            IconBadge(systemName: "trophy", size: 42)
         }
     }
 
@@ -193,74 +190,43 @@ struct YearRecapView: View {
 
     // MARK: - Cards
 
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(Color(uiColor: .secondarySystemGroupedBackground))
-    }
-
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: Space.edge) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Time read")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(ReadingTime.formatted(totalSeconds))
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
+        Panel(padding: 18) {
+            VStack(alignment: .leading, spacing: Space.edge) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Eyebrow("Time read")
+                    Text(ReadingTime.formatted(totalSeconds))
+                        .font(.system(size: 40, weight: .bold, design: .serif))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
 
-            HStack(spacing: Space.snug) {
-                statTile(value: "\(daysRead)", label: "Days read")
-                statTile(value: "\(longestStreak)", label: "Longest streak")
-                statTile(value: "\(chaptersOpened)", label: "Chapters opened")
+                HStack(spacing: Space.snug) {
+                    StatTile(value: "\(daysRead)", label: "Days read")
+                    StatTile(value: "\(longestStreak)", label: "Longest streak")
+                    StatTile(value: "\(chaptersOpened)", label: "Chapters opened")
+                }
             }
         }
-        .padding(Space.edge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-    }
-
-    private func statTile(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.snug)
-        .background(
-            Color(uiColor: .tertiarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label): \(value)")
     }
 
     private func chartCard(_ values: [Double]) -> some View {
         let peak = values.max() ?? 0
-        return VStack(alignment: .leading, spacing: Space.snug) {
-            Text("Time read by month")
-                .font(.headline)
+        return Panel(padding: 18) {
+            VStack(alignment: .leading, spacing: Space.snug) {
+                Text("Time read by month")
+                    .font(TypeScale.cardTitle)
+                    .foregroundStyle(Palette.ink)
 
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(values.indices, id: \.self) { index in
-                    monthColumn(index: index, value: values[index], peak: peak)
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(values.indices, id: \.self) { index in
+                        monthColumn(index: index, value: values[index], peak: peak)
+                    }
                 }
             }
         }
-        .padding(Space.edge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
     }
 
     private func monthColumn(index: Int, value: Double, peak: Double) -> some View {
@@ -269,15 +235,15 @@ struct YearRecapView: View {
         return VStack(spacing: 6) {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(highlighted ? Color.accentColor : Color.accentColor.opacity(0.35))
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(highlighted ? Palette.amber : Palette.amber.opacity(0.35))
                     .frame(height: height)
             }
             .frame(height: 110)
 
             Text(Self.monthInitials[index])
-                .font(.caption2.weight(highlighted ? .semibold : .regular))
-                .foregroundStyle(highlighted ? Color.accentColor : Color.secondary)
+                .font(.caption2.weight(highlighted ? .bold : .regular))
+                .foregroundStyle(highlighted ? Palette.accent : Palette.muted)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
@@ -303,20 +269,20 @@ struct YearRecapView: View {
     private static let monthInitials: [String] = monthNames.map { String($0.prefix(1)) }
 
     private func mostReadCard(_ items: [TitleCount]) -> some View {
-        VStack(alignment: .leading, spacing: Space.snug) {
-            Text("Most read this year")
-                .font(.headline)
+        Panel(padding: 18) {
+            VStack(alignment: .leading, spacing: Space.snug) {
+                Text("Most read this year")
+                    .font(TypeScale.cardTitle)
+                    .foregroundStyle(Palette.ink)
 
-            VStack(spacing: 0) {
-                ForEach(items.indices, id: \.self) { index in
-                    mostReadRow(items[index])
-                    if index < items.count - 1 { Divider() }
+                VStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { index in
+                        mostReadRow(items[index])
+                        if index < items.count - 1 { RowDivider(inset: 52) }
+                    }
                 }
             }
         }
-        .padding(Space.edge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
     }
 
     private func mostReadRow(_ item: TitleCount) -> some View {
@@ -329,23 +295,20 @@ struct YearRecapView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.manga.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 15, weight: .semibold, design: .serif))
+                        .foregroundStyle(Palette.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text(item.count == 1 ? "1 chapter opened" : "\(item.count) chapters opened")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
                 }
 
                 Spacer(minLength: Space.tight)
 
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                RowChevron()
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressedButtonStyle())
@@ -354,29 +317,15 @@ struct YearRecapView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Space.snug) {
-            Image(systemName: "book.closed")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Text("No reading in \(String(selectedYear))")
-                .font(.headline)
-
-            Text("Start a chapter and the time you read, your monthly chart and your most-read titles for the year show up here. Your daily reading time stays in Statistics.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            Button("Back to Statistics") {
-                dismiss()
-            }
-            .buttonStyle(.bordered)
-            .padding(.top, Space.tight)
+        Panel(padding: 4) {
+            EmptyStateView(
+                icon: "book.closed",
+                title: "No reading in \(String(selectedYear))",
+                message: "Start a chapter and the time you read, your monthly chart and your most-read titles for the year show up here. Your daily reading time stays in Statistics.",
+                actionTitle: "Back to Statistics",
+                action: { dismiss() }
+            )
         }
-        .frame(maxWidth: .infinity)
-        .padding(Space.section)
-        .background(cardBackground)
     }
 }
 

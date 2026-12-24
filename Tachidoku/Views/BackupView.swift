@@ -21,70 +21,122 @@ struct BackupView: View {
     var body: some View {
         @Bindable var store = store
 
-        Form {
-            Section {
-                Text("A backup holds your library, reading progress and read marks, and settings.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Panel(padding: 16) {
+                    HStack(alignment: .top, spacing: 12) {
+                        IconBadge(systemName: "archivebox", size: 36)
+                        Text("A backup holds your library, reading progress and read marks, and settings.")
+                            .font(.footnote)
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
-            Section {
                 Button {
                     export()
                 } label: {
                     Label("Export backup", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
+                .buttonStyle(PrimaryButtonStyle())
 
-            Section {
-                Button {
-                    isImporting = true
-                } label: {
-                    LabeledContent {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                Panel(padding: 0) {
+                    Button {
+                        isImporting = true
                     } label: {
-                        Label("Restore from a backup", systemImage: "square.and.arrow.down")
+                        SettingsRow(
+                            icon: "square.and.arrow.down",
+                            title: "Restore from a backup",
+                            subtitle: caption
+                        ) {
+                            RowChevron()
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                    .buttonStyle(PressedButtonStyle())
+                    .foregroundStyle(Palette.ink)
+                }
+
+                if let note {
+                    Panel(padding: 14) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Palette.positive)
+                            Text(note)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Palette.ink)
+                        }
                     }
                 }
-                .foregroundStyle(.primary)
-            } footer: {
-                Text(caption)
-            }
 
-            if let note {
-                Section {
-                    Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle("Automatic backups")
 
-            Section {
-                Picker("Schedule", selection: $store.settings.backupSchedule) {
-                    ForEach(BackupSchedule.allCases) { schedule in
-                        Text(schedule.title).tag(schedule)
+                    Panel(padding: 0) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                IconBadge(systemName: "calendar", size: 34)
+                                Text("Schedule")
+                                    .font(.system(size: 15.5, weight: .semibold, design: .serif))
+                                    .foregroundStyle(Palette.ink)
+                                Spacer(minLength: 8)
+                                Menu {
+                                    Picker("Schedule", selection: $store.settings.backupSchedule) {
+                                        ForEach(BackupSchedule.allCases) { schedule in
+                                            Text(schedule.title).tag(schedule)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(store.settings.backupSchedule.title)
+                                            .font(.caption.weight(.semibold))
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                    .foregroundStyle(Palette.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Palette.accent.opacity(0.12), in: Capsule())
+                                }
+                                .accessibilityLabel("Schedule")
+                                .accessibilityValue(store.settings.backupSchedule.title)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .onChange(of: store.settings.backupSchedule) {
+                                Task { await store.runScheduledBackupIfNeeded() }
+                            }
+
+                            if store.automaticBackups.isEmpty {
+                                RowDivider(inset: 58)
+                                Text("No automatic backups yet.")
+                                    .font(.footnote)
+                                    .foregroundStyle(Palette.muted)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 14)
+                            } else {
+                                ForEach(store.automaticBackups) { backup in
+                                    RowDivider(inset: 58)
+                                    automaticBackupRow(backup)
+                                }
+                            }
+                        }
                     }
-                }
-                .onChange(of: store.settings.backupSchedule) {
-                    Task { await store.runScheduledBackupIfNeeded() }
-                }
 
-                ForEach(store.automaticBackups) { backup in
-                    automaticBackupRow(backup)
+                    Text("Saved when Tachidoku opens or comes back to the front. The last 5 are kept.")
+                        .font(.caption2)
+                        .foregroundStyle(Palette.subtle)
+                        .padding(.horizontal, 6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("Automatic backups")
-            } footer: {
-                Text("Saved when Tachidoku opens or comes back to the front. The last 5 are kept.")
             }
+            .padding(.horizontal, Space.edge)
+            .padding(.top, Space.tight)
+            .padding(.bottom, Space.section)
         }
+        .background(ScreenBackground())
         .task {
             await store.refreshAutomaticBackups()
         }
@@ -159,20 +211,24 @@ struct BackupView: View {
         Button {
             loadRestoreData(from: backup.url)
         } label: {
-            HStack {
+            HStack(spacing: 12) {
+                IconBadge(systemName: "clock.arrow.circlepath", size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(backup.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.system(size: 14.5, weight: .semibold, design: .serif))
+                        .foregroundStyle(Palette.ink)
                     Text(ByteCountFormatter.string(fromByteCount: backup.size, countStyle: .file))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                RowChevron()
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(Palette.ink)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 store.removeAutomaticBackup(backup)

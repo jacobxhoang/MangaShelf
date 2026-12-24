@@ -384,7 +384,7 @@ struct AnimePlayerView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(activeEpisode.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.7), radius: 3)
@@ -498,9 +498,10 @@ struct AnimePlayerView: View {
                     playback.togglePlay()
                 } label: {
                     Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2)
-                        .frame(width: 52, height: 52)
-                        .background(.white.opacity(0.18), in: Circle())
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(Palette.onAmber)
+                        .frame(width: 54, height: 54)
+                        .background(Palette.amber, in: Circle())
                 }
                 .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
 
@@ -535,7 +536,7 @@ struct AnimePlayerView: View {
                         }
                     }
                 )
-                .tint(.white)
+                .tint(Palette.amber)
                 .disabled(playback.duration <= 0)
                 Text(Self.timeText(playback.duration))
                     .font(.caption.monospacedDigit())
@@ -564,10 +565,10 @@ struct AnimePlayerView: View {
         VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.large)
-                .tint(.white)
+                .tint(Palette.amber)
             Text("Finding streams…")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.8))
+                .font(.system(size: 16, weight: .semibold, design: .serif))
+                .foregroundStyle(.white.opacity(0.85))
         }
     }
 
@@ -575,10 +576,10 @@ struct AnimePlayerView: View {
         VStack(spacing: 14) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.largeTitle)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(Palette.amber)
             Text(message)
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(.white.opacity(0.85))
                 .multilineTextAlignment(.center)
                 .lineLimit(6)
                 .textSelection(.enabled)
@@ -586,15 +587,16 @@ struct AnimePlayerView: View {
                 Button("Try again") {
                     Task { await loadHosters() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
 
                 Button("Close") {
                     dismiss()
                 }
-                .buttonStyle(.bordered)
-                .tint(.white)
+                .buttonStyle(SecondaryButtonStyle())
             }
         }
+        .padding(24)
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(24)
     }
 
@@ -602,7 +604,7 @@ struct AnimePlayerView: View {
         VStack(spacing: 14) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.largeTitle)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(Palette.amber)
             Text(message)
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.85))
@@ -613,14 +615,13 @@ struct AnimePlayerView: View {
                     Button("Try again") {
                         if let selectedStream { playback.load(selectedStream) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryButtonStyle())
                 }
                 if hosters.count > 1 {
                     Button("Choose server") {
                         withAnimation { controlsVisible = true }
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
+                    .buttonStyle(SecondaryButtonStyle())
                 }
             }
         }
@@ -762,10 +763,12 @@ struct AnimePlayerView: View {
         VStack(spacing: 12) {
             if let next = nextEpisode {
                 Text("Up next")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .font(TypeScale.eyebrow)
+                    .tracking(1.2)
+                    .textCase(.uppercase)
+                    .foregroundStyle(Palette.amber)
                 Text(next.name)
-                    .font(.headline)
+                    .font(.system(size: 19, weight: .bold, design: .serif))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -775,10 +778,10 @@ struct AnimePlayerView: View {
                     Label("Play next episode", systemImage: "forward.end.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PrimaryButtonStyle())
             } else {
                 Text("Episode finished")
-                    .font(.headline)
+                    .font(.system(size: 19, weight: .bold, design: .serif))
                     .foregroundStyle(.white)
             }
             Button {
@@ -788,8 +791,7 @@ struct AnimePlayerView: View {
                 Text("Replay")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .tint(.white)
+            .buttonStyle(SecondaryButtonStyle())
         }
         .padding(18)
         .frame(maxWidth: 300)
@@ -842,12 +844,12 @@ struct AnimePlayerView: View {
                     .font(.subheadline.weight(.semibold))
                 Text("\(secondsLeft(in: skip))s")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Palette.onAmber.opacity(0.7))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Palette.onAmber)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(.black.opacity(0.55), in: Capsule())
+            .background(Palette.amber, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(skip.title), \(secondsLeft(in: skip)) seconds left")

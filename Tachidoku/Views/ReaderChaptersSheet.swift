@@ -52,15 +52,20 @@ struct ReaderChaptersSheet: View {
         NavigationStack {
             Group {
                 if chapters.isEmpty {
-                    ContentUnavailableView {
-                        Label("No chapters yet", systemImage: "list.bullet")
-                    } description: {
-                        Text("This source did not send a chapter list. The title page asks for it again.")
+                    ScrollView {
+                        EmptyStateView(
+                            icon: "list.bullet",
+                            title: "No chapters yet",
+                            message: "This source did not send a chapter list. The title page asks for it again."
+                        )
+                        .padding(.top, 60)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     list
                 }
             }
+            .background(ScreenBackground())
             .navigationTitle("Chapters")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search chapters")
@@ -96,6 +101,8 @@ struct ReaderChaptersSheet: View {
                             row(chapter)
                         }
                         .buttonStyle(PressedButtonStyle())
+                        .listRowBackground(Palette.surface)
+                        .listRowSeparatorTint(Palette.hairline)
                         .id(chapter.id)
                         .contextMenu {
                             actions(for: chapter)
@@ -103,13 +110,19 @@ struct ReaderChaptersSheet: View {
                     }
                 } header: {
                     Text(readText)
+                        .font(TypeScale.eyebrow)
+                        .tracking(1.2)
+                        .foregroundStyle(Palette.muted)
+                        .textCase(nil)
                 } footer: {
                     if visible.isEmpty {
                         Text("No chapter matches that search.")
+                            .foregroundStyle(Palette.subtle)
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .paperListBackground()
             .onAppear {
                 // The list opens where the reader is, not at whichever end the order puts first.
                 proxy.scrollTo(current.id, anchor: .center)
@@ -120,30 +133,36 @@ struct ReaderChaptersSheet: View {
     private func row(_ chapter: Chapter) -> some View {
         let isCurrent = chapter.id == current.id
         let isRead = store.isRead(chapter)
+        let badgeFill: Color = isCurrent ? Palette.amber : (isRead ? Palette.amber.opacity(0.18) : Palette.paper)
+        let badgeInk: Color = isCurrent ? Palette.onAmber : (isRead ? Palette.accent : Palette.muted)
 
         return HStack(spacing: 12) {
             ZStack {
-                Circle()
-                    .fill(isRead ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.10))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(badgeFill)
+                if !isCurrent && !isRead {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Palette.hairline, lineWidth: 0.8)
+                }
                 Text(chapter.numberText)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.bold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .foregroundStyle(isRead ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(badgeInk)
             }
-            .frame(width: 30, height: 30)
+            .frame(width: 34, height: 34)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(chapter.name)
-                    .font(.subheadline.weight(isCurrent ? .semibold : .regular))
-                    .foregroundStyle(isCurrent ? Color.accentColor : (isRead ? .secondary : .primary))
+                    .font(.system(size: 14.5, weight: isCurrent ? .bold : (isRead ? .regular : .semibold), design: .serif))
+                    .foregroundStyle(isCurrent ? Palette.accent : (isRead ? Palette.muted : Palette.ink))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(detail(chapter))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.subtle)
                     .lineLimit(1)
             }
 
@@ -152,14 +171,14 @@ struct ReaderChaptersSheet: View {
             if isCurrent {
                 Image(systemName: "book.fill")
                     .font(.footnote)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(Palette.accent)
             }
 
             if let state = store.downloads.state(of: chapter) {
                 DownloadBadge(state: state)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel(chapter, isCurrent: isCurrent, isRead: isRead))

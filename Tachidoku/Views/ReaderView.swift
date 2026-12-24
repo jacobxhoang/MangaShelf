@@ -188,6 +188,7 @@ struct ReaderView: View {
             if isLoading {
                 ProgressView()
                     .controlSize(.large)
+                    .tint(Palette.accent)
                     .frame(width: 64, height: 64)
                     .glassEffect(.regular, in: .circle)
             }
@@ -196,17 +197,17 @@ struct ReaderView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.accent)
                         .accessibilityHidden(true)
 
                     Text("Could not load the chapter")
-                        .font(.headline)
+                        .font(TypeScale.cardTitle)
                         .multilineTextAlignment(.center)
 
                     Text(errorMessage)
                         .font(.subheadline)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
 
                     HStack(spacing: Space.snug) {
                         Button("Try again") {
@@ -496,11 +497,11 @@ struct ReaderView: View {
                 HStack(spacing: Space.tight) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(manga.title)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: 14.5, weight: .semibold, design: .serif))
                             .lineLimit(1)
                         Text(chapter.name)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.muted)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -508,7 +509,7 @@ struct ReaderView: View {
                     if incognito {
                         Image(systemName: "theatermasks.fill")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(Palette.accent)
                             .accessibilityLabel("Incognito")
                     }
                 }
@@ -573,6 +574,7 @@ struct ReaderView: View {
             Image(systemName: "sun.min")
                 .accessibilityHidden(true)
             Slider(value: brightnessBinding, in: 0...1)
+                .tint(Palette.accent)
                 .accessibilityLabel("Brightness")
                 .accessibilityValue("\(Int((store.settings.readerBrightness * 100).rounded())) percent")
             Image(systemName: "sun.max.fill")
@@ -622,12 +624,13 @@ struct ReaderView: View {
                 }
 
                 Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                    .tint(Palette.accent)
                     .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
 
                 if store.settings.showPageNumber {
                     Text("\(pages.count)")
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted)
                 }
             }
             .font(.caption.weight(.medium))
@@ -639,7 +642,7 @@ struct ReaderView: View {
                 )
                 Spacer(minLength: Space.tight)
                 Text(tapHint)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -828,7 +831,7 @@ struct ReaderView: View {
 
             VStack(spacing: 2) {
                 Text("Chapter \(next.numberText)")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
                     .foregroundStyle(ink)
                 if !next.name.isEmpty, next.name != "Chapter \(next.numberText)" {
                     Text(next.name)
