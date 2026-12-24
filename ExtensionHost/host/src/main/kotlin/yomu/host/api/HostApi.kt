@@ -1136,11 +1136,14 @@ object HostApi {
         }.toDto()
         fun message(e: Throwable): String = e.message ?: e.toString()
 
+        var combinedError: Throwable? = null
         val combined = try {
             loaded.source.getMangaUpdate(input, emptyList(), fetchDetails = true, fetchChapters = true)
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (isCloudflare(e)) throw e
+            combinedError = e
             null
         }
         if (combined != null) {
@@ -1164,6 +1167,7 @@ object HostApi {
         } catch (e: Throwable) {
             chaptersError = message(e)
         }
+        if (detailsError != null && chaptersError != null) combinedError?.let { throw it }
         return TitleUpdateDto(
             details = details,
             detailsError = detailsError,
@@ -1171,6 +1175,9 @@ object HostApi {
             itemsError = chaptersError,
         )
     }
+
+    private fun isCloudflare(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.any { it is CloudflareChallengeException }
 
     // ---- anime ----
 
@@ -1195,11 +1202,14 @@ object HostApi {
         fun message(e: Throwable): String = e.message ?: e.toString()
 
         if (seasons) {
+            var combinedError: Throwable? = null
             val combined = try {
                 loaded.source.getAnimeSeasonUpdate(input, emptyList(), fetchDetails = true, fetchSeasons = true)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                if (isCloudflare(e)) throw e
+                combinedError = e
                 null
             }
             if (combined != null) {
@@ -1223,6 +1233,7 @@ object HostApi {
             } catch (e: Throwable) {
                 seasonsError = message(e)
             }
+            if (detailsError != null && seasonsError != null) combinedError?.let { throw it }
             return TitleUpdateDto(
                 details = details,
                 detailsError = detailsError,
@@ -1231,11 +1242,14 @@ object HostApi {
             )
         }
 
+        var combinedError: Throwable? = null
         val combined = try {
             loaded.source.getAnimeEpisodeUpdate(input, emptyList(), fetchDetails = true, fetchEpisodes = true)
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (isCloudflare(e)) throw e
+            combinedError = e
             null
         }
         if (combined != null) {
@@ -1259,6 +1273,7 @@ object HostApi {
         } catch (e: Throwable) {
             episodesError = message(e)
         }
+        if (detailsError != null && episodesError != null) combinedError?.let { throw it }
         return TitleUpdateDto(
             details = details,
             detailsError = detailsError,
