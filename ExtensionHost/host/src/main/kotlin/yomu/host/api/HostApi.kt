@@ -1224,6 +1224,7 @@ object HostApi {
             it.date_upload = stringOrNull("dateUpload")?.toLongOrNull() ?: 0L
             it.summary = stringOrNull("summary")
             it.preview_url = stringOrNull("previewUrl")
+            it.fillermark = boolean("filler")
         }
 
         fun animeSource(): LoadedSource.Anime = source() as? LoadedSource.Anime ?: error("Not an anime source.")

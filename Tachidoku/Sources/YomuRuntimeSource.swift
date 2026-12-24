@@ -332,6 +332,7 @@ final class YomuRuntimeSource: MangaSource {
             "name": episode.name,
             "number": String(episode.number),
             "dateUpload": String(Int64(episode.dateUpload.timeIntervalSince1970 * 1000)),
+            "filler": episode.filler == true ? "true" : "false",
         ]
         if let scanlator = episode.scanlator, !scanlator.isEmpty { params["scanlator"] = scanlator }
         if let summary = episode.summary, !summary.isEmpty { params["summary"] = summary }
@@ -346,6 +347,17 @@ final class YomuRuntimeSource: MangaSource {
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster {
         guard let lazyKey = hoster.lazyKey, !lazyKey.isEmpty else { return hoster }
         return try await sourceCall("hoster", ["hoster": lazyKey])
+    }
+
+    /// The extension's preference screen (Mihon's ConfigurableSource, Aniyomi's ConfigurableAnimeSource).
+    func preferences() async throws -> [SourcePreference] {
+        let list: YomuList<SourcePreference> = try await sourceCall("preferences")
+        return list.items
+    }
+
+    func setPreference(_ key: String, value: String) async throws -> [SourcePreference] {
+        let list: YomuList<SourcePreference> = try await sourceCall("setPreference", ["key": key, "value": value])
+        return list.items
     }
 
     func pages(for chapter: Chapter, in manga: Manga) async throws -> [PageRef] {

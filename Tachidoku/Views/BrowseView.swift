@@ -315,6 +315,7 @@ struct SourceBrowserView: View {
     @State private var sourceFilters: [SourceFilter] = []
     @State private var draftFilters: [SourceFilter] = []
     @State private var isShowingFilters = false
+    @State private var showsSourceSettings = false
     @State private var didApplyFilters = false
     @State private var didLoadFilters = false
     @State private var filtersTask: Task<[SourceFilter], Never>?
@@ -398,6 +399,15 @@ struct SourceBrowserView: View {
             MangaDetailView(manga: manga)
         }
         .toolbar {
+            if let source, !source.packageName.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showsSourceSettings = true
+                    } label: {
+                        Label("Source settings", systemImage: "slider.horizontal.3")
+                    }
+                }
+            }
             if subSources.isEmpty, filters.hasEditableFilters {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -410,6 +420,9 @@ struct SourceBrowserView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showsSourceSettings) {
+            SourcePreferencesView(sourceID: sourceID)
         }
         .sheet(isPresented: $isShowingFilters) {
             SourceFilterSheet(

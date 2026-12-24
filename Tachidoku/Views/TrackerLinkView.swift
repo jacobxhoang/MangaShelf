@@ -22,6 +22,8 @@ struct TrackerLinkView: View {
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
 
+    private var media: TrackerMedia { store.trackerMedia(for: manga) }
+
     init(manga: Manga, service: TrackerService) {
         self.manga = manga
         self.service = service
@@ -67,7 +69,7 @@ struct TrackerLinkView: View {
         ContentUnavailableView {
             Label("Link \(service.title)", systemImage: service.symbol)
         } description: {
-            Text("Sign in to \(service.title) to find this title there and keep its progress in step as you read.")
+            Text("Sign in to \(service.title) to find this title there and keep its progress in step as you \(media == .anime ? "watch" : "read").")
         } actions: {
             Button {
                 Task { await signIn() }
@@ -161,7 +163,9 @@ struct TrackerLinkView: View {
             } header: {
                 Text("Linked entry")
             } footer: {
-                Text("Progress is sent to \(service.title) as chapters are read or marked read.")
+                Text(media == .anime
+                     ? "Progress is sent to \(service.title) as episodes are watched or marked watched."
+                     : "Progress is sent to \(service.title) as chapters are read or marked read.")
             }
 
             Section {
@@ -224,7 +228,7 @@ struct TrackerLinkView: View {
         }
 
         do {
-            let found = try await store.trackers.search(text, on: service)
+            let found = try await store.trackers.search(text, on: service, media: media)
             guard !Task.isCancelled,
                   text == query.trimmingCharacters(in: .whitespacesAndNewlines)
             else { return }

@@ -35,8 +35,8 @@ history, backup, categories and migration.
   and the update check run when the app opens, comes back to the front or the user asks.
 - **Reading a novel source as text.** Novel extensions run (the host reports them), but the
   reader is a page reader; a text chapter has no pages to show.
-- **Anime downloads and tracking.** Anime episodes stream in the player; offline video
-  downloads and anime progress tracking are not built yet.
+- **Anime downloads.** Anime episodes stream in the player; offline video downloads are not built
+  yet. Anime progress, history, reading time and MyAnimeList/AniList tracking work like a manga's.
 - **Background updates.** iOS does not run the app on a schedule; the update check runs when
   the user asks for it.
 

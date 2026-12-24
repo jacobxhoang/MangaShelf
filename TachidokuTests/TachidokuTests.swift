@@ -634,6 +634,95 @@ struct TrackerTests {
         let saved = try TrackerStore.parseAniListEntry(updated, updating: link)
         #expect(saved.progress == 13)
     }
+
+    @Test func animeEntriesAreReadAsEpisodes() throws {
+        let search = Data("""
+        {"data":[{"node":{"id":21,"title":"One Piece","num_episodes":1100,"start_date":"1999-10-20"}}]}
+        """.utf8)
+        let found = try TrackerStore.parseMALSearch(search, media: .anime)
+        #expect(found.first?.subtitle == "1999 · 1100 episodes")
+
+        let entry = Data("""
+        {"id":21,"title":"One Piece","num_episodes":1100,
+         "my_list_status":{"status":"watching","score":8,"num_episodes_watched":42}}
+        """.utf8)
+        let link = try TrackerStore.parseMALMangaDetail(entry, media: .anime)
+        #expect(link.resolvedMedia == .anime)
+        #expect(link.progress == 42)
+        #expect(link.total == 1100)
+        #expect(link.progressText == "42 / 1100 episodes")
+        #expect(link.statusText == "Watching")
+
+        let status = Data("""
+        {"status":"watching","score":8,"num_episodes_watched":43}
+        """.utf8)
+        let updated = try TrackerStore.parseMALStatus(status, updating: link)
+        #expect(updated.progress == 43)
+        #expect(updated.resolvedMedia == .anime)
+
+        let aniListSearch = Data("""
+        {"data":{"Page":{"media":[
+          {"id":21,"title":{"userPreferred":"One Piece"},"episodes":1100,"startDate":{"year":1999}}
+        ]}}}
+        """.utf8)
+        let aniListFound = try TrackerStore.parseAniListSearch(aniListSearch, media: .anime)
+        #expect(aniListFound.first?.subtitle == "1999 · 1100 episodes")
+
+        let aniListEntry = Data("""
+        {"data":{"Media":{"id":21,"title":{"userPreferred":"One Piece"},"episodes":1100,
+          "mediaListEntry":{"status":"CURRENT","score":80,"progress":5}}}}
+        """.utf8)
+        let aniListLink = try TrackerStore.parseAniListMedia(aniListEntry, media: .anime)
+        #expect(aniListLink.resolvedMedia == .anime)
+        #expect(aniListLink.total == 1100)
+        #expect(aniListLink.progressText == "5 / 1100 episodes")
+        #expect(aniListLink.statusText == "Watching")
+    }
+
+    @Test func subtitleFilesBecomeCues() {
+        let vtt = """
+        WEBVTT
+
+        00:00:01.000 --> 00:00:03.500 align:center
+        <i>Hello</i>
+
+        2
+        00:01:02,250 --> 00:01:04,000
+        Line one
+        Line two
+        """
+        let cues = Subtitles.cues(in: vtt)
+        #expect(cues.count == 2)
+        #expect(cues.first?.start == 1 && cues.first?.end == 3.5)
+        #expect(cues.first?.text == "Hello")
+        #expect(cues.last?.start == 62.25)
+        #expect(cues.last?.text == "Line one\nLine two")
+
+        let ass = """
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,,{\\an8}Shown\\NNext
+        """
+        let assCues = Subtitles.cues(in: ass)
+        #expect(assCues.count == 1)
+        #expect(assCues.first?.start == 1.5)
+        #expect(assCues.first?.text == "Shown\nNext")
+        #expect(Subtitles.time("00:02:03.500") == 123.5)
+        #expect(Subtitles.time("bogus") == nil)
+    }
+
+    @Test func sourceSettingsDecodeLikeTheHostSendsThem() throws {
+        let json = """
+        [{"key":"server","type":"list","title":"Server","summary":"Where to watch","enabled":true,
+          "entries":["Auto","Main"],"entryValues":["auto","main"],"value":"auto"},
+         {"key":"quality","type":"switch","title":"HD","enabled":true,"checked":true}]
+        """
+        let list = try JSONDecoder().decode([SourcePreference].self, from: Data(json.utf8))
+        #expect(list.count == 2)
+        #expect(list.first?.options.map { $0.label } == ["Auto", "Main"])
+        #expect(list.first?.selectedValue == "auto")
+        #expect(list.last?.checked == true)
+    }
 }
 
 struct PageCacheTests {

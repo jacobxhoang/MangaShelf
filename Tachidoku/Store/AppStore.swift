@@ -1058,9 +1058,18 @@ final class AppStore {
         return link
     }
 
+    /// Whether a title is tracked as a manga or an anime, by the kind of source it comes from.
+    func trackerMedia(for manga: Manga) -> TrackerMedia {
+        source(id: manga.sourceID)?.kind == .anime ? .anime : .manga
+    }
+
     @MainActor
     func linkTracker(manga: Manga, service: TrackerService, result: TrackerSearchResult) async throws {
-        let link = try await trackers.fetchLink(entryID: result.id, on: service)
+        let link = try await trackers.fetchLink(
+            entryID: result.id,
+            on: service,
+            media: trackerMedia(for: manga)
+        )
         trackerLinks[manga.id] = link
         save()
     }

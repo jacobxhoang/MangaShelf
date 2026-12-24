@@ -54,6 +54,17 @@ enum TrackerService: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Whether an entry is a manga (chapters, read) or an anime (episodes, watched).
+enum TrackerMedia: String, Codable, Hashable, Sendable {
+    case manga
+    case anime
+
+    var unit: String { self == .anime ? "episodes" : "chapters" }
+
+    /// What the service calls an entry in progress.
+    var activeStatus: String { self == .anime ? "watching" : "reading" }
+}
+
 /// A title linked to an entry on a tracking service, with what the service holds for it.
 struct TrackerLink: Codable, Hashable {
     let service: TrackerService
@@ -64,6 +75,10 @@ struct TrackerLink: Codable, Hashable {
     var total: Int?
     var status: String?
     var updatedAt: Date?
+    /// Manga when unset: links made before anime tracking existed are manga links.
+    var media: TrackerMedia? = nil
+
+    var resolvedMedia: TrackerMedia { media ?? .manga }
 }
 
 extension TrackerLink {
@@ -75,10 +90,11 @@ extension TrackerLink {
 
     var progressText: String {
         let done = progress ?? 0
+        let unit = resolvedMedia.unit
         if let total, total > 0 {
-            return "\(done) / \(total) chapters"
+            return "\(done) / \(total) \(unit)"
         }
-        return done == 0 ? "Not started" : "\(done) chapters"
+        return done == 0 ? "Not started" : "\(done) \(unit)"
     }
 
     var scoreText: String? {
@@ -92,13 +108,14 @@ extension TrackerLink {
 
     var statusText: String? {
         guard let status, !status.isEmpty else { return nil }
+        let anime = resolvedMedia == .anime
         switch status.lowercased() {
-        case "reading", "current": return "Reading"
+        case "reading", "current": return anime ? "Watching" : "Reading"
         case "completed": return "Completed"
         case "on_hold", "paused": return "On hold"
         case "dropped": return "Dropped"
-        case "plan_to_read", "planning": return "Plan to read"
-        case "repeating": return "Repeating"
+        case "plan_to_read", "planning": return anime ? "Plan to watch" : "Plan to read"
+        case "repeating": return anime ? "Rewatching" : "Repeating"
         default: return status.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
@@ -157,12 +174,14 @@ private struct MALListStatus: Decodable {
     let status: String?
     let score: Int?
     let numChaptersRead: Int?
+    let numEpisodesWatched: Int?
 }
 
 private struct MALMangaDetail: Decodable {
     let id: Int
     let title: String
     let numChapters: Int?
+    let numEpisodes: Int?
     let myListStatus: MALListStatus?
 }
 
@@ -174,6 +193,7 @@ private struct MALSearchResponse: Decodable {
         let id: Int
         let title: String
         let numChapters: Int?
+        let numEpisodes: Int?
         let startDate: String?
     }
     let data: [Item]
@@ -216,6 +236,7 @@ private struct AniListMedia: Decodable {
     let id: Int
     let title: Title?
     let chapters: Int?
+    let episodes: Int?
     let startDate: FuzzyDate?
     let mediaListEntry: AniListEntry?
 }
@@ -485,12 +506,13 @@ final class TrackerStore {
 
     // MARK: - Linked entries
 
-    func fetchLink(entryID: Int, on service: TrackerService) async throws -> TrackerLink {
+    func fetchLink(entryID: Int, on service: TrackerService, media: TrackerMedia = .manga) async throws -> TrackerLink {
         switch service {
         case .myAnimeList:
-            var components = URLComponents(string: "https://api.myanimelist.net/v2/manga/\(entryID)")!
+            let kind = media == .anime ? "anime" : "manga"
+            var components = URLComponents(string: "https://api.myanimelist.net/v2/\(kind)/\(entryID)")!
             components.queryItems = [
-                URLQueryItem(name: "fields", value: "id,title,num_chapters,my_list_status"),
+                URLQueryItem(name: "fields", value: "id,title,num_chapters,num_episodes,my_list_status"),
             ]
             guard let url = components.url else {
                 throw TrackerError.message("The title's address could not be made.")
@@ -501,15 +523,17 @@ final class TrackerStore {
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
                 return request
             }
-            return try Self.read({ try Self.parseMALMangaDetail(data) }, service: .myAnimeList)
+            return try Self.read({ try Self.parseMALMangaDetail(data, media: media) }, service: .myAnimeList)
 
         case .aniList:
+            let type = media == .anime ? "ANIME" : "MANGA"
             let query = """
             query ($id: Int) {
-              Media(id: $id, type: MANGA) {
+              Media(id: $id, type: \(type)) {
                 id
                 title { userPreferred }
                 chapters
+                episodes
                 mediaListEntry { status score progress }
               }
             }
@@ -521,25 +545,26 @@ final class TrackerStore {
                     token: token
                 )
             }
-            return try Self.read({ try Self.parseAniListMedia(data) }, service: .aniList)
+            return try Self.read({ try Self.parseAniListMedia(data, media: media) }, service: .aniList)
         }
     }
 
     func refresh(_ link: TrackerLink) async throws -> TrackerLink {
-        try await fetchLink(entryID: link.entryID, on: link.service)
+        try await fetchLink(entryID: link.entryID, on: link.service, media: link.resolvedMedia)
     }
 
-    func search(_ query: String, on service: TrackerService) async throws -> [TrackerSearchResult] {
+    func search(_ query: String, on service: TrackerService, media: TrackerMedia = .manga) async throws -> [TrackerSearchResult] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
 
         switch service {
         case .myAnimeList:
-            var components = URLComponents(string: "https://api.myanimelist.net/v2/manga")!
+            let kind = media == .anime ? "anime" : "manga"
+            var components = URLComponents(string: "https://api.myanimelist.net/v2/\(kind)")!
             components.queryItems = [
                 URLQueryItem(name: "q", value: text),
                 URLQueryItem(name: "limit", value: "10"),
-                URLQueryItem(name: "fields", value: "id,title,num_chapters,start_date"),
+                URLQueryItem(name: "fields", value: "id,title,num_chapters,num_episodes,start_date"),
             ]
             guard let url = components.url else { return [] }
             let data = try await authorizedData(service: .myAnimeList) { token in
@@ -548,16 +573,18 @@ final class TrackerStore {
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
                 return request
             }
-            return try Self.read({ try Self.parseMALSearch(data) }, service: .myAnimeList)
+            return try Self.read({ try Self.parseMALSearch(data, media: media) }, service: .myAnimeList)
 
         case .aniList:
+            let type = media == .anime ? "ANIME" : "MANGA"
             let query = """
             query ($search: String) {
               Page(perPage: 10) {
-                media(search: $search, type: MANGA) {
+                media(search: $search, type: \(type)) {
                   id
                   title { userPreferred }
                   chapters
+                  episodes
                   startDate { year }
                 }
               }
@@ -570,27 +597,30 @@ final class TrackerStore {
                     token: token
                 )
             }
-            return try Self.read({ try Self.parseAniListSearch(data) }, service: .aniList)
+            return try Self.read({ try Self.parseAniListSearch(data, media: media) }, service: .aniList)
         }
     }
 
-    /// Sends a chapter count to the service, keeping the entry's status in step.
+    /// Sends a chapter or episode count to the service, keeping the entry's status in step.
     func sendProgress(_ progress: Int, link: TrackerLink) async throws -> TrackerLink {
         let target = max(progress, link.progress ?? 0)
+        let media = link.resolvedMedia
 
         switch link.service {
         case .myAnimeList:
             let status = Self.isComplete(target: target, total: link.total, status: link.status, completeValue: "completed")
                 ? "completed"
-                : "reading"
+                : media.activeStatus
+            let progressField = media == .anime ? "num_episodes_watched" : "num_chapters_read"
             let body = [
                 ("status", status),
-                ("num_chapters_read", String(target)),
+                (progressField, String(target)),
             ]
             .map { "\(Self.percentEncoded($0.0))=\(Self.percentEncoded($0.1))" }
             .joined(separator: "&")
             .data(using: .utf8)
-            let url = URL(string: "https://api.myanimelist.net/v2/manga/\(link.entryID)/my_list_status")!
+            let kind = media == .anime ? "anime" : "manga"
+            let url = URL(string: "https://api.myanimelist.net/v2/\(kind)/\(link.entryID)/my_list_status")!
             let data = try await authorizedData(service: .myAnimeList) { token in
                 var request = URLRequest(url: url)
                 request.httpMethod = "PUT"
@@ -743,7 +773,7 @@ final class TrackerStore {
 
     // MARK: - Answers
 
-    nonisolated static func parseMALSearch(_ data: Data) throws -> [TrackerSearchResult] {
+    nonisolated static func parseMALSearch(_ data: Data, media: TrackerMedia = .manga) throws -> [TrackerSearchResult] {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let response = try decoder.decode(MALSearchResponse.self, from: data)
@@ -752,8 +782,9 @@ final class TrackerStore {
             let year = node.startDate?.split(separator: "-").first.map(String.init)
             var pieces: [String] = []
             if let year { pieces.append(year) }
-            if let chapters = node.numChapters, chapters > 0 {
-                pieces.append("\(chapters) chapters")
+            let total = media == .anime ? node.numEpisodes : node.numChapters
+            if let total, total > 0 {
+                pieces.append("\(total) \(media.unit)")
             }
             return TrackerSearchResult(
                 id: node.id,
@@ -763,7 +794,7 @@ final class TrackerStore {
         }
     }
 
-    nonisolated static func parseMALMangaDetail(_ data: Data) throws -> TrackerLink {
+    nonisolated static func parseMALMangaDetail(_ data: Data, media: TrackerMedia = .manga) throws -> TrackerLink {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let detail = try decoder.decode(MALMangaDetail.self, from: data)
@@ -772,16 +803,19 @@ final class TrackerStore {
         if let value = list?.score, value > 0 {
             score = Double(value)
         }
-        let total: Int? = (detail.numChapters ?? 0) > 0 ? detail.numChapters : nil
+        let rawTotal = media == .anime ? detail.numEpisodes : detail.numChapters
+        let total: Int? = (rawTotal ?? 0) > 0 ? rawTotal : nil
+        let progress = media == .anime ? list?.numEpisodesWatched : list?.numChaptersRead
         return TrackerLink(
             service: .myAnimeList,
             entryID: detail.id,
             entryTitle: detail.title,
             score: score,
-            progress: list?.numChaptersRead,
+            progress: progress,
             total: total,
             status: list?.status,
-            updatedAt: Date()
+            updatedAt: Date(),
+            media: media
         )
     }
 
@@ -796,8 +830,9 @@ final class TrackerStore {
         if let score = status.score {
             updated.score = score > 0 ? Double(score) : nil
         }
-        if let read = status.numChaptersRead {
-            updated.progress = read
+        let progress = link.resolvedMedia == .anime ? status.numEpisodesWatched : status.numChaptersRead
+        if let progress {
+            updated.progress = progress
         }
         updated.updatedAt = Date()
         return updated
@@ -817,41 +852,44 @@ final class TrackerStore {
         return payload
     }
 
-    nonisolated static func parseAniListSearch(_ data: Data) throws -> [TrackerSearchResult] {
+    nonisolated static func parseAniListSearch(_ data: Data, media: TrackerMedia = .manga) throws -> [TrackerSearchResult] {
         let payload = try decodeAniList(AniListSearchPayload.self, from: data)
-        return (payload.page?.media ?? []).map { media in
+        return (payload.page?.media ?? []).map { item in
             var pieces: [String] = []
-            if let year = media.startDate?.year {
+            if let year = item.startDate?.year {
                 pieces.append(String(year))
             }
-            if let chapters = media.chapters, chapters > 0 {
-                pieces.append("\(chapters) chapters")
+            let total = media == .anime ? item.episodes : item.chapters
+            if let total, total > 0 {
+                pieces.append("\(total) \(media.unit)")
             }
             return TrackerSearchResult(
-                id: media.id,
-                title: media.title?.userPreferred ?? "Untitled",
+                id: item.id,
+                title: item.title?.userPreferred ?? "Untitled",
                 subtitle: pieces.isEmpty ? nil : pieces.joined(separator: " · ")
             )
         }
     }
 
-    nonisolated static func parseAniListMedia(_ data: Data) throws -> TrackerLink {
+    nonisolated static func parseAniListMedia(_ data: Data, media: TrackerMedia = .manga) throws -> TrackerLink {
         let payload = try decodeAniList(AniListMediaPayload.self, from: data)
-        guard let media = payload.media else {
+        guard let item = payload.media else {
             throw TrackerError.message("AniList does not have that title.")
         }
-        let entry = media.mediaListEntry
+        let entry = item.mediaListEntry
         let score = entry?.score.flatMap { $0 > 0 ? $0 : nil }
-        let total: Int? = (media.chapters ?? 0) > 0 ? media.chapters : nil
+        let rawTotal = media == .anime ? item.episodes : item.chapters
+        let total: Int? = (rawTotal ?? 0) > 0 ? rawTotal : nil
         return TrackerLink(
             service: .aniList,
-            entryID: media.id,
-            entryTitle: media.title?.userPreferred ?? "Untitled",
+            entryID: item.id,
+            entryTitle: item.title?.userPreferred ?? "Untitled",
             score: score,
             progress: entry?.progress,
             total: total,
             status: entry?.status,
-            updatedAt: Date()
+            updatedAt: Date(),
+            media: media
         )
     }
 

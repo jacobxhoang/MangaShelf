@@ -47,6 +47,10 @@ protocol MangaSource {
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster]
     /// Asks a lazy server for its streams once the user picks it.
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster
+    /// The source's own settings (an extension's preference screen); empty when it has none.
+    func preferences() async throws -> [SourcePreference]
+    /// Saves one setting and answers with the source's settings as they are now.
+    func setPreference(_ key: String, value: String) async throws -> [SourcePreference]
 
     /// A cover that already exists on disk, if the source has one.
     func coverURL(for manga: Manga) -> URL?
@@ -66,6 +70,8 @@ extension MangaSource {
     func seasons(for manga: Manga) async throws -> [Manga] { [] }
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] { [] }
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster { hoster }
+    func preferences() async throws -> [SourcePreference] { [] }
+    func setPreference(_ key: String, value: String) async throws -> [SourcePreference] { try await preferences() }
     func coverURL(for manga: Manga) -> URL? { nil }
     /// A source with no latest list of its own shows its popular one.
     func latest() async throws -> [Manga] { try await popular() }

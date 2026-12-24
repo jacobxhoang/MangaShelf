@@ -26,6 +26,7 @@ struct MangaDetailView: View {
     @State private var isLoadingSeasons = false
     @State private var didLoadSeasons = false
     @State private var selectedSeason: Manga?
+    @State private var showsSourceSettings = false
 
     /// Heights of the summary at full length and at three lines, measured to know whether
     /// the preview cuts it off, whatever the screen width and text size.
@@ -91,8 +92,8 @@ struct MangaDetailView: View {
                 }
                 if !isAnime {
                     downloadsRow
-                    trackingSection
                 }
+                trackingSection
                 if hasSeasons {
                     seasonSection
                 } else {
@@ -120,6 +121,7 @@ struct MangaDetailView: View {
                         pinButton
                         categoriesButton
                         migrateButton
+                        sourceSettingsButton
                         if !isAnime { autoDownloadButton }
                         ShareLink(item: link) {
                             Label("Share", systemImage: "square.and.arrow.up")
@@ -137,6 +139,7 @@ struct MangaDetailView: View {
                         pinButton
                         categoriesButton
                         migrateButton
+                        sourceSettingsButton
                         if !isAnime { autoDownloadButton }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
@@ -163,6 +166,9 @@ struct MangaDetailView: View {
         }
         .sheet(isPresented: $showsCategories) {
             CategoryPickerView(manga: shown)
+        }
+        .sheet(isPresented: $showsSourceSettings) {
+            SourcePreferencesView(sourceID: shown.sourceID)
         }
         .sheet(isPresented: $showsMigrate) {
             MigrateView(manga: shown)
@@ -381,6 +387,17 @@ struct MangaDetailView: View {
             Label("Migrate to another source", systemImage: "arrow.left.arrow.right")
         }
         .disabled(store.sourceSummaries.count < 2)
+    }
+
+    @ViewBuilder
+    private var sourceSettingsButton: some View {
+        if let source, !source.packageName.isEmpty {
+            Button {
+                showsSourceSettings = true
+            } label: {
+                Label("Source settings", systemImage: "slider.horizontal.3")
+            }
+        }
     }
 
     private var autoDownloadButton: some View {
@@ -756,11 +773,13 @@ struct MangaDetailView: View {
         .contentShape(Rectangle())
     }
 
-    /// The date, and the scanlation group when the chapter names one.
+    /// The date, the scanlation group when the chapter names one, and whether an anime source
+    /// marks the episode as filler.
     private func chapterDetail(_ chapter: Chapter) -> String {
-        let date = chapter.dateUpload.formatted(date: .abbreviated, time: .omitted)
-        guard let scanlator = chapter.scanlator, !scanlator.isEmpty else { return date }
-        return "\(date) · \(scanlator)"
+        var pieces = [chapter.dateUpload.formatted(date: .abbreviated, time: .omitted)]
+        if let scanlator = chapter.scanlator, !scanlator.isEmpty { pieces.append(scanlator) }
+        if isAnime, chapter.filler == true { pieces.append("Filler") }
+        return pieces.joined(separator: " · ")
     }
 
     /// The chapters before one, for "Mark previous as read".

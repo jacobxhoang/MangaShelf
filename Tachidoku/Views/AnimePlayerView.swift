@@ -26,6 +26,7 @@ final class AnimePlayback {
     private(set) var isWaiting = false
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
+    private(set) var didEnd = false
 
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var timeControlObservation: NSKeyValueObservation?
@@ -64,6 +65,7 @@ final class AnimePlayback {
                 return
             }
             self.isPlaying = false
+            self.didEnd = true
             if self.duration > 0 { self.currentTime = self.duration }
         }
     }
@@ -78,6 +80,7 @@ final class AnimePlayback {
         isReady = false
         currentTime = 0
         duration = 0
+        didEnd = false
         stream = video
 
         guard let url = URL(string: video.url),
@@ -130,6 +133,7 @@ final class AnimePlayback {
         isWaiting = false
         currentTime = 0
         duration = 0
+        didEnd = false
     }
 
     /// Lets go of the player's observers when the player screen goes away.
@@ -191,8 +195,32 @@ struct AnimePlayerView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var isScrubbing = false
     @State private var scrubTime: Double = 0
+    @State private var currentEpisode: Chapter?
+    @State private var playlist: [Chapter] = []
+    @State private var selectedSubtitle: VideoTrack?
+    @State private var subtitleCues: [SubtitleCue] = []
 
     private var source: (any MangaSource)? { store.source(id: manga.sourceID) }
+
+    /// The episode playing: the one this screen opened with, or the next one chosen at its end.
+    private var activeEpisode: Chapter { currentEpisode ?? episode }
+
+    private var orderedEpisodes: [Chapter] {
+        playlist.isEmpty ? [activeEpisode] : playlist
+    }
+
+    private var nextEpisode: Chapter? {
+        let list = orderedEpisodes
+        if let index = list.firstIndex(where: { $0.url == activeEpisode.url }) {
+            return index + 1 < list.count ? list[index + 1] : nil
+        }
+        return list.first(where: { $0.number > activeEpisode.number })
+    }
+
+    private var activeSubtitleText: String? {
+        let time = playback.currentTime
+        return subtitleCues.first(where: { time >= $0.start && time <= $0.end })?.text
+    }
 
     /// An opening, ending or recap the playhead is inside, with the label the skip button shows.
     private struct SkipRange: Equatable {
@@ -250,6 +278,24 @@ struct AnimePlayerView: View {
                     .allowsHitTesting(false)
             }
 
+            if playback.didEnd, playback.error == nil, selectedStream != nil {
+                episodeEndedCard
+            }
+
+            if let subtitle = activeSubtitleText {
+                Text(subtitle)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, controlsVisible ? 190 : 70)
+                    .allowsHitTesting(false)
+            }
+
             VStack(spacing: 0) {
                 if controlsVisible || selectedStream == nil {
                     topBar
@@ -274,17 +320,24 @@ struct AnimePlayerView: View {
         .animation(.easeInOut(duration: 0.2), value: activeSkipRange != nil)
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
-        .task(id: episode.id) { await loadHosters() }
+        .task(id: activeEpisode.id) { await loadHosters() }
+        .task { await loadPlaylist() }
         .onAppear(perform: startPlaybackSession)
         .onDisappear(perform: endPlaybackSession)
         .onChange(of: playback.isReady) { _, ready in
             if ready {
                 if !didMarkWatched {
                     didMarkWatched = true
-                    store.updateProgress(manga: manga, chapter: episode, page: 0, total: 1)
-                    store.recordHistory(manga: manga, chapter: episode, page: 0, total: 1)
+                    store.updateProgress(manga: manga, chapter: activeEpisode, page: 0, total: 1)
+                    store.recordHistory(manga: manga, chapter: activeEpisode, page: 0, total: 1)
                 }
                 scheduleHide()
+            }
+        }
+        .onChange(of: playback.didEnd) { _, ended in
+            if ended {
+                hideTask?.cancel()
+                withAnimation { controlsVisible = true }
             }
         }
         .onChange(of: playback.isPlaying) { _, playing in
@@ -330,7 +383,7 @@ struct AnimePlayerView: View {
             .accessibilityLabel("Close player")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(episode.name)
+                Text(activeEpisode.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -380,6 +433,32 @@ struct AnimePlayerView: View {
                                 Label(video.qualityLabel, systemImage: "checkmark")
                             } else {
                                 Text(video.qualityLabel)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let tracks = selectedStream?.subtitles, !tracks.isEmpty {
+                Section("Subtitles") {
+                    Button {
+                        selectSubtitle(nil)
+                    } label: {
+                        if selectedSubtitle == nil {
+                            Label("Off", systemImage: "checkmark")
+                        } else {
+                            Text("Off")
+                        }
+                    }
+                    ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                        Button {
+                            selectSubtitle(track)
+                        } label: {
+                            let label = subtitleLabel(track)
+                            if selectedSubtitle?.url == track.url, selectedSubtitle?.lang == track.lang {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
                             }
                         }
                     }
@@ -558,6 +637,8 @@ struct AnimePlayerView: View {
         hosters = []
         selectedHoster = nil
         selectedStream = nil
+        selectedSubtitle = nil
+        subtitleCues = []
         didMarkWatched = false
         playback.stop()
 
@@ -568,7 +649,7 @@ struct AnimePlayerView: View {
         }
 
         do {
-            let found = try await source.hosters(for: episode, in: manga)
+            let found = try await source.hosters(for: activeEpisode, in: manga)
             hosters = found
             guard !found.isEmpty else {
                 errorMessage = "No streams were found for this episode."
@@ -636,9 +717,84 @@ struct AnimePlayerView: View {
 
     private func select(_ video: VideoStream) {
         selectedStream = video
+        selectedSubtitle = nil
+        subtitleCues = []
         errorMessage = nil
         withAnimation { controlsVisible = true }
         playback.load(video)
+    }
+
+    private func subtitleLabel(_ track: VideoTrack) -> String {
+        let lang = track.lang.trimmingCharacters(in: .whitespacesAndNewlines)
+        return lang.isEmpty ? "Subtitle" : lang.uppercased()
+    }
+
+    private func selectSubtitle(_ track: VideoTrack?) {
+        selectedSubtitle = track
+        subtitleCues = []
+        guard let track, let url = URL(string: track.url) else { return }
+        let headers = selectedStream?.headers ?? [:]
+        Task {
+            var request = URLRequest(url: url)
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            guard let (data, _) = try? await URLSession.shared.data(for: request) else { return }
+            let cues = Subtitles.cues(in: data)
+            guard selectedSubtitle?.url == track.url, selectedSubtitle?.lang == track.lang else { return }
+            subtitleCues = cues
+        }
+    }
+
+    private func loadPlaylist() async {
+        guard playlist.isEmpty else { return }
+        let cached = await store.chaptersCache.entry(for: manga.id)?.chapters ?? []
+        playlist = cached.sorted { $0.number < $1.number }
+    }
+
+    private func playNext(_ next: Chapter) {
+        currentEpisode = next
+        didMarkWatched = false
+        withAnimation { controlsVisible = true }
+    }
+
+    private var episodeEndedCard: some View {
+        VStack(spacing: 12) {
+            if let next = nextEpisode {
+                Text("Up next")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                Text(next.name)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                Button {
+                    playNext(next)
+                } label: {
+                    Label("Play next episode", systemImage: "forward.end.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Text("Episode finished")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+            Button {
+                playback.seek(to: 0)
+                playback.togglePlay()
+            } label: {
+                Text("Replay")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(.white)
+        }
+        .padding(18)
+        .frame(maxWidth: 300)
+        .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(24)
     }
 
     // MARK: - Session
