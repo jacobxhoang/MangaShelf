@@ -107,6 +107,7 @@ jobs:
           script=$(shasum -a 256 .github/ios/build-jvm.sh | cut -c1-16)
           modules=$(echo "$JVM_MODULES" | shasum -a 256 | cut -c1-16)
           echo "key=jvm-${{ matrix.target }}-$JDK_TAG-${RECIPE_COMMIT:0:12}-$modules-$script" >> "$GITHUB_OUTPUT"
+          echo "prefix=jvm-${{ matrix.target }}-$JDK_TAG-${RECIPE_COMMIT:0:12}-$modules-" >> "$GITHUB_OUTPUT"
 
       - name: Restore runtime
         id: cache
@@ -114,16 +115,28 @@ jobs:
         with:
           path: jvm-out
           key: ${{ steps.key.outputs.key }}
+          # The script's hash changed when its build moved into this repository: a runtime built
+          # from the same recipe, JDK and modules is the same runtime, so reuse that cache entry.
+          restore-keys: ${{ steps.key.outputs.prefix }}
+
+      - name: Check for a restored runtime
+        id: restored
+        run: |
+          if [ -f "jvm-out/jvm-${{ matrix.target }}.tar.gz" ]; then
+            echo "cached=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cached=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Boot JDK
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.restored.outputs.cached != 'true'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '27'
 
       - name: Build runtime
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.restored.outputs.cached != 'true'
         run: |
           set -euo pipefail
           brew install autoconf
