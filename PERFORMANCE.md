@@ -121,7 +121,8 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
   `HostApi.Params.source`): the app sends each request's package name, and on launch keeps the
   cached source list for every installed build that has not changed. The host creates a
   package's source objects only when that source is first used; only a new or updated package
-  is built during a host refresh. Sources no longer class-load all extensions at once on every
+  is built during a host refresh, and concurrent first calls for one package share a single
+  load (`computeIfAbsent`). Sources no longer class-load all extensions at once on every
   launch. `setUserAgent` sets the flow directly (`NetworkHelper.setUserAgent`) instead of
   forcing the OkHttp client to be built at launch.
 - **JVM options** (`NobuJVM.c`): Serial GC, a 128 MB initial heap, no PerfData, and remote

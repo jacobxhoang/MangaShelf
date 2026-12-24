@@ -139,3 +139,13 @@
 -            // }
 +            // HTTP logging stays off: formatting every request and response costs interpreted
 +            // bytecode on the embedded JVM, which has no JIT to make that free.
+--- a/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
++++ b/host/src/main/kotlin/nobuyomi/host/ExtensionRegistry.kt
+@@ -219,5 +219,5 @@
+     /** Builds (once) and returns the sources an installed extension provides. */
+     fun sources(pkg: String): List<LoadedSource> =
+-        loaded.getOrPut(pkg) {
++        loaded.computeIfAbsent(pkg) {
+             val info = installedOrNull(pkg) ?: throw ExtensionInstallException("$pkg isn't installed.")
+-            val loader = classLoaders.getOrPut(pkg) { ChildFirstURLClassLoader(arrayOf(jarFile(pkg).toURI().toURL())) }
++            val loader = classLoaders.computeIfAbsent(pkg) { ChildFirstURLClassLoader(arrayOf(jarFile(pkg).toURI().toURL())) }
