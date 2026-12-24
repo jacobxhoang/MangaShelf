@@ -67,7 +67,7 @@ object ExtensionRegistry {
     // Extension-lib versions this host implements and was tested with. Others install too: older ones
     // use calls the host keeps, and a newer one usually only adds calls. One that needs something the
     // host lacks fails when that call is made, with a message that says so (see HostApi.linkageMessage).
-    val MANGA_LIB_VERSIONS = 1.3..1.6
+    val MANGA_LIB_VERSIONS = 1.3..1.7
     val ANIME_LIB_VERSIONS = 12.0..17.0
 
     /** Whether [lib] is outside what this host was tested with, for [kind]. */
