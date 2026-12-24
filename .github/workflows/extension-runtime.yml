@@ -309,6 +309,52 @@ jobs:
             tail -25 smoke.log | while IFS= read -r line; do echo "::warning title=smoke-log::${line:0:900}"; done
           fi
 
+      # Temporary diagnostic: sweeps a wider sample of each repository's English extensions and
+      # reports the pass count and grouped failures in one notice.
+      - name: Broad extension sweep
+        continue-on-error: true
+        working-directory: ExtensionHost
+        run: |
+          set -uo pipefail
+          sweep_limited() {
+            local kind="$1" repo="$2"
+            timeout 300 bash ./gradlew :host:run --no-daemon --console=plain \
+              --args="--data sweep-data sweep repos=$repo langs=en limit=35 timeout=25 threads=10 out=$kind.jsonl" \
+              > "$kind-sweep.log" 2>&1 || true
+          }
+          sweep_limited manga https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+          sweep_limited anime https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json
+          python3 - <<'EOF' > sweep-report.txt
+          import json, os, re, collections
+
+          def summarize(path):
+              rows = []
+              if os.path.exists(path):
+                  for line in open(path):
+                      line = line.strip()
+                      if line:
+                          rows.append(json.loads(line))
+              ok = sum(1 for r in rows if r.get('ok'))
+              failures = [r for r in rows if not r.get('ok')]
+              groups = collections.Counter()
+              examples = {}
+              for r in failures:
+                  err = (r.get('error') or '').replace('\n', ' ')
+                  sig = re.sub(r'https?://\S+', '<url>', err)
+                  sig = re.sub(r'\d+', '#', sig)
+                  sig = re.sub(r"'[^']*'", "'x'", sig)[:70]
+                  key = f"{r.get('stage')} | {r.get('errorType')} | {sig}"
+                  groups[key] += 1
+                  examples.setdefault(key, r.get('name'))
+              lines = [f"{os.path.basename(path)}: {ok}/{len(rows)} work"]
+              for key, n in groups.most_common(8):
+                  lines.append(f"{n}x {key} (e.g. {examples[key]})")
+              return " | ".join(lines)
+
+          print(f"::notice title=broad-sweep::{summarize('manga.jsonl')} || {summarize('anime.jsonl')}"[:4000])
+          EOF
+          cat sweep-report.txt
+
       - uses: actions/upload-artifact@v7
         if: steps.build.outcome == 'success'
         with:

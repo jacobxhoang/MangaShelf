@@ -90,16 +90,20 @@ object Sweep {
             for ((index, pair) in futures.withIndex()) {
                 val (ext, future) = pair
                 val result = try {
-                    val leftNs = deadline - System.nanoTime()
-                    val started = startedAt.get(index)
-                    val taskLeftNs = if (started < 0) leftNs else started + TimeUnit.SECONDS.toNanos(timeoutSeconds) - System.nanoTime()
-                    val waitNs = minOf(leftNs, taskLeftNs)
-                    if (waitNs <= 0) {
-                        future.cancel(true)
-                        Result(ext.packageName, ext.name, ext.kind, langOf(ext, langs), "timeout", false,
-                            "No result in $timeoutSeconds s", "Timeout", timeoutSeconds * 1000)
+                    if (future.isDone) {
+                        future.get()
                     } else {
-                        future.get(waitNs, TimeUnit.NANOSECONDS)
+                        val leftNs = deadline - System.nanoTime()
+                        val started = startedAt.get(index)
+                        val taskLeftNs = if (started < 0) leftNs else started + TimeUnit.SECONDS.toNanos(timeoutSeconds) - System.nanoTime()
+                        val waitNs = minOf(leftNs, taskLeftNs)
+                        if (waitNs <= 0) {
+                            future.cancel(true)
+                            Result(ext.packageName, ext.name, ext.kind, langOf(ext, langs), "timeout", false,
+                                "No result in $timeoutSeconds s", "Timeout", timeoutSeconds * 1000)
+                        } else {
+                            future.get(waitNs, TimeUnit.NANOSECONDS)
+                        }
                     }
                 } catch (e: TimeoutException) {
                     future.cancel(true)
