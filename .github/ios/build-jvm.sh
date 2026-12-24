@@ -62,8 +62,8 @@ grep -q 'MORE_TARGETS' recipe/build.sh || { echo "Couldn't add module targets to
 
 # After build.sh applies its patches (and before it builds), let java.home come from JAVA_HOME.
 POST_PATCH=$HERE/patch-java-home.sh
-perl -0pi -e 's{\nmkdir -p "\$WORK"\n}{\n"\$POST_PATCH" "\$SRC"\nmkdir -p "\$WORK"\n}' recipe/build.sh
-grep -q '"$POST_PATCH" "$SRC"' recipe/build.sh || { echo "Couldn't hook the java.home patch into build.sh" >&2; exit 1; }
+perl -0pi -e 's{\nmkdir -p "\$WORK"\n}{\nbash "\$POST_PATCH" "\$SRC"\nmkdir -p "\$WORK"\n}' recipe/build.sh
+grep -q 'bash "$POST_PATCH" "$SRC"' recipe/build.sh || { echo "Couldn't hook the java.home patch into build.sh" >&2; exit 1; }
 export POST_PATCH
 
 # OpenJDK at the release tag (build.sh applies its patches with git apply, so this is a git checkout)

@@ -130,7 +130,7 @@ jobs:
           bash -n "$PWD/.github/ios/build-jvm.sh"
           # The recipe looks for its boot JDK at /usr/libexec/java_home unless BOOT_JDK says
           # where: the runner's own JDKs (25) are too old, so the setup's 27 goes in.
-          BOOT_JDK="$JAVA_HOME" ./.github/ios/build-jvm.sh ${{ matrix.target }} jvm-out 2>&1 | tee jvm-build.log
+          BOOT_JDK="$JAVA_HOME" bash ./.github/ios/build-jvm.sh ${{ matrix.target }} jvm-out 2>&1 | tee jvm-build.log
 
       - name: Report failure
         if: failure()
