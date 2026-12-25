@@ -1024,16 +1024,23 @@ struct ReaderView: View {
             let end = min(start + Self.spreadsAhead, ordered.count)
             upcoming = ordered[start..<end].flatMap(\.pages)
         }
-        let pending = upcoming.filter {
-            ImageStore.shared.cachedPageImage(for: $0, manga: manga, chapter: chapter) == nil
+
+        // Values, not self: the loop and the task below must not carry the whole view into a
+        // closure (the Swift 6 optimizer's closure lifetime pass crashes on it).
+        let manga = self.manga
+        let chapter = self.chapter
+        let images = ImageStore.shared
+        var pending: [PageRef] = []
+        for page in upcoming {
+            if images.cachedPageImage(for: page, manga: manga, chapter: chapter) == nil {
+                pending.append(page)
+            }
         }
         guard !pending.isEmpty else { return }
 
         preload?.cancel()
-        let manga = self.manga
-        let chapter = self.chapter
         preload = Task(priority: .utility) {
-            await ImageStore.shared.prefetch(pages: pending, manga: manga, chapter: chapter)
+            await images.prefetch(pages: pending, manga: manga, chapter: chapter)
         }
     }
 
@@ -1235,7 +1242,11 @@ struct ReaderView: View {
         let start = currentIndex
         guard start < pages.count else { return }
         let window = pages[start..<min(start + Self.aspectsAhead, pages.count)]
-        let pending = window.filter { aspect[$0.id] == nil }
+        let known = aspect
+        var pending: [PageRef] = []
+        for page in window where known[page.id] == nil {
+            pending.append(page)
+        }
         guard !pending.isEmpty else { return }
 
         aspectsTask?.cancel()
