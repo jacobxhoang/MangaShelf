@@ -57,9 +57,6 @@ final class AppStore {
     private(set) var hostInstalled: [YomuInstalled] = []
     private(set) var hostSources: [YomuRuntimeSource] = []
     private(set) var hostError: String?
-    /// Whether the extension host's self-test, run as the host starts, is still going: the
-    /// first screen stays behind its loading screen until the host has answered.
-    private(set) var isStartingHostRuntime = false
 
     private let directory: URL
     private let stateURL: URL
@@ -124,20 +121,8 @@ final class AppStore {
         // sources are ready as soon as the host can answer. The check is the C call itself,
         // so a build without the runtime makes no threads at all.
         if yomu_jvm_is_bundled() {
-            isStartingHostRuntime = true
             Task.detached(priority: .userInitiated) {
                 _ = try? await ExtensionRuntime.shared.start()
-            }
-            // The first screen waits only until the host answers, and never longer than a moment:
-            // the host's environment, its checks and the reading of what it installed all run
-            // beside the app.
-            Task { @MainActor [weak self] in
-                await ExtensionRuntime.shared.waitUntilReady()
-                self?.isStartingHostRuntime = false
-            }
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(600))
-                self?.isStartingHostRuntime = false
             }
         }
     }

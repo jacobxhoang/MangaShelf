@@ -9,7 +9,6 @@ import LocalAuthentication
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var unlockedTabs: Set<AppTab> = []
     @State private var lockedTab: AppTab?
@@ -36,21 +35,13 @@ struct RootView: View {
                     .badge(badge(for: tab))
                 }
             }
-            .allowsHitTesting(!store.isStartingHostRuntime)
-            .accessibilityHidden(store.isStartingHostRuntime || isShowingLock)
-
-            if store.isStartingHostRuntime {
-                HostSelfTestLoadingView()
-                    .transition(.opacity)
-                    .zIndex(1)
-            }
+            .accessibilityHidden(isShowingLock)
 
             if let lockedTab, lockedTab == store.selectedTab, needsLock(lockedTab) {
                 lockedScreen(for: lockedTab)
                     .zIndex(2)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: store.isStartingHostRuntime)
         .onChange(of: store.settings) {
             store.save()
         }
