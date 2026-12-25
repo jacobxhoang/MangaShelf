@@ -179,7 +179,10 @@ struct ExtensionsView: View {
                                     do {
                                         try await store.updateHostExtension(item)
                                     } catch {
-                                        errorMessage = error.localizedDescription
+                                        errorMessage = UserFacingError.message(
+                                            for: error,
+                                            fallback: "Couldn't update this extension. Check your connection and try again."
+                                        )
                                     }
                                     updatingPackage = nil
                                 }
@@ -205,6 +208,7 @@ struct ExtensionsView: View {
                                 updateAll()
                             }
                             .font(.caption.weight(.semibold))
+                            .frame(minHeight: 44)
                             .disabled(updatingPackage != nil)
                             .accessibilityLabel("Update all extensions")
                         }
@@ -303,7 +307,7 @@ struct ExtensionsView: View {
             Text("Paste the address of a repository’s index (index.min.json, index.json or index.pb).")
         }
         .alert(
-            "Something went wrong",
+            "Couldn't finish that",
             isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { newValue in if !newValue { errorMessage = nil } }
@@ -325,7 +329,10 @@ struct ExtensionsView: View {
             do {
                 try await store.extensionRepositories.add(address)
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    fallback: "Couldn't add that repository. Check the address and your connection."
+                )
             }
         }
     }
@@ -336,7 +343,10 @@ struct ExtensionsView: View {
             do {
                 try await store.extensionRepositories.add(suggestion.urlString)
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    fallback: "Couldn't add this repository. Check your connection and try again."
+                )
             }
             addingRepository = nil
         }
@@ -350,7 +360,10 @@ struct ExtensionsView: View {
                 do {
                     try await store.updateHostExtension(item)
                 } catch {
-                    errorMessage = error.localizedDescription
+                    errorMessage = UserFacingError.message(
+                        for: error,
+                        fallback: "Couldn't update this extension. Check your connection and try again."
+                    )
                 }
             }
             updatingPackage = nil
@@ -374,7 +387,8 @@ struct ExtensionsView: View {
                                 _ = try await store.extensionStore.install(fileURL: url)
                                 return nil
                             } catch {
-                                return "\(url.lastPathComponent): \(error.localizedDescription)"
+                                return "\(url.lastPathComponent): "
+                                    + UserFacingError.message(for: error, fallback: "Couldn't import this package.")
                             }
                         }
                     }
@@ -389,7 +403,10 @@ struct ExtensionsView: View {
             }
 
         case .failure(let error):
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't open that package. Try again."
+            )
         }
     }
 }
@@ -417,6 +434,7 @@ private struct ExtensionRow: View {
             .frame(width: 38, height: 38)
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .accessibilityHidden(true)
             .task(id: "\(item.packageName)|\(item.importedAt.timeIntervalSince1970)") {
                 icon = await store.extensionStore.iconImageAsync(for: item)
             }
@@ -439,8 +457,8 @@ private struct ExtensionRow: View {
 
             if !item.hasDex {
                 Text("No code")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
             }
         }
         .padding(.vertical, 3)
@@ -529,7 +547,7 @@ private struct ExtensionDetailView: View {
 
                 Section("Status") {
                     Label("Bytecode runtime on device", systemImage: "cpu")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(.primary)
                     NavigationLink {
                         RuntimeView(item: item)
                     } label: {

@@ -16,6 +16,7 @@ struct DownloadsView: View {
     @Environment(AppStore.self) private var store
 
     @State private var showsRemoveAllDialog = false
+    @State private var showsRemoveReadDialog = false
     @State private var reading: DownloadReading?
 
     private var pending: [DownloadStore.Pending] {
@@ -72,7 +73,7 @@ struct DownloadsView: View {
 
                         if !downloaded.isEmpty {
                             Button("Remove read chapters", systemImage: "checkmark.circle") {
-                                removeReadChapters()
+                                showsRemoveReadDialog = true
                             }
                             .disabled(!downloaded.contains { entry in
                                 store.readChapters.contains("\(entry.mangaID)|\(entry.chapterURL)")
@@ -89,7 +90,9 @@ struct DownloadsView: View {
             }
         }
         .confirmationDialog(
-            mangaTitle == nil ? "Remove every downloaded chapter?" : "Remove every downloaded chapter of this title?",
+            mangaTitle == nil
+                ? "Remove every downloaded chapter?"
+                : "Remove every downloaded chapter of this title?",
             isPresented: $showsRemoveAllDialog,
             titleVisibility: .visible
         ) {
@@ -101,6 +104,18 @@ struct DownloadsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The files are deleted from this device. The titles stay in your library.")
+        }
+        .confirmationDialog(
+            "Remove the chapters you have read?",
+            isPresented: $showsRemoveReadDialog,
+            titleVisibility: .visible
+        ) {
+            Button("Remove read chapters", role: .destructive) {
+                removeReadChapters()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Their files are deleted from this device. You can download them again from the title's chapter list.")
         }
         .fullScreenCover(item: $reading) { request in
             ReaderView(manga: request.manga, chapter: request.chapter)
@@ -265,10 +280,16 @@ struct DownloadsView: View {
 
                 // What went wrong, so a retry can be told apart from a site that is down.
                 if case .failed(let reason) = item.state {
-                    Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .lineLimit(2)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .accessibilityHidden(true)
+                        Text(UserFacingError.sanitize(reason, fallback: "The download failed. Try again."))
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                    }
                 }
             }
 
@@ -286,9 +307,10 @@ struct DownloadsView: View {
                 Button("Retry") {
                     store.downloads.retry(key: item.key)
                 }
-                .font(.caption.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(minHeight: 44)
             case .downloaded:
                 EmptyView()
             }

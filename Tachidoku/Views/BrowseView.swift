@@ -2,6 +2,9 @@
 //  BrowseView.swift
 //  Yomu
 //
+//  The source list: search across sources, language filter, script sources and
+//  the repositories' extensions, each opening its own catalogue.
+//
 
 import SwiftUI
 import UIKit
@@ -25,7 +28,11 @@ struct SubSourceRoute: Hashable {
 }
 
 struct BrowseView: View {
+    /// Shows a Done button when Browse is presented in a sheet from another screen.
+    var showsCloseButton = false
+
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
 
     @State private var isImportingScript = false
     @State private var isImportingLocal = false
@@ -120,6 +127,7 @@ struct BrowseView: View {
                                 .foregroundStyle(.tint)
                                 .frame(width: 36, height: 36)
                                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Search all sources")
@@ -134,6 +142,26 @@ struct BrowseView: View {
                     }
                 } header: {
                     Text("Search")
+                }
+
+                if languageFilter != .all {
+                    Section {
+                        HStack(spacing: Space.snug) {
+                            Image(systemName: "globe")
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            Text("Showing \(languageFilterTitle)")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Button("Show all") {
+                                languageFilter = .all
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityLabel("Show sources in all languages")
+                        }
+                    }
                 }
 
                 if store.scriptedSources.isEmpty && otherSources.isEmpty && allOtherSources.isEmpty {
@@ -227,12 +255,17 @@ struct BrowseView: View {
             }
             .navigationTitle("Browse")
             .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     languageMenu
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button("Add source", systemImage: "doc.badge.plus") {
+                        Button("Import a JS source", systemImage: "doc.badge.plus") {
                             isImportingScript = true
                         }
                         Button("Import local files", systemImage: "folder.badge.plus") {
@@ -266,10 +299,16 @@ struct BrowseView: View {
                     do {
                         _ = try store.importScript(url: url)
                     } catch {
-                        importError = error.localizedDescription
+                        importError = UserFacingError.message(
+                            for: error,
+                            fallback: "Couldn't add the source. Only .js files are supported here."
+                        )
                     }
                 case .failure(let error):
-                    importError = error.localizedDescription
+                    importError = UserFacingError.message(
+                        for: error,
+                        fallback: "Couldn't open that file. Try again."
+                    )
                 }
             }
             .alert(
@@ -295,12 +334,18 @@ struct BrowseView: View {
                             do {
                                 _ = try await store.importLocalFile(url: url)
                             } catch {
-                                importError = error.localizedDescription
+                                importError = UserFacingError.message(
+                                    for: error,
+                                    fallback: "Couldn't import that archive. Check the file and try again."
+                                )
                             }
                         }
                     }
                 case .failure(let error):
-                    importError = error.localizedDescription
+                    importError = UserFacingError.message(
+                        for: error,
+                        fallback: "Couldn't open that file. Try again."
+                    )
                 }
             }
             .navigationDestination(for: SourceRoute.self) { route in
@@ -336,6 +381,7 @@ struct BrowseView: View {
             Image(systemName: "globe")
         }
         .accessibilityLabel("Language filter")
+        .accessibilityValue(languageFilterTitle)
     }
 
     @ViewBuilder
@@ -370,9 +416,9 @@ private struct SourceRow: View {
 
             if let languageBadge {
                 Text(languageBadge)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .monospaced()
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -536,6 +582,8 @@ struct SourceBrowserView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove \(search)")
@@ -617,11 +665,12 @@ struct SourceBrowserView: View {
                     )) {
                         HStack(spacing: 12) {
                             Text(subSource.language.uppercased())
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .monospaced()
-                                .foregroundStyle(.tint)
+                                .foregroundStyle(.primary)
                                 .frame(width: 34, height: 24)
                                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .accessibilityLabel("Language \(subSource.language.uppercased())")
 
                             Text(subSource.name)
                                 .font(.body)
@@ -672,12 +721,23 @@ struct SourceBrowserView: View {
 
     @ViewBuilder
     private var loadMoreFooter: some View {
-        if loadMoreFailed {
+        if isLoadingMore {
+            HStack(spacing: Space.snug) {
+                ProgressView()
+                Text("Loading more…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, Space.tight)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Loading more titles")
+        } else if loadMoreFailed {
             Button("Couldn't load more. Try again") {
                 loadMoreFailed = false
                 Task { await loadMore() }
             }
             .font(.footnote)
+            .frame(minHeight: 44)
             .padding(.top, Space.tight)
         }
     }
@@ -741,6 +801,9 @@ struct SourceBrowserView: View {
             Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !didApplyFilters
                  ? "This source returned no titles."
                  : "No titles match this search.")
+        } actions: {
+            Button("Try again") { Task { await load() } }
+                .buttonStyle(.borderedProminent)
         }
     }
 
@@ -759,7 +822,7 @@ struct SourceBrowserView: View {
                 subSources = try await source.subSources()
                 if Task.isCancelled { return }
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(for: error, fallback: "Couldn't load titles from this source. Check your connection and try again.")
             }
 
             if !subSources.isEmpty {
@@ -809,7 +872,7 @@ struct SourceBrowserView: View {
             ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "Couldn't load titles from this source. Check your connection and try again.")
         }
 
         // A source's filters are asked for after its titles are on screen: one with no filters
@@ -837,258 +900,4 @@ struct SourceBrowserView: View {
     }
 }
 
-/// Browsing one Mihon extension's catalogue.
-struct SubSourceBrowserView: View {
-    let sourceID: String
-    let subSourceID: String
-    let title: String
-    var supportsLatest = false
 
-    @Environment(AppStore.self) private var store
-
-    @State private var mangas: [Manga] = []
-    @State private var query = ""
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var mode: BrowseMode = .popular
-    /// How many pages of the extension's list are loaded, and whether it has another.
-    @State private var page = 1
-    @State private var hasMore = false
-    @State private var isLoadingMore = false
-    @State private var loadMoreFailed = false
-    @State private var loadGeneration = 0
-
-    private var source: (any MangaSource)? { store.source(id: sourceID) }
-
-    var body: some View {
-        Group {
-            if source == nil {
-                ContentUnavailableView {
-                    Label("Source unavailable", systemImage: "tray")
-                } description: {
-                    Text("The extension that provided this source is not installed anymore.")
-                }
-            } else {
-                VStack(spacing: 0) {
-                    if supportsLatest {
-                        Picker("List", selection: $mode) {
-                            Text("Popular").tag(BrowseMode.popular)
-                            Text("Latest").tag(BrowseMode.latest)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .padding(.horizontal, Space.edge)
-                        .padding(.top, Space.snug)
-                    }
-
-                    content
-                }
-            }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search \(title)")
-        .searchSuggestions {
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForEach(store.recentSearches, id: \.self) { search in
-                    HStack(spacing: Space.snug) {
-                        Button {
-                            query = search
-                        } label: {
-                            Label(search, systemImage: "clock.arrow.circlepath")
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            store.removeRecentSearch(search)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(search)")
-                    }
-                }
-            }
-        }
-        .task(id: "\(query)|\(mode.rawValue)") {
-            // Typing shouldn't ask the server on every keystroke: wait for a pause first.
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                try? await Task.sleep(for: .milliseconds(320))
-            }
-            guard !Task.isCancelled else { return }
-            await reload()
-        }
-        .alert(
-            "Could not load",
-            isPresented: Binding(
-                get: { errorMessage != nil && !mangas.isEmpty },
-                set: { newValue in if !newValue { errorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if mangas.isEmpty {
-            if isLoading {
-                CoverPlaceholders()
-            } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("Could not load", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try again") { Task { await reload() } }
-                        .buttonStyle(.borderedProminent)
-                }
-            } else {
-                ContentUnavailableView {
-                    Label(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          ? "No titles here" : "Nothing found",
-                          systemImage: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          ? "tray" : "magnifyingglass")
-                } description: {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "This source returned no titles."
-                         : "This source returned no titles for that search.")
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } else {
-            MangaGrid {
-                ForEach(mangas) { manga in
-                    NavigationLink(value: manga) {
-                        MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
-                    }
-                    .buttonStyle(PressedButtonStyle())
-                    .onAppear { requestMoreIfNeeded(after: manga) }
-                }
-            } footer: {
-                loadMoreFooter
-            }
-            // A reload keeps the titles on screen and says it is working.
-            .overlay(alignment: .top) {
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                }
-            }
-            .refreshable { await reload() }
-        }
-    }
-
-    @ViewBuilder
-    private var loadMoreFooter: some View {
-        if loadMoreFailed {
-            Button("Couldn't load more. Try again") {
-                loadMoreFailed = false
-                Task { await loadMore() }
-            }
-            .font(.footnote)
-            .padding(.top, Space.tight)
-        }
-    }
-
-    private static let prefetchDistance = 16
-
-    private func requestMoreIfNeeded(after manga: Manga) {
-        guard hasMore, !isLoadingMore, !loadMoreFailed,
-              let index = mangas.firstIndex(where: { $0.id == manga.id }),
-              index >= mangas.count - Self.prefetchDistance
-        else { return }
-        Task { await loadMore() }
-    }
-
-    private func loadMore() async {
-        guard let source, hasMore, !isLoadingMore, !isLoading else { return }
-        let generation = loadGeneration
-        let nextPage = page + 1
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let listingKey = "sub|\(sourceID)|\(subSourceID)|\(mode.rawValue)"
-        isLoadingMore = true
-        defer { if generation == loadGeneration { isLoadingMore = false } }
-
-        do {
-            let result: SourceListing
-            if !trimmed.isEmpty {
-                result = try await source.search(trimmed, in: subSourceID, page: nextPage)
-            } else if mode == .latest, supportsLatest {
-                result = try await source.latest(in: subSourceID, page: nextPage)
-            } else {
-                result = try await source.popular(in: subSourceID, page: nextPage)
-            }
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            let known = Set(mangas.map(\.id))
-            let fresh = result.mangas.filter { !known.contains($0.id) }
-            guard !fresh.isEmpty else {
-                hasMore = false
-                return
-            }
-            var updated = mangas
-            updated.append(contentsOf: fresh)
-            mangas = updated
-            page = nextPage
-            hasMore = result.hasNextPage
-            ImageStore.shared.prefetchCoversInBackground(fresh, source: source)
-            if trimmed.isEmpty {
-                store.storeListing(updated, for: listingKey)
-            }
-        } catch {
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            loadMoreFailed = true
-        }
-    }
-
-    private func reload() async {
-        guard let source else {
-            isLoading = false
-            return
-        }
-
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { store.recordSearch(trimmed) }
-
-        let listingKey = "sub|\(sourceID)|\(subSourceID)|\(mode.rawValue)"
-        if trimmed.isEmpty, mangas.isEmpty, let cached = store.cachedListing(for: listingKey) {
-            mangas = cached
-        }
-
-        loadGeneration += 1
-        let generation = loadGeneration
-        hasMore = false
-        isLoadingMore = false
-        loadMoreFailed = false
-        isLoading = true
-        errorMessage = nil
-        defer { if generation == loadGeneration { isLoading = false } }
-
-        do {
-            let result: SourceListing
-            if !trimmed.isEmpty {
-                result = try await source.search(trimmed, in: subSourceID, page: 1)
-            } else if mode == .latest, supportsLatest {
-                result = try await source.latest(in: subSourceID, page: 1)
-                store.storeListing(result.mangas, for: listingKey)
-            } else {
-                result = try await source.popular(in: subSourceID, page: 1)
-                store.storeListing(result.mangas, for: listingKey)
-            }
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            mangas = result.mangas
-            page = 1
-            hasMore = result.hasNextPage && !result.mangas.isEmpty
-            ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
-        } catch {
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            errorMessage = error.localizedDescription
-        }
-    }
-}

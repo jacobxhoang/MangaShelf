@@ -177,9 +177,25 @@ extension Chapter {
     /// none — some sources leave every chapter at -1.
     var numberText: String {
         guard number.isFinite, number >= 0 else { return "–" }
-        if abs(number.rounded() - number) < 0.001 { return String(Int(number.rounded())) }
-        let text = String(format: "%.2f", number)
-        return text.hasSuffix("0") ? String(text.dropLast()) : text
+        if abs(number.rounded() - number) < 0.001 { return "\(Int(number.rounded()))" }
+        return number.formatted(.number.precision(.fractionLength(1...2)))
+    }
+}
+
+/// One order for chapter lists everywhere: by number, and for sources that give every chapter
+/// the same number, by upload date. The detail list and the reader's next chapter share it so
+/// the two can never disagree.
+enum ChapterOrdering {
+    static func sorted(_ chapters: [Chapter], newestFirst: Bool) -> [Chapter] {
+        chapters.sorted { left, right in
+            if abs(left.number - right.number) > 0.0001 {
+                return newestFirst ? left.number > right.number : left.number < right.number
+            }
+            if left.dateUpload != right.dateUpload {
+                return newestFirst ? left.dateUpload > right.dateUpload : left.dateUpload < right.dateUpload
+            }
+            return newestFirst ? left.url > right.url : left.url < right.url
+        }
     }
 }
 
@@ -744,7 +760,7 @@ enum AppTab: String, Codable, CaseIterable, Identifiable, Hashable {
         case .browse: return "Browse"
         case .history: return "History"
         case .downloads: return "Downloads"
-        case .more: return "More"
+        case .more: return "Settings"
         }
     }
 
@@ -755,18 +771,23 @@ enum AppTab: String, Codable, CaseIterable, Identifiable, Hashable {
         case .browse: return "square.grid.2x2"
         case .history: return "clock.arrow.circlepath"
         case .downloads: return "arrow.down.circle"
-        case .more: return "ellipsis.circle"
+        case .more: return "gearshape"
         }
     }
 
     /// The tabs a fresh install starts with: Updates has a tab of its own, Downloads is optional.
     static let defaultTabs: [AppTab] = [.library, .updates, .browse, .history, .more]
 
-    /// The tabs in the order given, without repeats, at least one of them.
+    /// The tab bar holds at most five destinations: six or more makes SwiftUI add its own
+    /// overflow "More" tab, which would collide with the app's Settings tab.
+    static let maxTabs = 5
+
+    /// The tabs in the order given, without repeats, capped at the bar's limit, at least one.
     static func normalized(_ tabs: [AppTab]) -> [AppTab] {
         var seen = Set<AppTab>()
         let unique = tabs.filter { seen.insert($0).inserted }
-        return unique.isEmpty ? defaultTabs : unique
+        let limited = Array(unique.prefix(maxTabs))
+        return limited.isEmpty ? defaultTabs : limited
     }
 }
 
@@ -790,7 +811,7 @@ enum DefaultTab: String, Codable, CaseIterable, Identifiable {
         case .browse: return "Browse"
         case .history: return "History"
         case .downloads: return "Downloads"
-        case .more: return "More"
+        case .more: return "Settings"
         }
     }
 

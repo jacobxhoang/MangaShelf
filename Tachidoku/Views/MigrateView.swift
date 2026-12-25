@@ -21,6 +21,7 @@ struct MigrateView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var migrated: Manga?
+    @State private var pendingMigration: Manga?
 
     init(manga: Manga) {
         self.manga = manga
@@ -83,7 +84,7 @@ struct MigrateView: View {
                         Section {
                             Text(errorMessage)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                         }
                     }
 
@@ -91,7 +92,7 @@ struct MigrateView: View {
                         Section("Matches") {
                             ForEach(results) { candidate in
                                 Button {
-                                    migrate(to: candidate)
+                                    pendingMigration = candidate
                                 } label: {
                                     HStack(spacing: Space.snug) {
                                         MangaCover(manga: candidate, source: selectedSource)
@@ -146,6 +147,22 @@ struct MigrateView: View {
             } message: {
                 Text("“\(migrated?.title ?? "")” is now in \(selectedSource?.name ?? "the new source"). Its read chapters come back as soon as its chapter list loads.")
             }
+            .confirmationDialog(
+                pendingMigration.map { "Move “\($0.title)” here?" } ?? "Move this title?",
+                isPresented: Binding(
+                    get: { pendingMigration != nil },
+                    set: { newValue in if !newValue { pendingMigration = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingMigration
+            ) { candidate in
+                Button("Move to \(selectedSource?.name ?? "this source")") {
+                    migrate(to: candidate)
+                }
+                Button("Cancel", role: .cancel) { pendingMigration = nil }
+            } message: { _ in
+                Text("Its place in the library, categories and read marks move with it. Read chapters come back as marked read when the new source's list loads.")
+            }
         }
     }
 
@@ -166,11 +183,15 @@ struct MigrateView: View {
             errorMessage = results.isEmpty ? "No title matched on that source." : nil
         } catch {
             results = []
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't search the other sources. Check your connection and try again."
+            )
         }
     }
 
     private func migrate(to candidate: Manga) {
+        pendingMigration = nil
         store.migrate(manga, to: candidate)
         migrated = candidate
     }

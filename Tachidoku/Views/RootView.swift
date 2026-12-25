@@ -15,6 +15,12 @@ struct RootView: View {
     @State private var lockedTab: AppTab?
     @State private var isAuthenticating = false
     @State private var authMessage: String?
+    @AccessibilityFocusState private var unlockFocused: Bool
+
+    private var isShowingLock: Bool {
+        guard let lockedTab else { return false }
+        return lockedTab == store.selectedTab && needsLock(lockedTab)
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -31,7 +37,7 @@ struct RootView: View {
                 }
             }
             .allowsHitTesting(!store.isStartingHostRuntime)
-            .accessibilityHidden(store.isStartingHostRuntime)
+            .accessibilityHidden(store.isStartingHostRuntime || isShowingLock)
 
             if store.isStartingHostRuntime {
                 HostSelfTestLoadingView()
@@ -69,6 +75,11 @@ struct RootView: View {
         }
         .onChange(of: store.settings.aidoku.lockHistoryTab) { _, _ in
             checkLock(store.selectedTab)
+        }
+        .onChange(of: isAuthenticating) { _, authenticating in
+            if !authenticating, isShowingLock {
+                unlockFocused = true
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -179,13 +190,44 @@ struct RootView: View {
                     unlockedTabs.insert(tab)
                     lockedTab = nil
                 } else {
-                    authMessage = "Could not verify."
+                    authMessage = "Couldn't verify it's you. Tap Unlock to try again."
                 }
             } catch {
-                authMessage = error.localizedDescription
+                authMessage = lockMessage(for: error)
             }
             isAuthenticating = false
         }
+    }
+
+    /// Plain words for the reasons LocalAuthentication can fail, instead of its system text.
+    private func lockMessage(for error: Error) -> String {
+        if let laError = error as? LAError {
+            switch laError.code {
+            case .userCancel, .appCancel, .systemCancel:
+                return "Face ID was cancelled. Tap Unlock to try again."
+            case .authenticationFailed:
+                return "Couldn't verify it's you. Tap Unlock to try again."
+            case .biometryLockout:
+                return "Face ID is locked. Enter your passcode to unlock."
+            case .biometryNotAvailable, .biometryNotEnrolled, .passcodeNotSet:
+                return "Use your passcode to unlock."
+            default:
+                break
+            }
+        }
+        return UserFacingError.message(for: error, fallback: "Couldn't verify it's you. Tap Unlock to try again.")
+    }
+
+    /// A tab the reader can switch to without unlocking, so a locked tab is never a dead end.
+    private func unlockedTab(excluding tab: AppTab) -> AppTab? {
+        tabs.first { $0 != tab && !needsLock($0) }
+    }
+
+    private func leaveLockedTab(_ tab: AppTab, to destination: AppTab) {
+        lockedTab = nil
+        authMessage = nil
+        isAuthenticating = false
+        store.selectedTab = destination
     }
 
     private func lockedScreen(for tab: AppTab) -> some View {
@@ -193,6 +235,7 @@ struct RootView: View {
             Image(systemName: "lock.fill")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             Text(tab == .library ? "Library Locked" : "History Locked")
                 .font(.headline)
             if let authMessage {
@@ -203,17 +246,37 @@ struct RootView: View {
             }
             if isAuthenticating {
                 ProgressView()
+                    .accessibilityLabel("Waiting for Face ID")
             } else {
-                Button("Unlock") {
-                    authenticate(tab)
+                VStack(spacing: Space.snug) {
+                    Button("Unlock") {
+                        authenticate(tab)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .frame(minWidth: 140, minHeight: 44)
+                    .accessibilityFocused($unlockFocused)
+                    .accessibilityHint(tab == .library ? "Unlocks your library" : "Unlocks your history")
+
+                    if let other = unlockedTab(excluding: tab) {
+                        Button("Go to \(other.title)") {
+                            leaveLockedTab(tab, to: other)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .frame(minHeight: 44)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
             }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
         .ignoresSafeArea()
+        .accessibilityAddTraits(.isModal)
+        .onAppear {
+            if !isAuthenticating { unlockFocused = true }
+        }
     }
 
     /// The appearance chosen in settings, or the system's when Use System Appearance is on.

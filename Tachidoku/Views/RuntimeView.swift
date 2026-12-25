@@ -33,7 +33,10 @@ struct RuntimeView: View {
 
                 Section {
                     LabeledContent("Instructions decoded", value: "\(report.instructionsDecoded)")
-                    LabeledContent("Opcodes implemented", value: String(format: "%.1f%%", report.implementedShare * 100))
+                    LabeledContent(
+                        "Opcodes implemented",
+                        value: report.implementedShare.formatted(.percent.precision(.fractionLength(1)))
+                    )
                     if report.methodsWithPayloads > 0 {
                         LabeledContent("Methods with data payloads", value: "\(report.methodsWithPayloads)")
                     }
@@ -66,7 +69,7 @@ struct RuntimeView: View {
                     ForEach(report.selfTest) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.passed ? .green : .red)
+                                .foregroundStyle(check.passed ? Color.primary : Color.red)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(check.name)
                                     .font(.caption.monospaced())
@@ -86,7 +89,7 @@ struct RuntimeView: View {
 
                 Section {
                     Label("Interpreter runs the package’s own code", systemImage: "cpu")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(.primary)
                     Text("The register machine executes Dalvik bytecode on its own register file and heap, and it created the source class above and called its methods. Library calls — RxJava, OkHttp, jsoup, the Kotlin stdlib and the Android surface — are answered by stand-ins, and each source, chapter and page request goes through them.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -139,7 +142,10 @@ struct RuntimeView: View {
                     try AndroidRuntime.inspect(packageURL: url, sourceClass: sourceClass)
                 }.value
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    fallback: "The self-test could not finish. Try again."
+                )
             }
         }
     }

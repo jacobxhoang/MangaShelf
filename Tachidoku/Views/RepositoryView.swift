@@ -141,8 +141,8 @@ struct RepositoryView: View {
                     Label {
                         Text(message)
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -180,6 +180,7 @@ struct RepositoryView: View {
                         }
                         .font(.caption.weight(.medium))
                         .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
                     }
                     .listRowSeparator(.hidden)
                 }
@@ -215,6 +216,7 @@ struct RepositoryView: View {
             Image(systemName: "globe")
         }
         .accessibilityLabel("Language filter")
+        .accessibilityValue(languageFilterTitle)
     }
 
     @ViewBuilder
@@ -280,7 +282,7 @@ struct RepositoryView: View {
             if isInstalled {
                 Label("Installed", systemImage: "checkmark.circle.fill")
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.tint)
             } else if installingPackage == entry.packageName {
                 if ExtensionRuntime.shared.isBundled {
                     ProgressView()
@@ -329,7 +331,7 @@ struct RepositoryView: View {
                 do {
                     try await store.installHostPackage(entry, in: repository)
                 } catch {
-                    let message = error.localizedDescription
+                    let message = UserFacingError.message(for: error, fallback: "Couldn't install this extension. Check your connection and try again.")
                     // An index entry can name a package the repository has since moved: read the
                     // catalogue again and try the address it gives now, once.
                     if canRefresh, ExtensionRuntime.isMissingDownload(error) {
@@ -366,12 +368,12 @@ struct RepositoryView: View {
                     do {
                         _ = try await store.extensionStore.install(data: data, fileExtension: url.pathExtension)
                     } catch {
-                        errorMessage = error.localizedDescription
+                        errorMessage = UserFacingError.message(for: error, fallback: "Couldn't install this extension. Check your connection and try again.")
                     }
                     installingPackage = nil
                 }
             case .failure(let error):
-                let message = error.localizedDescription
+                let message = UserFacingError.message(for: error, fallback: "Couldn't install this extension. Check your connection and try again.")
                 // An index entry can name a package the repository has since moved: read the
                 // catalogue again and try the address it gives now, once.
                 if canRefresh, let failure = error as? RepositoryError,

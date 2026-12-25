@@ -94,11 +94,7 @@ struct BackupView: View {
                 Toggle("History", isOn: $store.settings.aidoku.autoBackupHistory)
                 Toggle("Categories", isOn: $store.settings.aidoku.autoBackupCategories)
                 Toggle("Reading Sessions", isOn: $store.settings.aidoku.autoBackupReadingSessions)
-                Toggle("Vocabulary", isOn: $store.settings.aidoku.autoBackupVocabulary)
-                Toggle("Updates", isOn: $store.settings.aidoku.autoBackupUpdates)
                 Toggle("Settings", isOn: $store.settings.aidoku.autoBackupSettings)
-                Toggle("Source Lists", isOn: $store.settings.aidoku.autoBackupSourceLists)
-                Toggle("Sensitive Settings", isOn: $store.settings.aidoku.autoBackupSensitiveSettings)
             } header: {
                 Text("Automatic backups include")
             } footer: {
@@ -109,7 +105,7 @@ struct BackupView: View {
             await store.refreshAutomaticBackups()
         }
         .onChange(of: store.settings) { store.save() }
-        .navigationTitle("Backup")
+        .navigationTitle("Backups")
         .navigationBarTitleDisplayMode(.inline)
         .fileExporter(
             isPresented: $isExporting,
@@ -124,7 +120,7 @@ struct BackupView: View {
                 errorMessage = nil
             case .failure(let error):
                 note = nil
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(for: error, fallback: "Couldn't complete the backup. Try again.")
             }
         }
         .fileImporter(
@@ -144,7 +140,7 @@ struct BackupView: View {
                     errorMessage = "That file could not be read."
                 }
             case .failure(let error):
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(for: error, fallback: "Couldn't complete the backup. Try again.")
             }
         }
         .confirmationDialog(
@@ -201,6 +197,7 @@ struct BackupView: View {
             }
         }
         .foregroundStyle(.primary)
+        .accessibilityHint("Restores this backup after you confirm")
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 store.removeAutomaticBackup(backup)
@@ -261,7 +258,8 @@ struct BackupView: View {
                 document = BackupDocument(data: try await store.exportBackupData())
                 isExporting = true
             } catch {
-                errorMessage = "The backup could not be written: \(error.localizedDescription)"
+                errorMessage = "The backup could not be written: "
+                    + UserFacingError.message(for: error, fallback: "check that this device has free space and try again.")
             }
         }
     }
@@ -277,7 +275,7 @@ struct BackupView: View {
                 errorMessage = nil
             } catch {
                 note = nil
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(for: error, fallback: "Couldn't complete the backup. Try again.")
             }
         }
     }

@@ -78,7 +78,7 @@ struct YearRecapView: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Space.tight) {
                     Text(String(selectedYear))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit()
                     Image(systemName: "chevron.down")
                         .font(.subheadline.weight(.semibold))
@@ -205,10 +205,10 @@ struct YearRecapView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Text(ReadingTime.formatted(totalSeconds))
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.9)
             }
 
             HStack(spacing: Space.snug) {
@@ -228,12 +228,12 @@ struct YearRecapView: View {
                 .font(.title3.weight(.semibold))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.9)
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.9)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,7 +270,7 @@ struct YearRecapView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(highlighted ? Color.accentColor : Color.accentColor.opacity(0.35))
+                    .fill(highlighted ? Color.accentColor : Color.accentColor.opacity(0.8))
                     .frame(height: height)
             }
             .frame(height: 110)
@@ -356,7 +356,7 @@ struct YearRecapView: View {
     private var emptyState: some View {
         VStack(spacing: Space.snug) {
             Image(systemName: "book.closed")
-                .font(.system(size: 34, weight: .semibold))
+                .font(.largeTitle.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 

@@ -51,7 +51,7 @@ struct RuntimeHomeView: View {
                     ForEach(hostTest) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.passed ? .green : .red)
+                                .foregroundStyle(check.passed ? Color.primary : Color.red)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(check.name)
                                     .font(.caption.monospaced())
@@ -81,7 +81,7 @@ struct RuntimeHomeView: View {
                     ForEach(selfTest) { check in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.passed ? .green : .red)
+                                .foregroundStyle(check.passed ? Color.primary : Color.red)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(check.name)
                                     .font(.caption.monospaced())
@@ -137,7 +137,7 @@ struct RuntimeHomeView: View {
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
-                                    Text("\(String(format: "%.1f%%", report.implementedShare * 100)) of \(report.instructionsDecoded) instructions covered · \(report.classCount) classes")
+                                    Text("\(report.implementedShare.formatted(.percent.precision(.fractionLength(1)))) of \(report.instructionsDecoded) instructions covered · \(report.classCount) classes")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 } else {
@@ -197,7 +197,11 @@ struct RuntimeHomeView: View {
                         )
                         return PackageRuntime(item: entry.item, report: report, error: nil)
                     } catch {
-                        return PackageRuntime(item: entry.item, report: nil, error: error.localizedDescription)
+                        return PackageRuntime(
+                            item: entry.item,
+                            report: nil,
+                            error: UserFacingError.message(for: error, fallback: "Couldn't inspect this package.")
+                        )
                     }
                 }
             }.value
@@ -287,7 +291,10 @@ struct RuntimeHomeView: View {
                     .sorted { $0.name < $1.name }
             } catch {
                 hostTest = []
-                hostError = error.localizedDescription
+                hostError = UserFacingError.message(
+                    for: error,
+                    fallback: "The extension runtime self-test did not finish. Try again."
+                )
             }
             isTestingHost = false
         }

@@ -68,25 +68,9 @@ struct DictionaryView: View {
                     .textInputAutocapitalization(.never)
                 lookupResults
             }
-
-            if store.settings.aidoku.dictionaryEnabled {
-                Section("Settings") {
-                    Picker("Lookup Gesture", selection: $store.settings.aidoku.lookupGesture) {
-                        ForEach(DictionaryLookupGesture.allCases) { gesture in
-                            Text(gesture.title).tag(gesture)
-                        }
-                    }
-                    Picker("Update Interval", selection: $store.settings.aidoku.dictionaryUpdateInterval) {
-                        ForEach(DictionaryUpdateInterval.allCases) { interval in
-                            Text(interval.title).tag(interval)
-                        }
-                    }
-                }
-            }
         }
         .navigationTitle("Dictionary")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: store.settings) { store.save() }
         .task(id: query) {
             await search()
         }
@@ -108,11 +92,17 @@ struct DictionaryView: View {
                         }.value
                         _ = try await store.dictionary.importDictionary(data: data, name: name)
                     } catch {
-                        errorMessage = error.localizedDescription
+                        errorMessage = UserFacingError.message(
+                            for: error,
+                            fallback: "Couldn't import that dictionary. Check that it's a supported dictionary archive."
+                        )
                     }
                 }
             case .failure(let error):
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    fallback: "Couldn't open that file. Try again."
+                )
             }
         }
         .alert(

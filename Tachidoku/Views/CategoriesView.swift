@@ -63,9 +63,9 @@ struct CategoryBar: View {
                 Text(title)
                 Text("\(count)")
                     .monospacedDigit()
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.7) : Color.secondary)
+                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
             }
-            .font(.caption.weight(.medium))
+            .font(.subheadline.weight(.bold))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background {
@@ -146,6 +146,7 @@ struct CategoriesView: View {
                                 Image(systemName: "pencil")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
                             }
                             .contentShape(Rectangle())
                         }
@@ -262,9 +263,13 @@ struct CategoryPickerView: View {
                                 if selection.contains(category.id) {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(.tint)
+                                        .accessibilityHidden(true)
                                 }
                             }
                         }
+                        .accessibilityLabel(category.name)
+                        .accessibilityValue(selection.contains(category.id) ? "Selected" : "")
+                        .accessibilityAddTraits(selection.contains(category.id) ? [.isSelected] : [])
                     }
                 }
 

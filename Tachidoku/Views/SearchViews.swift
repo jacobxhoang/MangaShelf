@@ -66,7 +66,7 @@ nonisolated enum SourceSearch {
                 mangas: [],
                 hasNextPage: false,
                 nextPage: page + 1,
-                error: error.localizedDescription
+                error: UserFacingError.message(for: error, fallback: "Couldn't search this source. Try again.")
             )
         }
     }
@@ -491,6 +491,19 @@ struct TagSearchView: View {
                         Text("\(mangas.count) titles tagged “\(tag)”.")
                     }
 
+                    if isLoadingMore {
+                        Section {
+                            HStack(spacing: Space.snug) {
+                                ProgressView()
+                                Text("Loading more…")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Loading more titles")
+                        }
+                    }
+
                     if loadMoreFailed {
                         Section {
                             Button("Couldn't load more. Try again") {
@@ -498,6 +511,7 @@ struct TagSearchView: View {
                                 Task { await loadMore() }
                             }
                             .font(.footnote)
+                            .frame(minHeight: 44)
                         }
                     }
                 }
@@ -556,7 +570,7 @@ struct TagSearchView: View {
             ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "The search failed. Check your connection and try again.")
         }
     }
 

@@ -74,41 +74,11 @@ struct AppearanceSettingsView: View {
 struct LibrarySettingsView: View {
     @Environment(AppStore.self) private var store
 
-    private var defaultCategoryBinding: Binding<String> {
-        Binding(
-            get: { store.settings.aidoku.defaultCategory },
-            set: { store.settings.aidoku.defaultCategory = $0; store.save() }
-        )
-    }
-
-    private var lockedCategoriesBinding: Binding<[String]> {
-        Binding(
-            get: { store.settings.aidoku.lockedCategories },
-            set: { store.settings.aidoku.lockedCategories = $0; store.save() }
-        )
-    }
-
-    private var excludedCategoriesBinding: Binding<[String]> {
-        Binding(
-            get: { store.settings.aidoku.excludedUpdateCategories },
-            set: { store.settings.aidoku.excludedUpdateCategories = $0; store.save() }
-        )
-    }
-
-    private var skipTitlesBinding: Binding<[String]> {
-        Binding(
-            get: { store.settings.aidoku.skipTitles },
-            set: { store.settings.aidoku.skipTitles = $0; store.save() }
-        )
-    }
-
     var body: some View {
         @Bindable var store = store
         Form {
             Section {
                 Toggle("Open Reader View", isOn: $store.settings.aidoku.opensReaderView)
-                Toggle("Resume Last Opened Chapter", isOn: $store.settings.aidoku.resumeLastOpenedChapter)
-                Toggle("Continue Reading on Reselect", isOn: $store.settings.aidoku.continueReadingOnReselect)
                 Toggle("Unread Chapter Badges", isOn: $store.settings.aidoku.unreadChapterBadges)
                 Toggle("Downloaded Chapter Badges", isOn: $store.settings.aidoku.downloadedChapterBadges)
                 Picker("Pin Titles", selection: $store.settings.aidoku.pinTitles) {
@@ -116,13 +86,15 @@ struct LibrarySettingsView: View {
                         Text(option.title).tag(option)
                     }
                 }
+            } footer: {
+                Text("Open Reader View goes straight to the last chapter read from the library.")
             }
 
             Section {
                 Toggle("Lock Library", isOn: $store.settings.aidoku.lockLibrary)
                 Toggle("Lock History Tab", isOn: $store.settings.aidoku.lockHistoryTab)
             } footer: {
-                Text("Library and history locks are kept in settings; Face ID opens a locked tab when the device supports it.")
+                Text("Locked tabs ask for Face ID or your passcode when opened, and lock again when the app goes to the background.")
             }
 
             Section("Categories") {
@@ -131,68 +103,13 @@ struct LibrarySettingsView: View {
                 } label: {
                     Label("Categories", systemImage: "square.stack")
                 }
-                NavigationLink {
-                    FilterGroupsView()
-                } label: {
-                    Label("Filter Groups", systemImage: "line.3.horizontal.decrease.circle")
-                }
-                Picker("Default Category", selection: defaultCategoryBinding) {
+                Picker("Default Category", selection: $store.settings.aidoku.defaultCategory) {
                     Text("Always Ask").tag("")
                     Text("None").tag("none")
                     ForEach(store.categories) { category in
                         Text(category.name).tag(category.id)
                     }
                 }
-                NavigationLink {
-                    CategoryMultiSelectView(
-                        title: "Locked Categories",
-                        selection: lockedCategoriesBinding
-                    )
-                } label: {
-                    LabeledContent("Locked Categories") {
-                        Text("\(store.settings.aidoku.lockedCategories.count)")
-                    }
-                }
-                .disabled(!store.settings.aidoku.lockLibrary)
-                Toggle("Show Uncategorized Category", isOn: $store.settings.aidoku.showUncategorizedCategory)
-            }
-
-            Section {
-                Picker("Update Interval", selection: $store.settings.aidoku.updateInterval) {
-                    ForEach(LibraryUpdateInterval.allCases) { interval in
-                        Text(interval.title).tag(interval)
-                    }
-                }
-                NavigationLink {
-                    SkipTitlesView(selection: skipTitlesBinding)
-                } label: {
-                    LabeledContent("Skip Titles") {
-                        Text("\(store.settings.aidoku.skipTitles.count)")
-                    }
-                }
-                NavigationLink {
-                    CategoryMultiSelectView(
-                        title: "Excluded Categories",
-                        selection: excludedCategoriesBinding
-                    )
-                } label: {
-                    LabeledContent("Excluded Categories") {
-                        Text("\(store.settings.aidoku.excludedUpdateCategories.count)")
-                    }
-                }
-                Toggle("Only Update on Wi-Fi", isOn: $store.settings.aidoku.updateOnlyOnWifi)
-                Toggle("Refresh Metadata", isOn: $store.settings.aidoku.refreshMetadata)
-                Toggle("New Chapter Notifications", isOn: $store.settings.aidoku.notifyNewChapters)
-            } header: {
-                Text("Library Updating")
-            } footer: {
-                Text("New chapter notifications ask for permission when the app checks the library for new chapters.")
-            }
-
-            Section {
-                Toggle("Background Refresh", isOn: $store.settings.aidoku.backgroundRefresh)
-            } footer: {
-                Text("Background refresh updates the library when the system lets the app run in the background.")
             }
         }
         .navigationTitle("Library")
@@ -201,146 +118,11 @@ struct LibrarySettingsView: View {
     }
 }
 
-private struct FilterGroupsView: View {
-    @Environment(AppStore.self) private var store
-    @State private var showsNamePrompt = false
-    @State private var groupName = ""
-
-    var body: some View {
-        List {
-            if store.settings.aidoku.filterGroups.isEmpty {
-                Text("No filter groups yet. Save the library's current sort and filter as a group to come back to it later.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(store.settings.aidoku.filterGroups) { group in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(group.name)
-                    Text("\(group.sort.title) · \(group.filter.title) · \(group.display.title)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        store.settings.aidoku.filterGroups.removeAll { $0.id == group.id }
-                        store.save()
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                }
-            }
-            Button("Save Current Filter as Group", systemImage: "plus") {
-                groupName = "Filter group \(store.settings.aidoku.filterGroups.count + 1)"
-                showsNamePrompt = true
-            }
-        }
-        .navigationTitle("Filter Groups")
-        .settingsForm()
-        .alert("Name this filter group", isPresented: $showsNamePrompt) {
-            TextField("Name", text: $groupName)
-            Button("Save") {
-                let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let group = LibraryFilterGroup(
-                    name: name.isEmpty ? "Filter group" : name,
-                    sort: store.settings.librarySort,
-                    filter: store.settings.libraryFilter,
-                    display: store.settings.libraryDisplay
-                )
-                store.settings.aidoku.filterGroups.append(group)
-                store.save()
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-}
-
-private struct CategoryMultiSelectView: View {
-    @Environment(AppStore.self) private var store
-    let title: String
-    @Binding var selection: [String]
-
-    var body: some View {
-        List {
-            if store.categories.isEmpty {
-                Text("No categories yet.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(store.categories) { category in
-                Button {
-                    if selection.contains(category.id) {
-                        selection.removeAll { $0 == category.id }
-                    } else {
-                        selection.append(category.id)
-                    }
-                } label: {
-                    HStack {
-                        Text(category.name)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selection.contains(category.id) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle(title)
-        .settingsForm()
-    }
-}
-
-private struct SkipTitlesView: View {
-    @Binding var selection: [String]
-
-    var body: some View {
-        List {
-            ForEach(SkipUpdateRule.allCases) { rule in
-                Button {
-                    if selection.contains(rule.rawValue) {
-                        selection.removeAll { $0 == rule.rawValue }
-                    } else {
-                        selection.append(rule.rawValue)
-                    }
-                } label: {
-                    HStack {
-                        Text(rule.title)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selection.contains(rule.rawValue) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle("Skip Titles")
-        .settingsForm()
-    }
-}
-
 // MARK: - Reader
 
 struct ReaderSettingsView: View {
     @Environment(AppStore.self) private var store
     @State private var showsAutoWebtoonInfo = false
-
-    private var fontFamilies: [String] {
-        ["System"] + UIFont.familyNames.sorted()
-    }
-
-    private var pageLayoutBinding: Binding<PagedLayoutOption> {
-        Binding(
-            get: { store.settings.aidoku.pagedPageLayout },
-            set: { value in
-                store.settings.aidoku.pagedPageLayout = value
-                store.settings.doublePage = value != .single
-                store.save()
-            }
-        )
-    }
 
     private var backgroundOptions: [ReaderBackground] {
         [.system, .auto, .white, .black, .dim]
@@ -362,20 +144,15 @@ struct ReaderSettingsView: View {
                     } label: {
                         Image(systemName: "info.circle")
                             .foregroundStyle(.tint)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("About Auto Webtoon Mode")
                 }
-                Toggle("Skip Duplicate Chapters", isOn: $store.settings.aidoku.skipDuplicateChapters)
-                Toggle("Mark Duplicate Chapters", isOn: $store.settings.aidoku.markDuplicateChapters)
                 Toggle("Downsample Images", isOn: $store.settings.aidoku.downsampleImages)
-                Toggle("Crop Borders", isOn: $store.settings.aidoku.cropBorders)
-                Toggle("Disable Quick Actions", isOn: $store.settings.aidoku.disableQuickActions)
-                Toggle("Disable Double Tap Zoom", isOn: $store.settings.aidoku.disableDoubleTap)
                 Toggle("Show Page Numbers", isOn: $store.settings.showPageNumber)
                 Toggle("Keep the Screen On", isOn: $store.settings.keepScreenOn)
-                Toggle("Live Text", isOn: $store.settings.aidoku.liveText)
-                Toggle("Hide Bars on Swipe", isOn: $store.settings.aidoku.hideBarsOnSwipe)
                 Picker("Reader Background Color", selection: $store.settings.readerBackground) {
                     ForEach(backgroundOptions) { option in
                         Text(option.title).tag(option)
@@ -388,14 +165,17 @@ struct ReaderSettingsView: View {
                 }
             }
 
-            Section("Tap Zones") {
-                Picker("Tap Zones", selection: $store.settings.aidoku.tapZone) {
-                    ForEach(ReaderTapZoneOption.allCases) { option in
+            Section {
+                Picker("Tap Zones", selection: $store.settings.readerTapLayout) {
+                    ForEach(ReaderTapLayout.allCases) { option in
                         Text(option.title).tag(option)
                     }
                 }
                 Toggle("Invert Tap Zones", isOn: $store.settings.aidoku.invertTapZones)
-                Toggle("Animate Page Transitions", isOn: $store.settings.aidoku.animatePageTransitions)
+            } header: {
+                Text("Tap Zones")
+            } footer: {
+                Text("Also available from the reading settings menu inside the reader.")
             }
 
             Section {
@@ -430,18 +210,14 @@ struct ReaderSettingsView: View {
                     value: $store.settings.aidoku.pagesToPreload,
                     in: 1...10
                 )
-                Picker("Page Layout", selection: pageLayoutBinding) {
+                Picker("Page Layout", selection: $store.settings.aidoku.pagedPageLayout) {
                     ForEach(PagedLayoutOption.allCases) { option in
                         Text(option.title).tag(option)
                     }
                 }
-                Toggle("Page Offset", isOn: $store.settings.aidoku.pagedPageOffset)
-                Toggle("Split Wide Images", isOn: $store.settings.aidoku.splitWideImages)
-                Toggle("Reverse Split Order", isOn: $store.settings.aidoku.reverseSplitOrder)
-                    .disabled(!store.settings.aidoku.splitWideImages)
             }
 
-            Section {
+            Section("Webtoon") {
                 Toggle("Infinite Vertical Scroll", isOn: $store.settings.aidoku.verticalInfiniteScroll)
                 Toggle("Auto Scroll", isOn: $store.settings.aidoku.autoScroll)
                 Stepper(
@@ -450,76 +226,17 @@ struct ReaderSettingsView: View {
                     in: 1...10
                 )
                 .disabled(!store.settings.aidoku.autoScroll)
-                Picker("Auto Scroll Position", selection: $store.settings.aidoku.autoScrollPosition) {
-                    ForEach(AutoScrollPositionOption.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .disabled(!store.settings.aidoku.autoScroll)
-                Toggle("Pillarbox", isOn: $store.settings.aidoku.pillarbox)
-                Stepper(
-                    "Pillarbox Amount: \(store.settings.aidoku.pillarboxAmount)%",
-                    value: $store.settings.aidoku.pillarboxAmount,
-                    in: 5...95,
-                    step: 5
-                )
-                .disabled(!store.settings.aidoku.pillarbox)
-                Picker("Pillarbox Orientation", selection: $store.settings.aidoku.pillarboxOrientation) {
-                    ForEach(PillarboxOrientationOption.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .disabled(!store.settings.aidoku.pillarbox)
-            } header: {
-                Text("Webtoon")
-            } footer: {
-                Text("Pillarbox adds side margins in the orientations chosen.")
-            }
-
-            Section("Text Reader (Experimental)") {
-                Picker("Text Reader Style", selection: $store.settings.aidoku.textReaderStyle) {
-                    ForEach(TextReaderStyleOption.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                Picker("Text Font Family", selection: $store.settings.aidoku.textFontFamily) {
-                    ForEach(fontFamilies, id: \.self) { family in
-                        Text(family).tag(family)
-                    }
-                }
-                Stepper(
-                    "Text Font Size: \(store.settings.aidoku.textFontSize)",
-                    value: $store.settings.aidoku.textFontSize,
-                    in: 12...32,
-                    step: 2
-                )
-                Stepper(
-                    "Text Line Spacing: \(store.settings.aidoku.textLineSpacing)",
-                    value: $store.settings.aidoku.textLineSpacing,
-                    in: 0...24,
-                    step: 2
-                )
-                Stepper(
-                    "Text Horizontal Padding: \(store.settings.aidoku.textHorizontalPadding)",
-                    value: $store.settings.aidoku.textHorizontalPadding,
-                    in: 8...48,
-                    step: 4
-                )
-                Picker("Text Theme", selection: $store.settings.aidoku.textTheme) {
-                    ForEach(ReaderTextThemeOption.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                Picker("Appearance", selection: $store.settings.aidoku.textThemeAppearance) {
-                    ForEach(TextThemeAppearanceOption.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
             }
         }
         .navigationTitle("Reader")
         .settingsForm()
         .onChange(of: store.settings) { store.save() }
+        .onChange(of: store.settings.aidoku.pagedPageLayout) { _, layout in
+            let doublePage = layout != .single
+            if store.settings.doublePage != doublePage {
+                store.settings.doublePage = doublePage
+            }
+        }
         .alert("Auto Webtoon Mode", isPresented: $showsAutoWebtoonInfo) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -558,13 +275,6 @@ private struct UpscalingModelsView: View {
 struct DictionarySettingsView: View {
     @Environment(AppStore.self) private var store
 
-    private var restrictedLanguagesBinding: Binding<[String]> {
-        Binding(
-            get: { store.settings.aidoku.restrictedOCRLanguages },
-            set: { store.settings.aidoku.restrictedOCRLanguages = $0; store.save() }
-        )
-    }
-
     var body: some View {
         @Bindable var store = store
         Form {
@@ -584,77 +294,9 @@ struct DictionarySettingsView: View {
                         Text("\(store.dictionary.vocabulary.count)")
                     }
                 }
-                Picker("Lookup Gesture", selection: $store.settings.aidoku.lookupGesture) {
-                    ForEach(DictionaryLookupGesture.allCases) { gesture in
-                        Text(gesture.title).tag(gesture)
-                    }
-                }
-                Picker("Update Interval", selection: $store.settings.aidoku.dictionaryUpdateInterval) {
-                    ForEach(DictionaryUpdateInterval.allCases) { interval in
-                        Text(interval.title).tag(interval)
-                    }
-                }
-                .disabled(!store.settings.aidoku.dictionaryEnabled)
-            }
-
-            Section {
-                Toggle("Text Overlay Mode (Experimental)", isOn: $store.settings.aidoku.textOverlayMode)
-                Stepper(
-                    "Overlay Padding: \(Int(store.settings.aidoku.overlayPadding))",
-                    value: $store.settings.aidoku.overlayPadding,
-                    in: 0...10,
-                    step: 1
-                )
-                Stepper(
-                    "Overlay Text Scale: \(String(format: "%.2f", store.settings.aidoku.overlayTextScaleMultiplier))",
-                    value: $store.settings.aidoku.overlayTextScaleMultiplier,
-                    in: 0.5...1.25,
-                    step: 0.05
-                )
             } footer: {
-                Text("Text overlay mode draws the recognized text over the page.")
+                Text("Look up text on a page with the text-viewfinder button in the reader.")
             }
-            .disabled(!store.settings.aidoku.dictionaryEnabled)
-
-            Section {
-                Toggle("Restrict OCR Languages", isOn: $store.settings.aidoku.restrictOCRLanguages)
-                NavigationLink {
-                    LanguageMultiSelectView(
-                        title: "OCR Languages",
-                        selection: restrictedLanguagesBinding
-                    )
-                } label: {
-                    LabeledContent("OCR Languages") {
-                        Text("\(store.settings.aidoku.restrictedOCRLanguages.count)")
-                    }
-                }
-                .disabled(!store.settings.aidoku.restrictOCRLanguages)
-            } footer: {
-                Text("Only the languages chosen are recognized when restricting OCR languages is on.")
-            }
-            .disabled(!store.settings.aidoku.dictionaryEnabled)
-
-            Section("Dictionary Popup") {
-                Picker("Display Mode", selection: $store.settings.aidoku.dictionaryDisplayMode) {
-                    ForEach(DictionaryDisplayModeOption.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                Stepper(
-                    "Popup Width: \(Int(store.settings.aidoku.popupWidth))",
-                    value: $store.settings.aidoku.popupWidth,
-                    in: 220...500,
-                    step: 10
-                )
-                .disabled(store.settings.aidoku.dictionaryDisplayMode == .fullWidth)
-                Stepper(
-                    "Popup Height: \(Int(store.settings.aidoku.popupHeight))",
-                    value: $store.settings.aidoku.popupHeight,
-                    in: 160...350,
-                    step: 10
-                )
-            }
-            .disabled(!store.settings.aidoku.dictionaryEnabled)
         }
         .navigationTitle("Dictionaries")
         .settingsForm()
@@ -686,45 +328,6 @@ private struct VocabularyView: View {
             }
         }
         .navigationTitle("Vocabulary")
-        .settingsForm()
-    }
-}
-
-private struct LanguageMultiSelectView: View {
-    let title: String
-    @Binding var selection: [String]
-
-    private var languages: [(code: String, name: String)] {
-        Locale.isoLanguageCodes.compactMap { code in
-            guard let name = Locale.current.localizedString(forLanguageCode: code) else { return nil }
-            return (code, name)
-        }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    var body: some View {
-        List {
-            ForEach(languages, id: \.code) { language in
-                Button {
-                    if selection.contains(language.code) {
-                        selection.removeAll { $0 == language.code }
-                    } else {
-                        selection.append(language.code)
-                    }
-                } label: {
-                    HStack {
-                        Text(language.name)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if selection.contains(language.code) {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.tint)
-                        }
-                    }
-                }
-            }
-        }
-        .navigationTitle(title)
         .settingsForm()
     }
 }
@@ -785,7 +388,10 @@ struct TrackingSettingsView: View {
             do {
                 try await store.trackers.signIn(to: service)
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = UserFacingError.message(
+                    for: error,
+                    fallback: "Couldn't sign in. Check your connection and try again."
+                )
             }
             working = nil
         }
@@ -856,10 +462,6 @@ struct AdvancedSettingsView: View {
         @Bindable var store = store
         Form {
             Section("Logging") {
-                TextField("Log Server", text: $store.settings.aidoku.logServer)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
                 ShareLink(item: logsText) {
                     Label("Export Logs", systemImage: "square.and.arrow.up")
                 }
@@ -982,24 +584,6 @@ struct AboutSettingsView: View {
     }
 }
 
-struct SourceListsSettingsView: View {
-    var body: some View {
-        Form {
-            Section {
-                NavigationLink {
-                    ExtensionsView()
-                } label: {
-                    Label("Manage Source Lists", systemImage: "globe")
-                }
-            } footer: {
-                Text("Source lists are extension repositories: their index URLs list the extensions that can be installed from Browse.")
-            }
-        }
-        .navigationTitle("Source Lists")
-        .settingsForm()
-    }
-}
-
 struct DownloadSettingsView: View {
     @Environment(AppStore.self) private var store
 
@@ -1007,11 +591,8 @@ struct DownloadSettingsView: View {
         @Bindable var store = store
         Form {
             Section {
-                Toggle("Only Download on Wi-Fi", isOn: $store.settings.aidoku.downloadOnlyOnWifi)
                 Toggle("Delete Download After Reading", isOn: $store.settings.aidoku.deleteDownloadAfterReading)
-                Toggle("Compress Downloads", isOn: $store.settings.aidoku.compressDownloads)
                 Toggle("Parallel Downloads", isOn: $store.settings.parallelDownloads)
-                Toggle("Background Downloading", isOn: $store.settings.aidoku.backgroundDownloading)
             } header: {
                 Text("Downloads")
             } footer: {

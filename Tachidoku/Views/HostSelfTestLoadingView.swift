@@ -14,7 +14,7 @@ struct HostSelfTestLoadingView: View {
     var body: some View {
         VStack(spacing: Space.section) {
             Image(systemName: "cpu")
-                .font(.system(size: 40, weight: .semibold))
+                .font(.largeTitle.weight(.semibold))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 88, height: 88)
                 .background(

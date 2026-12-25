@@ -43,13 +43,13 @@ struct GeneralSettingsView: View {
                     LabeledContent {
                         Text(store.settings.defaultTab.title)
                     } label: {
-                        Label("Default tab", systemImage: "rectangle.stack")
+                        Label("Default Tab", systemImage: "rectangle.stack")
                     }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.primary)
             } footer: {
-                Text("Customize Tabs chooses which tabs appear and their order. Default tab picks the tab the app opens on.")
+                Text("Choose which tabs appear, their order, and the tab the app opens on.")
             }
         }
         .navigationTitle("General")
@@ -66,8 +66,8 @@ struct GeneralSettingsView: View {
                 },
                 onCancel: { showsDefaultTabChooser = false }
             )
-            .presentationDetents([.height(CGFloat(110 + defaultOptions.count * 52))])
-            .presentationDragIndicator(.hidden)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
             .presentationBackground(.regularMaterial)
         }
@@ -83,7 +83,7 @@ private struct DefaultTabChooser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("Default tab")
+            Text("Default Tab")
                 .font(.headline)
                 .padding(.top, 22)
                 .padding(.bottom, 8)
@@ -98,15 +98,20 @@ private struct DefaultTabChooser: View {
                                 Image(systemName: option == selection ? "largecircle.fill.circle" : "circle")
                                     .font(.title3)
                                     .foregroundStyle(option == selection ? Color.accentColor : Color.secondary)
+                                    .accessibilityHidden(true)
                                 Text(option.title)
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, 24)
                             .padding(.vertical, 12)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(option.title)
+                        .accessibilityValue(option == selection ? "Selected" : "")
+                        .accessibilityAddTraits(option == selection ? [.isSelected] : [])
                     }
                 }
             }
@@ -117,8 +122,9 @@ private struct DefaultTabChooser: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .font(.body.weight(.semibold))
-                    .padding(.trailing, 24)
-                    .padding(.bottom, 16)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 8)
             }
         }
     }
@@ -137,6 +143,9 @@ struct CustomizeTabsView: View {
         AppTab.allCases.filter { !enabledTabs.contains($0) }
     }
 
+    private var canAddTab: Bool { enabledTabs.count < AppTab.maxTabs }
+    private var canRemoveTab: Bool { enabledTabs.count > 1 }
+
     var body: some View {
         @Bindable var store = store
         List {
@@ -145,6 +154,8 @@ struct CustomizeTabsView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+            } footer: {
+                Text("Drag to reorder. The tab bar holds up to \(AppTab.maxTabs) tabs, and at least one stays on.")
             }
 
             Section {
@@ -167,13 +178,19 @@ struct CustomizeTabsView: View {
                 .padding(.vertical, 4)
 
                 ForEach(enabledTabs) { tab in
-                    tabRow(tab, enabled: true)
+                    tabRow(tab, enabled: true, isDisabled: !canRemoveTab)
                 }
                 .onMove(perform: moveTabs)
 
                 ForEach(disabledTabs) { tab in
-                    tabRow(tab, enabled: false)
+                    tabRow(tab, enabled: false, isDisabled: !canAddTab)
                         .moveDisabled(true)
+                }
+            } footer: {
+                if !canAddTab {
+                    Text("Turn one tab off to add another.")
+                } else if !canRemoveTab {
+                    Text("At least one tab stays in the bar.")
                 }
             }
         }
@@ -189,7 +206,7 @@ struct CustomizeTabsView: View {
         .onChange(of: store.settings) { store.save() }
     }
 
-    private func tabRow(_ tab: AppTab, enabled: Bool) -> some View {
+    private func tabRow(_ tab: AppTab, enabled: Bool, isDisabled: Bool) -> some View {
         Button {
             toggle(tab, enabled: enabled)
         } label: {
@@ -197,13 +214,19 @@ struct CustomizeTabsView: View {
                 Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
                     .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
                 Text(tab.title)
                     .foregroundStyle(.primary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
+            .opacity(isDisabled ? 0.45 : 1)
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(enabled ? "Shown" : "Hidden")
+        .accessibilityAddTraits(enabled ? [.isSelected] : [])
     }
 
     private func toggle(_ tab: AppTab, enabled: Bool) {
@@ -212,6 +235,7 @@ struct CustomizeTabsView: View {
             guard tabs.count > 1 else { return }
             tabs.removeAll { $0 == tab }
         } else {
+            guard tabs.count < AppTab.maxTabs else { return }
             tabs.append(tab)
         }
         store.settings.tabs = AppTab.normalized(tabs)
@@ -242,12 +266,12 @@ private struct TabBarPreview: View {
             ForEach(tabs) { tab in
                 VStack(spacing: 4) {
                     Image(systemName: tab.systemImage)
-                        .font(.system(size: 21, weight: .regular))
+                        .font(.title3)
                     if showsLabels {
                         Text(tab.title)
                             .font(.caption2)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.9)
                     }
                 }
                 .frame(maxWidth: .infinity)

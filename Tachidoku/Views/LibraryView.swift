@@ -17,6 +17,8 @@ struct LibraryView: View {
     @State private var reading: ReadingRequest?
     @State private var selectedCategory: String?
     @State private var showsCategories = false
+    @State private var showsBrowse = false
+    @State private var removalRequest: RemovalRequest?
     /// Titles picked in selection mode, by manga id.
     @State private var selection: Set<String> = []
     @State private var isSelecting = false
@@ -164,6 +166,9 @@ struct LibraryView: View {
                     updates
                 }
             }
+            .sheet(isPresented: $showsBrowse) {
+                BrowseView(showsCloseButton: true)
+            }
             .navigationTitle(isSelecting ? "\(selection.count) selected" : (section == .updates && !showsSectionPicker ? "Updates" : "Library"))
             .searchable(text: $query, prompt: section == .updates && !showsSectionPicker ? "Search updates" : "Search library")
             .toolbar {
@@ -196,7 +201,7 @@ struct LibraryView: View {
                         Spacer()
 
                         Button(role: .destructive) {
-                            removeSelection()
+                            removalRequest = .selection(selection)
                         } label: {
                             Label("Remove", systemImage: "trash")
                         }
@@ -303,6 +308,24 @@ struct LibraryView: View {
             )) { box in
                 CategoryPickerView(mangas: selectedMangas(ids: box.ids))
             }
+            .confirmationDialog(
+                removalRequest?.title ?? "Remove from library?",
+                isPresented: Binding(
+                    get: { removalRequest != nil },
+                    set: { newValue in if !newValue { removalRequest = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: removalRequest
+            ) { request in
+                Button("Remove", role: .destructive) {
+                    confirmRemoval(request)
+                }
+                Button("Cancel", role: .cancel) {
+                    removalRequest = nil
+                }
+            } message: { request in
+                Text(request.message)
+            }
         }
     }
 
@@ -314,12 +337,18 @@ struct LibraryView: View {
         store.library.map(\.manga).filter { ids.contains($0.id) }
     }
 
-    private func removeSelection() {
-        for manga in selectedMangas {
+    private func confirmRemoval(_ request: RemovalRequest) {
+        switch request {
+        case .single(let manga):
             store.removeFromLibrary(manga)
+        case .selection(let ids):
+            for manga in selectedMangas(ids: ids) {
+                store.removeFromLibrary(manga)
+            }
+            selection = []
+            isSelecting = false
         }
-        selection = []
-        isSelecting = false
+        removalRequest = nil
     }
 
     private var allVisibleSelected: Bool {
@@ -342,30 +371,21 @@ struct LibraryView: View {
     private var librarySort: Binding<LibrarySort> {
         Binding(
             get: { store.settings.librarySort },
-            set: { value in
-                store.settings.librarySort = value
-                store.save()
-            }
+            set: { value in store.settings.librarySort = value }
         )
     }
 
     private var libraryFilter: Binding<LibraryFilter> {
         Binding(
             get: { store.settings.libraryFilter },
-            set: { value in
-                store.settings.libraryFilter = value
-                store.save()
-            }
+            set: { value in store.settings.libraryFilter = value }
         )
     }
 
     private var libraryDisplay: Binding<LibraryDisplayMode> {
         Binding(
             get: { store.settings.libraryDisplay },
-            set: { value in
-                store.settings.libraryDisplay = value
-                store.save()
-            }
+            set: { value in store.settings.libraryDisplay = value }
         )
     }
 
@@ -502,7 +522,7 @@ struct LibraryView: View {
             store.setPinned(!isPinned, for: entry.manga)
         }
         Button("Remove from library", systemImage: "trash", role: .destructive) {
-            store.removeFromLibrary(entry.manga)
+            removalRequest = .single(entry.manga)
         }
     }
 
@@ -526,22 +546,31 @@ struct LibraryView: View {
             }
         } actions: {
             let hasSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if store.settings.libraryFilter == .all {
-                if hasSearch {
-                    Button("Clear search") { query = "" }
-                        .buttonStyle(.borderedProminent)
-                }
-            } else {
+            let hasCategory = selectedCategory != nil
+            let hasFilter = store.settings.libraryFilter != .all
+
+            if hasSearch {
+                Button("Clear search") { query = "" }
+                    .buttonStyle(.borderedProminent)
+            } else if hasCategory {
+                Button("Show all categories") { selectedCategory = nil }
+                    .buttonStyle(.borderedProminent)
+            } else if hasFilter {
                 Button("Show all titles") {
                     store.settings.libraryFilter = .all
-                    store.save()
                 }
                 .buttonStyle(.borderedProminent)
+            }
 
-                if hasSearch {
-                    Button("Clear search") { query = "" }
-                        .buttonStyle(.bordered)
+            if hasSearch && hasCategory {
+                Button("Show all categories") { selectedCategory = nil }
+                    .buttonStyle(.bordered)
+            }
+            if hasFilter && (hasSearch || hasCategory) {
+                Button("Show all titles") {
+                    store.settings.libraryFilter = .all
                 }
+                .buttonStyle(.bordered)
             }
         }
     }
@@ -553,8 +582,11 @@ struct LibraryView: View {
             Text("Add titles from Browse.")
         } actions: {
             Button("Browse sources") {
-                let tabs = AppTab.normalized(store.settings.tabs)
-                store.selectedTab = tabs.contains(.browse) ? .browse : (tabs.first ?? .library)
+                if AppTab.normalized(store.settings.tabs).contains(.browse) {
+                    store.selectedTab = .browse
+                } else {
+                    showsBrowse = true
+                }
             }
             .buttonStyle(.borderedProminent)
         }
@@ -689,6 +721,33 @@ private struct SelectionBox: Identifiable {
     var id: String { ids.sorted().joined(separator: "|") }
 }
 
+/// Titles waiting for confirmation before leaving the library.
+private enum RemovalRequest: Identifiable {
+    case single(Manga)
+    case selection(Set<String>)
+
+    var id: String {
+        switch self {
+        case .single(let manga): return "single|\(manga.id)"
+        case .selection(let ids): return "selection|\(ids.sorted().joined(separator: "|"))"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .single: return "Remove from library?"
+        case .selection(let ids): return ids.count == 1 ? "Remove 1 title from library?" : "Remove \(ids.count) titles from library?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .single: return "Reading progress and new chapter alerts for this title will be cleared."
+        case .selection: return "Reading progress and new chapter alerts for these titles will be cleared."
+        }
+    }
+}
+
 /// A chapter to open in the reader, with the title it belongs to.
 private struct ReadingRequest: Identifiable {
     let manga: Manga
@@ -783,7 +842,7 @@ private struct LibraryListCell: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.9)
             }
 
             Spacer(minLength: Space.tight)

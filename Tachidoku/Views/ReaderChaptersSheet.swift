@@ -129,7 +129,7 @@ struct ReaderChaptersSheet: View {
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.9)
                     .foregroundStyle(isRead ? Color.accentColor : Color.secondary)
             }
             .frame(width: 30, height: 30)

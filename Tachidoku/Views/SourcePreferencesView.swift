@@ -113,6 +113,7 @@ struct SourcePreferencesView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .accessibilityLabel(preference.title)
 
         case "multiSelect":
             ForEach(Array(preference.options.enumerated()), id: \.offset) { _, option in
@@ -136,12 +137,16 @@ struct SourcePreferencesView: View {
                         if preference.values.contains(option.value) {
                             Image(systemName: "checkmark")
                                 .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
                         }
                     }
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .frame(minHeight: 36)
+                .accessibilityLabel(option.label)
+                .accessibilityValue(preference.values.contains(option.value) ? "Selected" : "")
+                .accessibilityAddTraits(preference.values.contains(option.value) ? [.isSelected] : [])
             }
 
         case "switch", "checkbox":
@@ -199,7 +204,10 @@ struct SourcePreferencesView: View {
             preferences = loaded
             syncTextDrafts(loaded)
         } catch {
-            loadError = error.localizedDescription
+            loadError = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't load this source's settings. Try again."
+            )
         }
         isLoading = false
     }
@@ -228,7 +236,10 @@ struct SourcePreferencesView: View {
                 // A setting can change a source's address or what it provides: read them again.
                 await store.refreshHost()
             } catch {
-                saveError = error.localizedDescription
+                saveError = UserFacingError.message(
+                    for: error,
+                    fallback: "Couldn't save these settings. Try again."
+                )
             }
         }
     }

@@ -50,34 +50,48 @@ struct MoreView: View {
                     } label: {
                         Label("Tracking", systemImage: "clock.arrow.2.circlepath")
                     }
+                } header: {
+                    Text("Reading")
+                }
+
+                Section {
                     NavigationLink {
-                        AdvancedSettingsView()
+                        ExtensionsView()
                     } label: {
-                        Label("Advanced", systemImage: "gearshape.2")
+                        Label("Extensions", systemImage: "puzzlepiece.extension")
+                    }
+                    NavigationLink {
+                        RuntimeHomeView()
+                    } label: {
+                        Label("Extension Runtime", systemImage: "cpu")
+                    }
+                    NavigationLink {
+                        ServersView()
+                    } label: {
+                        LabeledContent {
+                            Text("\(store.settings.servers.count)")
+                        } label: {
+                            Label("Media Servers", systemImage: "server.rack")
+                        }
+                    }
+                } header: {
+                    Text("Sources")
+                } footer: {
+                    if store.scriptErrors.isEmpty {
+                        Text("Install extensions from a repository, import a Mihon/Tachiyomi or Aniyomi package, or add a JavaScript source from Files. Added sources appear in Browse.")
+                    } else {
+                        Text(store.scriptErrors.joined(separator: "\n"))
                     }
                 }
 
                 Section {
                     NavigationLink {
-                        AboutSettingsView()
-                    } label: {
-                        Label("About", systemImage: "info.circle")
-                    }
-                    NavigationLink {
-                        StatisticsView()
-                    } label: {
-                        Label("Insights", systemImage: "chart.bar.xaxis")
-                    }
-                    NavigationLink {
-                        SourceListsSettingsView()
-                    } label: {
-                        Label("Source Lists", systemImage: "globe")
-                    }
-                    NavigationLink {
                         BackupView()
                     } label: {
                         LabeledContent {
-                            Text(store.lastBackup == nil ? "Never" : "Done")
+                            Text(store.lastBackup.map {
+                                $0.formatted(date: .abbreviated, time: .shortened)
+                            } ?? "Never")
                         } label: {
                             Label("Backups", systemImage: "archivebox")
                         }
@@ -91,40 +105,28 @@ struct MoreView: View {
                             Label("Downloads", systemImage: "arrow.down.circle")
                         }
                     }
+                    NavigationLink {
+                        AdvancedSettingsView()
+                    } label: {
+                        Label("Advanced", systemImage: "gearshape.2")
+                    }
+                } header: {
+                    Text("Data")
                 }
 
                 Section {
                     NavigationLink {
-                        ExtensionsView()
+                        AboutSettingsView()
                     } label: {
-                        Label("Extensions", systemImage: "puzzlepiece.extension")
+                        Label("About", systemImage: "info.circle")
                     }
                     NavigationLink {
-                        RuntimeHomeView()
+                        StatisticsView()
                     } label: {
-                        LabeledContent {
-                            Text(ExtensionRuntime.shared.isBundled ? "Interpreter + JVM" : "Interpreter")
-                        } label: {
-                            Label("Extension Runtime", systemImage: "cpu")
-                        }
-                    }
-                    NavigationLink {
-                        ServersView()
-                    } label: {
-                        LabeledContent {
-                            Text("\(store.settings.servers.count)")
-                        } label: {
-                            Label("Media Servers", systemImage: "server.rack")
-                        }
+                        Label("Statistics", systemImage: "chart.bar.xaxis")
                     }
                 } header: {
-                    Text("Extensions")
-                } footer: {
-                    if store.scriptErrors.isEmpty {
-                        Text("Add extensions from a repository or import a Mihon/Tachiyomi or Aniyomi package. JavaScript script sources also run on the device; add one from Files with the + button on Browse.")
-                    } else {
-                        Text(store.scriptErrors.joined(separator: "\n"))
-                    }
+                    Text("App")
                 }
             }
             .navigationTitle("Settings")

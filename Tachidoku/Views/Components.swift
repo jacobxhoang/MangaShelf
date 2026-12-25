@@ -156,7 +156,7 @@ struct DownloadBadge: View {
                 .accessibilityLabel("Downloaded")
         case .failed(_):
             Image(systemName: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
+                .foregroundStyle(.red)
                 .accessibilityLabel("Download failed")
         }
     }

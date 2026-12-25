@@ -83,6 +83,8 @@ struct TagChip: View {
         if let action {
             Button(action: action) { label }
                 .buttonStyle(PressedButtonStyle())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel("Search \(title)")
         } else {
             label
@@ -91,8 +93,8 @@ struct TagChip: View {
 
     private var label: some View {
         Text(title)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.tint)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.primary)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(Color.accentColor.opacity(0.12), in: Capsule())

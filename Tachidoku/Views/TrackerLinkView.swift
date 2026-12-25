@@ -21,6 +21,29 @@ struct TrackerLinkView: View {
     @State private var isWorking = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var pendingLinkAction: LinkAction?
+
+    private enum LinkAction: String, Identifiable {
+        case unlink, signOut
+
+        var id: String { rawValue }
+
+        func title(service: TrackerService) -> String {
+            switch self {
+            case .unlink: return "Unlink this title?"
+            case .signOut: return "Sign out of \(service.title)?"
+            }
+        }
+
+        func message(service: TrackerService) -> String {
+            switch self {
+            case .unlink:
+                return "Progress for this title stops syncing to \(service.title). You can link it again later."
+            case .signOut:
+                return "You sign out of \(service.title) on this device. Linked titles stop syncing until you sign in again."
+            }
+        }
+    }
 
     private var media: TrackerMedia { store.trackerMedia(for: manga) }
 
@@ -60,7 +83,33 @@ struct TrackerLinkView: View {
                 Text(errorMessage ?? "")
             }
         }
+        .confirmationDialog(
+            pendingLinkAction?.title(service: service) ?? "",
+            isPresented: Binding(
+                get: { pendingLinkAction != nil },
+                set: { newValue in if !newValue { pendingLinkAction = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingLinkAction
+        ) { action in
+            Button(action == .unlink ? "Unlink" : "Sign Out", role: .destructive) {
+                perform(action)
+            }
+            Button("Cancel", role: .cancel) { pendingLinkAction = nil }
+        } message: { action in
+            Text(action.message(service: service))
+        }
         .onDisappear { searchTask?.cancel() }
+    }
+
+    private func perform(_ action: LinkAction) {
+        pendingLinkAction = nil
+        switch action {
+        case .unlink:
+            store.unlinkTracker(for: manga, service: service)
+        case .signOut:
+            store.signOutTracker(service)
+        }
     }
 
     // MARK: - Sign in
@@ -121,7 +170,7 @@ struct TrackerLinkView: View {
 
             Section {
                 Button(role: .destructive) {
-                    store.signOutTracker(service)
+                    pendingLinkAction = .signOut
                 } label: {
                     Label("Sign out of \(service.title)", systemImage: "rectangle.portrait.and.arrow.right")
                 }
@@ -177,7 +226,7 @@ struct TrackerLinkView: View {
                 .disabled(isWorking)
 
                 Button(role: .destructive) {
-                    store.unlinkTracker(for: manga, service: service)
+                    pendingLinkAction = .unlink
                 } label: {
                     Label("Unlink this title", systemImage: "xmark.circle")
                 }
@@ -186,7 +235,7 @@ struct TrackerLinkView: View {
 
             Section {
                 Button(role: .destructive) {
-                    store.signOutTracker(service)
+                    pendingLinkAction = .signOut
                 } label: {
                     Label("Sign out of \(service.title)", systemImage: "rectangle.portrait.and.arrow.right")
                 }
@@ -242,7 +291,7 @@ struct TrackerLinkView: View {
             if case TrackerError.cancelled = error { return }
             results = []
             hasSearched = true
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "Couldn't reach the tracker. Check your connection and try again.")
         }
     }
 
@@ -255,7 +304,7 @@ struct TrackerLinkView: View {
         } catch TrackerError.cancelled {
             return
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "Couldn't reach the tracker. Check your connection and try again.")
         }
     }
 
@@ -266,7 +315,7 @@ struct TrackerLinkView: View {
             try await store.linkTracker(manga: manga, service: service, result: result)
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "Couldn't reach the tracker. Check your connection and try again.")
         }
     }
 
@@ -277,7 +326,7 @@ struct TrackerLinkView: View {
             try await store.refreshTrackerLink(for: manga, service: service)
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(for: error, fallback: "Couldn't reach the tracker. Check your connection and try again.")
         }
     }
 }

@@ -50,7 +50,7 @@ final class AnimePlayback {
         }
         timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             let status = player.timeControlStatus
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isPlaying = status == .playing
                 self.isWaiting = status == .waitingToPlayAtSpecifiedRate
@@ -100,7 +100,7 @@ final class AnimePlayback {
         statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let status = item.status
             let message = item.error?.localizedDescription
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self, self.generation == token else { return }
                 switch status {
                 case .readyToPlay:
@@ -109,7 +109,10 @@ final class AnimePlayback {
                         self.player.play()
                     }
                 case .failed:
-                    self.error = message ?? "This video could not be played."
+                    self.error = UserFacingError.sanitize(
+                        message ?? "",
+                        fallback: "This video could not be played. Try another server."
+                    )
                 default:
                     break
                 }
@@ -182,6 +185,7 @@ struct AnimePlayerView: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var playback = AnimePlayback()
     @State private var hosters: [VideoHoster] = []
@@ -261,6 +265,11 @@ struct AnimePlayerView: View {
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { toggleControls() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Video player")
+                    .accessibilityHint("Shows or hides playback controls")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { toggleControls() }
             }
 
             if let message = playback.error {
@@ -316,8 +325,8 @@ struct AnimePlayerView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: controlsVisible)
-        .animation(.easeInOut(duration: 0.2), value: activeSkipRange != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: controlsVisible)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: activeSkipRange != nil)
         .statusBarHidden(true)
         .preferredColorScheme(.dark)
         .task(id: activeEpisode.id) { await loadHosters() }
@@ -337,7 +346,7 @@ struct AnimePlayerView: View {
         .onChange(of: playback.didEnd) { _, ended in
             if ended {
                 hideTask?.cancel()
-                withAnimation { controlsVisible = true }
+                withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
             }
         }
         .onChange(of: playback.isPlaying) { _, playing in
@@ -345,13 +354,13 @@ struct AnimePlayerView: View {
                 scheduleHide()
             } else {
                 hideTask?.cancel()
-                withAnimation { controlsVisible = true }
+                withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
             }
         }
         .onChange(of: playback.isWaiting) { _, waiting in
             if waiting {
                 hideTask?.cancel()
-                withAnimation { controlsVisible = true }
+                withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
             }
         }
         .alert(
@@ -370,12 +379,29 @@ struct AnimePlayerView: View {
     // MARK: - Controls
 
     private var topBar: some View {
-        ZStack {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.title3.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Close player")
+
+            Spacer(minLength: 8)
+
             VStack(spacing: 2) {
                 Text(activeEpisode.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.9)
                     .shadow(color: .black.opacity(0.45), radius: 3)
                 Text(manga.title)
                     .font(.caption)
@@ -383,27 +409,12 @@ struct AnimePlayerView: View {
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.45), radius: 3)
             }
-            .padding(.horizontal, 104)
+            .frame(maxWidth: .infinity)
 
-            HStack(spacing: 10) {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.title3.weight(.medium))
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .foregroundStyle(.primary)
-                .accessibilityLabel("Close player")
+            Spacer(minLength: 8)
 
-                Spacer(minLength: 0)
-
-                if !hosters.isEmpty {
-                    streamMenu
-                }
+            if !hosters.isEmpty {
+                streamMenu
             }
         }
         .padding(.horizontal, 16)
@@ -554,12 +565,12 @@ struct AnimePlayerView: View {
 
                 HStack {
                     Text(Self.timeText(isScrubbing ? scrubTime : playback.currentTime))
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                     Spacer()
                     Text(Self.timeText(playback.duration))
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
@@ -641,7 +652,7 @@ struct AnimePlayerView: View {
                 }
                 if hosters.count > 1 {
                     Button("Choose server") {
-                        withAnimation { controlsVisible = true }
+                        withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
                     }
                     .buttonStyle(.bordered)
                     .tint(.white)
@@ -689,7 +700,10 @@ struct AnimePlayerView: View {
                 errorMessage = found.compactMap(\.error).first ?? "No streams were found for this episode."
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't load this episode's streams. Check your connection and try again."
+            )
         }
         isLoading = false
     }
@@ -726,7 +740,10 @@ struct AnimePlayerView: View {
                 select(resolved)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't load this episode's streams. Check your connection and try again."
+            )
         }
     }
 
@@ -744,7 +761,7 @@ struct AnimePlayerView: View {
         selectedSubtitle = nil
         subtitleCues = []
         errorMessage = nil
-        withAnimation { controlsVisible = true }
+        withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
         playback.load(video)
     }
 
@@ -779,7 +796,7 @@ struct AnimePlayerView: View {
     private func playNext(_ next: Chapter) {
         currentEpisode = next
         didMarkWatched = false
-        withAnimation { controlsVisible = true }
+        withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
     }
 
     private var episodeEndedCard: some View {
@@ -845,7 +862,7 @@ struct AnimePlayerView: View {
         if controlsVisible {
             withAnimation { controlsVisible = false }
         } else {
-            withAnimation { controlsVisible = true }
+            withAnimation(reduceMotion ? nil : .default) { controlsVisible = true }
             scheduleHide()
         }
     }
