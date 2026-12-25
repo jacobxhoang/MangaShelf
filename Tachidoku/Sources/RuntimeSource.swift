@@ -721,21 +721,117 @@ final class RuntimeSource: MangaSource {
                 on: source,
                 arguments: [.object(chapterHandle), .object(0)]
             )
-            let base = (try? vm.call(
-                method: "getBaseUrl",
-                descriptor: "()Ljava/lang/String;",
-                on: source
-            )).flatMap { outcome -> String? in
-                if case .object(let handle) = outcome.value { return vm.string(at: handle) }
-                return nil
-            }
             return Self.pages(
                 from: outcome,
                 vm: vm,
-                source: source,
                 chapterID: chapter.id,
-                baseURL: base
+                packageName: self.packageName,
+                packageURL: self.packageURL,
+                sourceClass: self.sourceClass,
+                sourceIndex: self.sourceIndex
             )
+        }
+    }
+
+    /// Fetches a page image through the extension's own client on the interpreter: its
+    /// interceptors, headers, cookies, Cloudflare clearance and any lazy image address.
+    static func fetchImageData(
+        packageURL: URL,
+        sourceClass: String,
+        sourceIndex: Int,
+        index: Int,
+        pageURL: String,
+        imageURL: String?
+    ) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            let loaded = try loadedPackage(at: packageURL)
+            let key = packageURL.path + "#" + sourceClass + "#\(sourceIndex)"
+            let session = try acquire(
+                key: key,
+                url: packageURL,
+                className: sourceClass,
+                sourceIndex: sourceIndex,
+                package: loaded.package,
+                size: loaded.size,
+                modified: loaded.modified
+            )
+            defer { session.lock.unlock() }
+            let vm = session.vm
+            let source = session.source
+            vm.startCall()
+
+            let page = vm.allocateForeign(
+                "eu.kanade.tachiyomi.source.model.Page",
+                NativePage(
+                    index: Int32(index),
+                    url: vm.stringHandle(pageURL),
+                    imageUrl: imageURL.flatMap { $0.isEmpty ? nil : vm.stringHandle($0) } ?? 0
+                )
+            )
+            guard let pagePayload = vm.payload(at: page, as: NativePage.self) else {
+                throw InterpreterError.malformed("The page could not be made.")
+            }
+            var address = vm.string(at: pagePayload.imageUrl) ?? ""
+            if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let getImageUrl = "(Leu/kanade/tachiyomi/source/model/Page;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+                if vm.responds(to: "getImageUrl", descriptor: getImageUrl, on: source),
+                   let outcome = try? vm.call(
+                       method: "getImageUrl",
+                       descriptor: getImageUrl,
+                       on: source,
+                       arguments: [.object(page), .object(0)]
+                   ),
+                   case .object(let resolved) = outcome.value,
+                   let text = vm.string(at: resolved),
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    pagePayload.imageUrl = resolved
+                    address = text
+                }
+            }
+
+            var request: UInt32 = 0
+            let imageRequest = "(Leu/kanade/tachiyomi/source/model/Page;)Lokhttp3/Request;"
+            if vm.responds(to: "imageRequest", descriptor: imageRequest, on: source),
+               let outcome = try? vm.call(
+                   method: "imageRequest",
+                   descriptor: imageRequest,
+                   on: source,
+                   arguments: [.object(page)]
+               ),
+               case .object(let handle) = outcome.value, handle != 0 {
+                request = handle
+            }
+            if request == 0 {
+                let target = address.isEmpty ? pageURL : address
+                request = vm.makeExtensionRequest(source: source, url: vm.sourceURL(source, path: target))
+            }
+
+            let response = try vm.executeSourceRequest(source, request: request)
+            defer { vm.closeResponse(response) }
+            guard let payload = vm.payload(at: response, as: NativeResponse.self) else {
+                throw InterpreterError.malformed("The extension's client returned no response.")
+            }
+            guard (200..<300).contains(payload.code), !payload.body.isEmpty else {
+                throw InterpreterError.javaException("HttpException: HTTP \(payload.code)")
+            }
+            return payload.body
+        }.value
+    }
+
+    /// Fetches a cover through the extension's own client, as a browser would: the source's
+    /// headers, cookies and interceptors apply to it too.
+    func fetchCoverData(url: URL) async throws -> Data {
+        try await perform { vm, source in
+            let request = vm.makeExtensionRequest(source: source, url: url.absoluteString)
+            let response = try vm.executeSourceRequest(source, request: request)
+            defer { vm.closeResponse(response) }
+            guard let payload = vm.payload(at: response, as: NativeResponse.self),
+                  (200..<300).contains(payload.code), !payload.body.isEmpty
+            else {
+                let code = vm.payload(at: response, as: NativeResponse.self)?.code ?? 0
+                throw InterpreterError.javaException("HttpException: HTTP \(code)")
+            }
+            return payload.body
         }
     }
 
@@ -1334,95 +1430,34 @@ final class RuntimeSource: MangaSource {
     private static func pages(
         from outcome: VirtualMachine.Outcome,
         vm: VirtualMachine,
-        source: UInt32,
         chapterID: String,
-        baseURL: String?
+        packageName: String,
+        packageURL: URL,
+        sourceClass: String,
+        sourceIndex: Int
     ) -> [PageRef] {
         guard case .object(let handle) = outcome.value,
               let items = vm.elements(of: handle)
         else { return [] }
 
-        var headers: [String: String] = [:]
-        if let native = vm.payload(at: vm.sourceHeaders(source), as: NativeHeaders.self) {
-            headers = Dictionary(native.entries, uniquingKeysWith: { _, latest in latest })
-        }
         return items.enumerated().compactMap { index, item in
             guard let value = vm.payload(at: item, as: NativePage.self) else { return nil }
-            var address = (vm.string(at: value.imageUrl) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackURL = vm.string(at: value.url)
-            let resolvesImage = vm.definesOwnMethod(
-                "getImageUrl",
-                descriptor: "(Leu/kanade/tachiyomi/source/model/Page;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-                on: source
-            ) || vm.definesOwnMethod(
-                "imageUrlRequest",
-                descriptor: "(Leu/kanade/tachiyomi/source/model/Page;)Lokhttp3/Request;",
-                on: source
-            ) || vm.definesOwnMethod(
-                "imageUrlParse",
-                descriptor: "(Lokhttp3/Response;)Ljava/lang/String;",
-                on: source
-            ) || vm.definesOwnMethod(
-                "imageUrlParse",
-                descriptor: "(Lorg/jsoup/nodes/Document;)Ljava/lang/String;",
-                on: source
-            ) || vm.definesOwnMethod(
-                "fetchImageUrl",
-                descriptor: "(Leu/kanade/tachiyomi/source/model/Page;)Lrx/Observable;",
-                on: source
-            )
-            if address.isEmpty, resolvesImage,
-               let resolved = try? vm.call(
-                   method: "getImageUrl",
-                   descriptor: "(Leu/kanade/tachiyomi/source/model/Page;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
-                   on: source,
-                   arguments: [.object(item), .object(0)]
-               ),
-               case .object(let resolvedHandle) = resolved.value,
-               let text = vm.string(at: resolvedHandle),
-               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                address = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                value.imageUrl = resolvedHandle
-            }
-            if address.isEmpty { address = fallbackURL ?? "" }
-            guard let url = pageURL(address, pageURL: fallbackURL, baseURL: baseURL)
-            else { return nil }
+            let pageURL = vm.string(at: value.url) ?? ""
+            let rawImage = vm.string(at: value.imageUrl)
+            let imageURL = rawImage?.trimmingCharacters(in: .whitespacesAndNewlines)
             return PageRef(
                 id: "\(chapterID)|\(index)",
                 index: Int(value.index),
-                kind: headers.isEmpty ? .remote(url) : .remoteAuth(url, headers)
+                kind: .interpreted(
+                    packageName: packageName,
+                    packageURL: packageURL,
+                    sourceClass: sourceClass,
+                    sourceIndex: sourceIndex,
+                    index: Int(value.index),
+                    url: pageURL,
+                    imageUrl: imageURL?.isEmpty == true ? nil : imageURL
+                )
             )
         }
-    }
-
-    /// Where a page is read from. An extension may hand over a path rather than a whole
-    /// address — MangaDex does — and Mihon resolves it against the source's base URL; the page's
-    /// own url is asked first, since a source whose images come from another host (a CDN, an
-    /// at-home server) names that host there.
-    private static func pageURL(_ address: String, pageURL: String?, baseURL: String?) -> URL? {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        if let url = URL(string: trimmed), url.scheme != nil {
-            return url
-        }
-
-        // The first whole address the page's own url carries: an at-home server names itself
-        // before the chapter's address, separated from it.
-        for piece in (pageURL ?? "").components(separatedBy: ",") {
-            let candidate = piece.trimmingCharacters(in: .whitespaces)
-            guard let url = URL(string: candidate), url.scheme != nil, let host = url.host else { continue }
-            if let resolved = URL(string: "\(url.scheme ?? "https")://\(host)\(trimmed)") {
-                return resolved
-            }
-        }
-
-        if let baseURL,
-           let base = URL(string: baseURL),
-           let resolved = URL(string: trimmed, relativeTo: base) {
-            return resolved.absoluteURL
-        }
-
-        return URL(string: trimmed)
     }
 }

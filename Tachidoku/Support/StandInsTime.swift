@@ -1852,6 +1852,14 @@ extension VirtualMachine {
         if let left = payload(at: lhs, as: NativeKClass.self), let right = payload(at: rhs, as: NativeKClass.self) {
             return left.name == right.name
         }
+        if let left = payload(at: lhs, as: NativePair.self), let right = payload(at: rhs, as: NativePair.self) {
+            return sameInstance(left.first, right.first) && sameInstance(left.second, right.second)
+        }
+        if let left = payload(at: lhs, as: NativeTriple.self), let right = payload(at: rhs, as: NativeTriple.self) {
+            return sameInstance(left.first, right.first)
+                && sameInstance(left.second, right.second)
+                && sameInstance(left.third, right.third)
+        }
         return false
     }
 

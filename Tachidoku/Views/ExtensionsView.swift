@@ -47,7 +47,7 @@ struct ExtensionsView: View {
     }
 
     private var suggestedURLs: Set<String> {
-        Set(ExtensionRepositories.aniyomiSuggestions.map(\.urlString))
+        Set(ExtensionRepositories.suggestedRepositories.map(\.urlString))
     }
 
     private var otherRepositories: [ExtensionRepositories.Repository] {
@@ -65,7 +65,7 @@ struct ExtensionsView: View {
     }
 
     @ViewBuilder
-    private func aniyomiRepositoryRow(_ suggestion: SuggestedRepository) -> some View {
+    private func suggestionRow(_ suggestion: SuggestedRepository) -> some View {
         if let repository = existingRepository(for: suggestion) {
             repositoryRow(repository)
                 .contextMenu {
@@ -141,8 +141,18 @@ struct ExtensionsView: View {
             }
 
             Section {
+                ForEach(ExtensionRepositories.suggestedMangaRepositories) { suggestion in
+                    suggestionRow(suggestion)
+                }
+            } header: {
+                Text("Suggested repositories")
+            } footer: {
+                Text("Manga extension repositories for Komikku and Mihon forks. Add one to browse and install its extensions.")
+            }
+
+            Section {
                 ForEach(ExtensionRepositories.aniyomiSuggestions) { suggestion in
-                    aniyomiRepositoryRow(suggestion)
+                    suggestionRow(suggestion)
                 }
             } header: {
                 Text("Aniyomi repositories")

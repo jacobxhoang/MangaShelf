@@ -499,14 +499,86 @@ extension VirtualMachine {
                 let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
                 return .object(vm.stringHandle((path as NSString).deletingLastPathComponent))
             }
-            register("\(owner).exists()Z") { _, _ in .int(0) }
-            register("\(owner).isDirectory()Z") { _, _ in .int(0) }
-            register("\(owner).isFile()Z") { _, _ in .int(0) }
-            register("\(owner).length()J") { _, _ in .long(0) }
-            register("\(owner).mkdirs()Z") { _, _ in .int(1) }
-            register("\(owner).mkdir()Z") { _, _ in .int(1) }
-            register("\(owner).delete()Z") { _, _ in .int(1) }
-            register("\(owner).deleteRecursively()Z") { _, _ in .int(1) }
+            register("\(owner).getParentFile()Ljava/io/File;") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                let parent = (path as NSString).deletingLastPathComponent
+                guard !parent.isEmpty, parent != path else { return .object(0) }
+                return .object(vm.allocateForeign("java.io.File", NativeFile(parent)))
+            }
+            register("\(owner).exists()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                return .int(FileManager.default.fileExists(atPath: path) ? 1 : 0)
+            }
+            register("\(owner).isDirectory()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                var isDirectory: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                return .int(exists && isDirectory.boolValue ? 1 : 0)
+            }
+            register("\(owner).isFile()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                var isDirectory: ObjCBool = false
+                let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                return .int(exists && !isDirectory.boolValue ? 1 : 0)
+            }
+            register("\(owner).length()J") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+                return .long((attributes?[.size] as? NSNumber)?.int64Value ?? 0)
+            }
+            register("\(owner).lastModified()J") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+                let date = attributes?[.modificationDate] as? Date
+                return .long(date.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0)
+            }
+            register("\(owner).mkdirs()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                do {
+                    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+                    return .int(1)
+                } catch {
+                    return .int(0)
+                }
+            }
+            register("\(owner).mkdir()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                do {
+                    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+                    return .int(1)
+                } catch {
+                    return .int(0)
+                }
+            }
+            register("\(owner).delete()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                guard FileManager.default.fileExists(atPath: path) else { return .int(0) }
+                return .int((try? FileManager.default.removeItem(atPath: path)) != nil ? 1 : 0)
+            }
+            register("\(owner).deleteRecursively()Z") { vm, args in
+                let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                guard FileManager.default.fileExists(atPath: path) else { return .int(1) }
+                return .int((try? FileManager.default.removeItem(atPath: path)) != nil ? 1 : 0)
+            }
+            register("\(owner).createTempFile(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;") { vm, args in
+                let prefix = vm.text(args, 0)
+                let suffix = vm.text(args, 1)
+                let directory = vm.payload(at: vm.handle(args, 2), as: NativeFile.self)?.path ?? NSTemporaryDirectory()
+                try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                let name = "\(prefix)\(UUID().uuidString.lowercased())\(suffix)"
+                let path = (directory as NSString).appendingPathComponent(name)
+                FileManager.default.createFile(atPath: path, contents: Data())
+                return .object(vm.allocateForeign("java.io.File", NativeFile(path)))
+            }
+            register("\(owner).renameTo(Ljava/io/File;)Z") { vm, args in
+                let from = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+                let to = vm.payload(at: vm.handle(args, 1), as: NativeFile.self)?.path ?? ""
+                guard !from.isEmpty, !to.isEmpty else { return .int(0) }
+                if FileManager.default.fileExists(atPath: to) {
+                    try? FileManager.default.removeItem(atPath: to)
+                }
+                return .int((try? FileManager.default.moveItem(atPath: from, toPath: to)) != nil ? 1 : 0)
+            }
             register("\(owner).toString()Ljava/lang/String;") { vm, args in
                 .object(vm.stringHandle(vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""))
             }

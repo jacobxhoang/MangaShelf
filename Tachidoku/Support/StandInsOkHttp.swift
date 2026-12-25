@@ -43,13 +43,21 @@ final class NativeRequestBody {
 final class NativeSource {
     var data: Data
     var offset = 0
+    /// A file this sink writes to, when it came from `File.sink()`.
+    var fileURL: URL?
 
-    init(_ data: Data) {
+    init(_ data: Data, fileURL: URL? = nil) {
         self.data = data
+        self.fileURL = fileURL
     }
 
     var remaining: Data {
         offset < data.count ? data.subdata(in: offset..<data.count) : Data()
+    }
+
+    func persist() {
+        guard let fileURL else { return }
+        try? data.write(to: fileURL, options: .atomic)
     }
 }
 
@@ -908,6 +916,17 @@ extension VirtualMachine {
             response.request = vm.handle(args, 1)
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.Response$Builder.removeHeader(Ljava/lang/String;)Lokhttp3/Response$Builder;") { vm, args in
+            let response = try vm.response(args, 0, "Response.Builder.removeHeader")
+            let name = vm.text(args, 1)
+            response.headers.entries.removeAll { $0.0.caseInsensitiveCompare(name) == .orderedSame }
+            return .object(vm.handle(args, 0))
+        }
+        register("okhttp3.Cache.<init>(Ljava/io/File;J)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Cache.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
+        }
         register("okhttp3.Response$Builder.build()Lokhttp3/Response;") { vm, args in
             let response = try vm.response(args, 0, "Response.Builder.build")
             let copy = NativeResponse(
@@ -1750,11 +1769,51 @@ extension VirtualMachine {
             }
             return .object(0)
         }
+        register("okio.Buffer.getByte(J)B") { vm, args in
+            guard let source = vm.payload(at: vm.handle(args, 0), as: NativeSource.self) else { return .int(0) }
+            let index = Int(vm.long(args, 1))
+            guard source.data.indices.contains(index) else { return .int(0) }
+            return .int(Int32(Int8(bitPattern: source.data[index])))
+        }
+        register("okio.BufferedSource.getBuffer()Lokio/Buffer;") { vm, args in
+            let data = vm.payload(at: vm.handle(args, 0), as: NativeSource.self)?.remaining ?? Data()
+            return .object(vm.allocateForeign("okio.Buffer", NativeSource(data)))
+        }
+        register("okio.InflaterSource.<init>(Lokio/Source;Ljava/util/zip/Inflater;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("InflaterSource.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NSNull()
+            return .void
+        }
+        register("okio.Okio.sink$default(Ljava/io/File;ZILjava/lang/Object;)Lokio/Sink;") { vm, args in
+            let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+            return .object(vm.allocateForeign(
+                "okio.Sink",
+                NativeSource(Data(), fileURL: URL(fileURLWithPath: path))
+            ))
+        }
+        register("okio.Okio.sink(Ljava/io/File;Z)Lokio/Sink;") { vm, args in
+            let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+            return .object(vm.allocateForeign(
+                "okio.Sink",
+                NativeSource(Data(), fileURL: URL(fileURLWithPath: path))
+            ))
+        }
         register("okio.Okio.buffer(Lokio/Sink;)Lokio/BufferedSink;") { vm, args in
-            .object(vm.allocateForeign("okio.Buffer", NativeSource(Data())))
+            if let source = vm.payload(at: vm.handle(args, 0), as: NativeSource.self) {
+                return .object(vm.allocateForeign("okio.Buffer", source))
+            }
+            return .object(vm.allocateForeign("okio.Buffer", NativeSource(Data())))
         }
         register("okio.Okio.source(Ljava/io/File;)Lokio/Source;") { vm, args in
-            .object(vm.allocateForeign("okio.Source", NativeSource(Data())))
+            let path = vm.payload(at: vm.handle(args, 0), as: NativeFile.self)?.path ?? ""
+            let data = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
+            return .object(vm.allocateForeign("okio.Source", NativeSource(data)))
+        }
+        register("com.squareup.zstd.okio.OkioZstd.zstdCompress(Lokio/Sink;)Lokio/Sink;") { vm, args in
+            .object(vm.handle(args, 0))
+        }
+        register("com.squareup.zstd.okio.OkioZstd.zstdDecompress(Lokio/Source;)Lokio/Source;") { vm, args in
+            .object(vm.handle(args, 0))
         }
         register("okio.Okio.source(Ljava/io/InputStream;)Lokio/Source;") { vm, args in
             if let source = vm.payload(at: vm.handle(args, 0), as: NativeSource.self) {

@@ -34,6 +34,9 @@ final class NativeIterator {
 
 final class NativeMap {
     var entries: [String: UInt32] = [:]
+    /// The key object each entry was put with, when it was not a plain string:
+    /// a map keyed by Int hands the boxed Int back from keySet and entrySet.
+    var keyHandles: [String: UInt32] = [:]
 }
 
 final class NativeSequence {
@@ -551,6 +554,7 @@ extension VirtualMachine {
         installKotlinExtraStandIns()
         installAndroidSurfaceStandIns()
         installExtensionAPIs()
+        installJavaExtraStandIns()
     }
 
     func handle(_ arguments: [UInt32], _ index: Int) -> UInt32 {
@@ -2437,6 +2441,23 @@ extension VirtualMachine {
         register("kotlin.Triple.component3()Ljava/lang/Object;") { vm, args in
             .object(vm.payload(at: vm.handle(args, 0), as: NativeTriple.self)?.third ?? 0)
         }
+        register("kotlin.Triple.equals(Ljava/lang/Object;)Z") { vm, args in
+            guard let left = vm.payload(at: vm.handle(args, 0), as: NativeTriple.self),
+                  let right = vm.payload(at: vm.handle(args, 1), as: NativeTriple.self) else {
+                return .int(0)
+            }
+            let same = vm.sameInstance(left.first, right.first)
+                && vm.sameInstance(left.second, right.second)
+                && vm.sameInstance(left.third, right.third)
+            return .int(same ? 1 : 0)
+        }
+        register("kotlin.Triple.hashCode()I") { vm, args in
+            guard let triple = vm.payload(at: vm.handle(args, 0), as: NativeTriple.self) else {
+                throw InterpreterError.malformed("Triple.hashCode")
+            }
+            let first = 31 &* vm.valueHash(triple.first) &+ vm.valueHash(triple.second)
+            return .int(31 &* first &+ vm.valueHash(triple.third))
+        }
         register("java.security.MessageDigest.getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;") { vm, args in
             .object(vm.allocateForeign("java.security.MessageDigest", NativeDigest(vm.text(args, 0))))
         }
@@ -4222,6 +4243,19 @@ extension VirtualMachine {
             vm.foreign[vm.handle(args, 0)] = NativePair(vm.handle(args, 1), vm.handle(args, 2))
             return .void
         }
+        register("kotlin.Pair.equals(Ljava/lang/Object;)Z") { vm, args in
+            guard let left = vm.payload(at: vm.handle(args, 0), as: NativePair.self),
+                  let right = vm.payload(at: vm.handle(args, 1), as: NativePair.self) else {
+                return .int(0)
+            }
+            return .int(vm.sameInstance(left.first, right.first) && vm.sameInstance(left.second, right.second) ? 1 : 0)
+        }
+        register("kotlin.Pair.hashCode()I") { vm, args in
+            guard let pair = vm.payload(at: vm.handle(args, 0), as: NativePair.self) else {
+                throw InterpreterError.malformed("Pair.hashCode")
+            }
+            return .int(31 &* vm.valueHash(pair.first) &+ vm.valueHash(pair.second))
+        }
         for method in ["getFirst", "component1"] {
             register("kotlin.Pair.\(method)()Ljava/lang/Object;") { vm, args in
                 guard let pair = vm.payload(at: vm.handle(args, 0), as: NativePair.self) else {
@@ -5079,6 +5113,32 @@ extension VirtualMachine {
 
     func message(of handle: UInt32) -> String? {
         payload(at: handle, as: NativeThrowable.self)?.message
+    }
+
+    /// The hash of a value Kotlin compares by content and keeps in sets and maps.
+    func valueHash(_ handle: UInt32) -> Int32 {
+        if handle == 0 { return 0 }
+        if let text = string(at: handle) {
+            var hash: Int32 = 0
+            for unit in text.utf16 {
+                hash = 31 &* hash &+ Int32(bitPattern: UInt32(unit))
+            }
+            return hash
+        }
+        if let box = payload(at: handle, as: NativeBox.self) {
+            return Int32(bitPattern: UInt32(truncatingIfNeeded: box.bits))
+        }
+        if let pair = payload(at: handle, as: NativePair.self) {
+            return 31 &* valueHash(pair.first) &+ valueHash(pair.second)
+        }
+        if let triple = payload(at: handle, as: NativeTriple.self) {
+            let first = 31 &* valueHash(triple.first) &+ valueHash(triple.second)
+            return 31 &* first &+ valueHash(triple.third)
+        }
+        if let duration = payload(at: handle, as: NativeDuration.self) {
+            return Int32(truncatingIfNeeded: duration.nanoseconds)
+        }
+        return Int32(bitPattern: handle)
     }
 
     /// Orders two of the values Kotlin compares: a number, a duration, a string.

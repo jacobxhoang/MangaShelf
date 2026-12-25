@@ -773,6 +773,8 @@ struct AnimeExtensionTests {
         #expect(entry.apkURL?.absoluteString == "https://example.com/repo/apk/aniyomi-en.animepahe-v16.61.apk")
         #expect(ExtensionRepositories.aniyomiSuggestions.count == 5)
         #expect(ExtensionRepositories.aniyomiSuggestions.contains { $0.urlString.contains("yuzono") })
+        #expect(ExtensionRepositories.suggestedMangaRepositories.contains { $0.urlString.contains("cursed-manga-repo") })
+        #expect(ExtensionRepositories.suggestedRepositories.count == ExtensionRepositories.suggestedMangaRepositories.count + ExtensionRepositories.aniyomiSuggestions.count)
     }
 
     @Test func readsHostersAndStreamsFromTheHost() throws {

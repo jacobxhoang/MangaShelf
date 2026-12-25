@@ -462,6 +462,17 @@ final class DownloadStore {
                 imageUrl: imageUrl
             )
 
+        case .interpreted(let packageName, let packageURL, let sourceClass, let sourceIndex, let index, let url, let imageUrl):
+            _ = packageName
+            return try await RuntimeSource.fetchImageData(
+                packageURL: packageURL,
+                sourceClass: sourceClass,
+                sourceIndex: sourceIndex,
+                index: index,
+                pageURL: url,
+                imageURL: imageUrl
+            )
+
         case .generated:
             let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
             guard let data = image.pngData() else { throw DownloadError.unreadable }

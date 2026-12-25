@@ -81,7 +81,7 @@ final class ExtensionRepositories {
                 return name
             }
             if isBuiltIn { return "Keiyoushi" }
-            if let suggested = ExtensionRepositories.aniyomiSuggestions.first(where: { $0.urlString == urlString }) {
+            if let suggested = ExtensionRepositories.suggestedRepositories.first(where: { $0.urlString == urlString }) {
                 return suggested.name
             }
             guard let url = URL(string: urlString) else { return urlString }
@@ -98,6 +98,16 @@ final class ExtensionRepositories {
     /// The repository the app carries: its catalogue is embedded, so it is
     /// there on the first launch without being added.
     static let defaultAddress = "https://github.com/keiyoushi/extensions/raw/repo/index.pb"
+
+    /// Manga extension repositories offered by name with their index addresses: adding one
+    /// takes a tap, and its extensions appear alongside the built-in catalogue's.
+    static let suggestedMangaRepositories: [SuggestedRepository] = [
+        SuggestedRepository(
+            name: "Cursed Yūzōnō",
+            urlString: "https://raw.githubusercontent.com/yuzono/cursed-manga-repo/repo/index.json",
+            note: "Manga extensions for Komikku and Mihon forks"
+        ),
+    ]
 
     /// Aniyomi extension repositories from the EverythingMoe Aniyomi repo guide, offered by name
     /// with their index addresses: adding one takes a tap, and its anime extensions appear
@@ -129,6 +139,11 @@ final class ExtensionRepositories {
             note: "Portuguese and Turkish anime extensions"
         ),
     ]
+
+    /// Every suggested repository, manga and anime, in the order their sections list them.
+    static var suggestedRepositories: [SuggestedRepository] {
+        suggestedMangaRepositories + aniyomiSuggestions
+    }
 
     private(set) var repositories: [Repository] = []
     private(set) var entries: [String: [RepositoryExtension]] = [:]

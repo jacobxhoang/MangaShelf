@@ -1301,6 +1301,15 @@ extension VirtualMachine {
                 let element = try vm.jsonHandle(fromText: text)
                 return try vm.decodeSerializable(vm.handle(args, 1), element: element)
             }
+            register("\(owner).encodeToBufferedSink(Lkotlinx/serialization/json/Json;Lkotlinx/serialization/SerializationStrategy;Ljava/lang/Object;Lokio/BufferedSink;)V") { vm, args in
+                let element = try vm.encodeSerializable(vm.handle(args, 1), value: vm.handle(args, 2))
+                let text = vm.jsonText(from: element)
+                if let sink = vm.payload(at: vm.handle(args, 3), as: NativeSource.self) {
+                    sink.data = Data(text.utf8)
+                    sink.persist()
+                }
+                return .void
+            }
         }
     }
 }
@@ -1967,6 +1976,9 @@ extension VirtualMachine {
             .object(vm.allocateForeign(mapType, NativeSerializerBox(first: vm.handle(args, 0), second: vm.handle(args, 1))))
         }
         register("\(builtins).NullableSerializer(Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;") { vm, args in
+            .object(vm.allocateForeign(nullable, NativeSerializerBox(first: vm.handle(args, 0))))
+        }
+        register("\(builtins).getNullable(Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;") { vm, args in
             .object(vm.allocateForeign(nullable, NativeSerializerBox(first: vm.handle(args, 0))))
         }
         for lookupOwner in [

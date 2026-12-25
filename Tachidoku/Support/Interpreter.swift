@@ -526,6 +526,9 @@ final class VirtualMachine {
                 queue.append(contentsOf: library)
             }
         }
+        if !seen.contains("java.lang.Object") {
+            result.append("java.lang.Object")
+        }
         return result
     }
 
@@ -1088,6 +1091,10 @@ final class VirtualMachine {
         "java.lang.CharSequence": [],
         "java.lang.Comparable": [],
         "java.lang.Cloneable": [],
+        "java.lang.reflect.AccessibleObject": [],
+        "java.lang.reflect.Field": ["java.lang.reflect.AccessibleObject"],
+        "java.lang.reflect.Method": ["java.lang.reflect.AccessibleObject"],
+        "java.lang.reflect.Constructor": ["java.lang.reflect.AccessibleObject"],
         "java.lang.Iterable": [],
         "java.io.Serializable": [],
         "java.io.Closeable": [],

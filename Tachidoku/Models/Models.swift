@@ -289,6 +289,17 @@ struct PageRef: Identifiable, Hashable {
         /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls;
         /// `packageName` lets the host load only that extension's classes when it is asked for.
         case hosted(sourceID: String, packageName: String, index: Int, url: String, imageUrl: String?)
+        /// A page fetched through the extension's own client on the app's interpreter: its
+        /// interceptors, headers, cookies and any unscrambling of the image address.
+        case interpreted(
+            packageName: String,
+            packageURL: URL,
+            sourceClass: String,
+            sourceIndex: Int,
+            index: Int,
+            url: String,
+            imageUrl: String?
+        )
     }
 
     let id: String

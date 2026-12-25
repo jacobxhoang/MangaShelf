@@ -688,8 +688,8 @@ enum CssSelector {
 
 extension VirtualMachine {
     func installJsoupStandIns() {        register("org.jsoup.Jsoup.parse(Ljava/io/InputStream;Ljava/lang/String;Ljava/lang/String;)Lorg/jsoup/nodes/Document;") { vm, args in
-            let data = vm.payload(at: vm.handle(args, 0), as: Data.self) ?? Data()
-            let text = String(decoding: data, as: UTF8.self)
+            let source = vm.stream(args, 0, "Jsoup.parse")
+            let text = String(decoding: source.remaining, as: UTF8.self)
             let base = vm.string(at: vm.handle(args, 2)) ?? ""
             return .object(vm.documentHandle(HtmlParser.parse(text), baseUri: base))
         }
@@ -1077,6 +1077,26 @@ extension VirtualMachine {
             let texts = list.items.compactMap { vm.payload(at: $0, as: HtmlNode.self)?.text }
             return .object(vm.listHandle(texts.map { vm.stringHandle($0) }))
         }
+        register("\(elements).hasText()Z") { vm, args in
+            let list = try vm.list(args, 0, "Elements.hasText")
+            let hasText = list.items.contains { item in
+                guard let node = vm.payload(at: item, as: HtmlNode.self) else { return false }
+                return !node.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return .int(hasText ? 1 : 0)
+        }
+        register("\(elements).addClass(Ljava/lang/String;)Lorg/jsoup/select/Elements;") { vm, args in
+            let list = try vm.list(args, 0, "Elements.addClass")
+            let added = vm.text(args, 1)
+            for item in list.items {
+                guard let node = vm.payload(at: item, as: HtmlNode.self) else { continue }
+                var classes = (node.attribute("class") ?? "").split(separator: " ").map(String.init)
+                if !classes.contains(added) { classes.append(added) }
+                node.attributes.removeAll { $0.0.caseInsensitiveCompare("class") == .orderedSame }
+                node.attributes.append(("class", classes.joined(separator: " ")))
+            }
+            return .object(vm.handle(args, 0))
+        }
         register("\(elements).attr(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
             let list = try vm.list(args, 0, "Elements.attr")
             let name = vm.text(args, 1)
@@ -1129,6 +1149,13 @@ extension VirtualMachine {
                 }
             }
             return .object(vm.handle(args, 0))
+        }
+        register("org.jsoup.nodes.Element.appendElement(Ljava/lang/String;)Lorg/jsoup/nodes/Element;") { vm, args in
+            let node = try vm.node(args, 0, "Element.appendElement")
+            let child = HtmlNode(tag: vm.text(args, 1))
+            child.parent = node
+            node.children.append(child)
+            return .object(vm.allocateForeign("org.jsoup.nodes.Element", child))
         }
         for owner in ["org.jsoup.nodes.TextNode", "org.jsoup.nodes.Element", "org.jsoup.nodes.Node"] {
             register("\(owner).nextElementSibling()Lorg/jsoup/nodes/Element;") { vm, args in

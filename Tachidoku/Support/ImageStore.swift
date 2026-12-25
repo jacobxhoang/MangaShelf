@@ -90,6 +90,13 @@ final class ImageStore: @unchecked Sendable {
         return nil
     }
 
+    /// The interpreter-side source behind a source, when it has one.
+    private static func interpreterSource(for source: MangaSource?) -> RuntimeSource? {
+        if let runtime = source as? RuntimeSource { return runtime }
+        if let combined = source as? FallbackSource { return combined.primary as? RuntimeSource }
+        return nil
+    }
+
     // MARK: - Covers
 
     func coverImage(for manga: Manga, source: MangaSource?) async -> UIImage {
@@ -104,6 +111,9 @@ final class ImageStore: @unchecked Sendable {
             loaded = await remoteImage(remote, maxWidth: Self.coverWidth, headers: headers)
             // A site that refuses direct covers (hotlink checks, cookies, Cloudflare) is asked
             // through the extension's own client, as Mihon does.
+            if loaded == nil, let runtime = Self.interpreterSource(for: source) {
+                loaded = await interpretedCoverImage(runtime: runtime, url: remote)
+            }
             if loaded == nil, let runtime = Self.hostRuntimeSource(for: source) {
                 loaded = await hostedCoverImage(
                     sourceID: runtime.sourceID,
@@ -255,6 +265,37 @@ final class ImageStore: @unchecked Sendable {
                 ),
                 options: options
             )
+
+        case .interpreted(let packageName, let packageURL, let sourceClass, let sourceIndex, let index, let url, let imageUrl):
+            let key = pageKey("interpreted|\(packageName)|\(sourceClass)|\(sourceIndex)|\(index)|\(url)|\(imageUrl ?? "")")
+            if let cached = cache.object(forKey: key) {
+                return cached
+            }
+
+            if let image = await interpretedPageImage(
+                packageURL: packageURL,
+                sourceClass: sourceClass,
+                sourceIndex: sourceIndex,
+                index: index,
+                url: url,
+                imageUrl: imageUrl,
+                key: key as String,
+                maxWidth: options.decodeWidth
+            ) {
+                let result = processPage(image, options: options)
+                store(result, forKey: key)
+                return result
+            }
+
+            return processPage(
+                PageArt.make(
+                    seed: page.index,
+                    pageIndex: page.index,
+                    title: manga.title,
+                    chapterName: chapter.name
+                ),
+                options: options
+            )
         }
     }
 
@@ -272,6 +313,8 @@ final class ImageStore: @unchecked Sendable {
             return cache.object(forKey: pageKey("remote|\(url.absoluteString)"))
         case .hosted(let sourceID, _, let index, let url, let imageUrl):
             return cache.object(forKey: pageKey("hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")"))
+        case .interpreted(let packageName, _, let sourceClass, let sourceIndex, let index, let url, let imageUrl):
+            return cache.object(forKey: pageKey("interpreted|\(packageName)|\(sourceClass)|\(sourceIndex)|\(index)|\(url)|\(imageUrl ?? "")"))
         }
     }
 
@@ -403,6 +446,63 @@ final class ImageStore: @unchecked Sendable {
                     return nil
                 }
 
+                guard let image = self.prepared(data, maxWidth: maxWidth) else { return nil }
+                try? data.write(to: file, options: .atomic)
+                self.noteWrite()
+                return image
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    /// A cover the interpreter's extension client downloads: its interceptors, headers and
+    /// cookies apply, as they do to a page.
+    private func interpretedCoverImage(runtime: RuntimeSource, url: URL) async -> UIImage? {
+        let key = "interpcover|\(runtime.id)|\(url.absoluteString)"
+        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
+        return await image(for: key) { [self] in
+            if let image = self.prepared(contentsOf: file, maxWidth: Self.coverWidth) {
+                return image
+            }
+            do {
+                let data = try await runtime.fetchCoverData(url: url)
+                guard let image = self.prepared(data, maxWidth: Self.coverWidth) else { return nil }
+                try? data.write(to: file, options: .atomic)
+                self.noteWrite()
+                return image
+            } catch {
+                return nil
+            }
+        }
+    }
+
+    /// A page the extension downloads through its own client on the interpreter: interceptors,
+    /// headers, cookies and any lazy image address all happen there.
+    private func interpretedPageImage(
+        packageURL: URL,
+        sourceClass: String,
+        sourceIndex: Int,
+        index: Int,
+        url: String,
+        imageUrl: String?,
+        key: String,
+        maxWidth: CGFloat
+    ) async -> UIImage? {
+        let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
+        return await image(for: key) { [self] in
+            if let image = self.prepared(contentsOf: file, maxWidth: maxWidth) {
+                return image
+            }
+            do {
+                let data = try await RuntimeSource.fetchImageData(
+                    packageURL: packageURL,
+                    sourceClass: sourceClass,
+                    sourceIndex: sourceIndex,
+                    index: index,
+                    pageURL: url,
+                    imageURL: imageUrl
+                )
                 guard let image = self.prepared(data, maxWidth: maxWidth) else { return nil }
                 try? data.write(to: file, options: .atomic)
                 self.noteWrite()
