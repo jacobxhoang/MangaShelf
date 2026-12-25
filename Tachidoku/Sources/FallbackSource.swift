@@ -28,39 +28,52 @@ final class FallbackSource: MangaSource {
     var supportsLatest: Bool { primary.supportsLatest || fallback.supportsLatest }
 
     func popular() async throws -> [Manga] {
-        normalized(try await first(
-            { try await primary.popular() },
-            { try await fallback.popular() }
-        ))
+        try await popular(page: 1).mangas
+    }
+
+    func popular(page: Int) async throws -> SourceListing {
+        let listing = try await firstPage(
+            { try await primary.popular(page: page) },
+            { try await fallback.popular(page: page) }
+        )
+        return SourceListing(mangas: normalized(listing.mangas), hasNextPage: listing.hasNextPage)
     }
 
     /// The interpreter has no latest list of its own, so the host's extension answers it when
     /// the extension has one; without one, the source's popular list stands in.
     func latest() async throws -> [Manga] {
+        try await latest(page: 1).mangas
+    }
+
+    func latest(page: Int) async throws -> SourceListing {
+        let listing: SourceListing
         if primary.supportsLatest {
-            return normalized(try await first(
-                { try await primary.latest() },
-                { try await fallback.latest() }
-            ))
+            listing = try await firstPage(
+                { try await primary.latest(page: page) },
+                { try await fallback.latest(page: page) }
+            )
+        } else if fallback.supportsLatest {
+            listing = try await fallback.latest(page: page)
+        } else {
+            listing = try await primary.latest(page: page)
         }
-        if fallback.supportsLatest {
-            return normalized(try await fallback.latest())
-        }
-        return normalized(try await primary.latest())
+        return SourceListing(mangas: normalized(listing.mangas), hasNextPage: listing.hasNextPage)
     }
 
     func search(_ query: String) async throws -> [Manga] {
-        normalized(try await first(
-            { try await primary.search(query) },
-            { try await fallback.search(query) }
-        ))
+        try await search(query, filters: [], page: 1).mangas
     }
 
     func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
-        normalized(try await first(
-            { try await primary.search(query, filters: filters) },
-            { try await fallback.search(query, filters: filters) }
-        ))
+        try await search(query, filters: filters, page: 1).mangas
+    }
+
+    func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> SourceListing {
+        let listing = try await firstPage(
+            { try await primary.search(query, filters: filters, page: page) },
+            { try await fallback.search(query, filters: filters, page: page) }
+        )
+        return SourceListing(mangas: normalized(listing.mangas), hasNextPage: listing.hasNextPage)
     }
 
     func filters() async throws -> [SourceFilter] {
@@ -260,6 +273,27 @@ final class FallbackSource: MangaSource {
         do {
             let found = try await primaryWork()
             if !found.isEmpty { return found }
+        } catch {
+            primaryError = error
+        }
+
+        do {
+            return try await fallbackWork()
+        } catch {
+            throw primaryError ?? error
+        }
+    }
+
+    /// The same for a page of a listing: a page the first way could not fetch, or that found
+    /// nothing, comes from the second.
+    private func firstPage(
+        _ primaryWork: () async throws -> SourceListing,
+        _ fallbackWork: () async throws -> SourceListing
+    ) async throws -> SourceListing {
+        var primaryError: Error?
+        do {
+            let found = try await primaryWork()
+            if !found.mangas.isEmpty { return found }
         } catch {
             primaryError = error
         }

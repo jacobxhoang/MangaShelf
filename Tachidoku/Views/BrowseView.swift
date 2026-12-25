@@ -380,6 +380,12 @@ struct SourceBrowserView: View {
     @State private var filtersTask: Task<[SourceFilter], Never>?
     /// Which of the source's two lists is open: its popular one or its newest.
     @State private var mode: BrowseMode = .popular
+    /// How many pages of the list are loaded, and whether the source has another to ask for.
+    @State private var page = 1
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
+    @State private var loadMoreFailed = false
+    @State private var loadGeneration = 0
 
     private var source: (any MangaSource)? { store.source(id: sourceID) }
 
@@ -573,8 +579,70 @@ struct SourceBrowserView: View {
                         MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
                     }
                     .buttonStyle(PressedButtonStyle())
+                    .onAppear { requestMoreIfNeeded(after: manga) }
                 }
+            } footer: {
+                loadMoreFooter
             }
+        }
+    }
+
+    @ViewBuilder
+    private var loadMoreFooter: some View {
+        if isLoadingMore {
+            ProgressView()
+                .padding(.top, Space.tight)
+        } else if loadMoreFailed {
+            Button("Couldn't load more. Try again") {
+                loadMoreFailed = false
+                Task { await loadMore() }
+            }
+            .font(.footnote)
+            .padding(.top, Space.tight)
+        }
+    }
+
+    private func requestMoreIfNeeded(after manga: Manga) {
+        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        Task { await loadMore() }
+    }
+
+    private func loadMore() async {
+        guard let source, hasMore, !isLoadingMore, !isLoading else { return }
+        let generation = loadGeneration
+        let nextPage = page + 1
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let listingKey = "source|\(sourceID)|\(mode.rawValue)"
+        isLoadingMore = true
+        defer { if generation == loadGeneration { isLoadingMore = false } }
+
+        do {
+            let result: SourceListing
+            if trimmed.isEmpty && !didApplyFilters {
+                result = mode == .latest
+                    ? try await source.latest(page: nextPage)
+                    : try await source.popular(page: nextPage)
+            } else {
+                result = try await source.search(trimmed, filters: filters, page: nextPage)
+            }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let known = Set(mangas.map(\.id))
+            let fresh = result.mangas.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else {
+                hasMore = false
+                return
+            }
+            var updated = mangas
+            updated.append(contentsOf: fresh)
+            mangas = updated
+            page = nextPage
+            hasMore = result.hasNextPage
+            if trimmed.isEmpty && !didApplyFilters {
+                store.storeListing(updated, for: listingKey)
+            }
+        } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            loadMoreFailed = true
         }
     }
 
@@ -623,28 +691,35 @@ struct SourceBrowserView: View {
             mangas = cached
         }
 
+        loadGeneration += 1
+        let generation = loadGeneration
+        hasMore = false
+        isLoadingMore = false
+        loadMoreFailed = false
         isLoading = true
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
 
         do {
             // Filters narrow a search, so with any applied the source is searched even for an
             // empty query instead of showing its popular list.
-            let result: [Manga]
+            let result: SourceListing
             if trimmed.isEmpty && !didApplyFilters {
-                result = mode == .latest ? try await source.latest() : try await source.popular()
-                store.storeListing(result, for: listingKey)
+                result = mode == .latest ? try await source.latest(page: 1) : try await source.popular(page: 1)
+                store.storeListing(result.mangas, for: listingKey)
             } else {
                 if !didLoadFilters {
                     _ = await loadFilters()
                 }
-                result = try await source.search(trimmed, filters: filters)
+                result = try await source.search(trimmed, filters: filters, page: 1)
             }
 
             // A newer search has taken over while this one waited: its answer is the one shown.
-            guard !Task.isCancelled else { return }
-            mangas = result
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            mangas = result.mangas
+            page = 1
+            hasMore = result.hasNextPage && !result.mangas.isEmpty
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
         }
 
@@ -687,6 +762,12 @@ struct SubSourceBrowserView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var mode: BrowseMode = .popular
+    /// How many pages of the extension's list are loaded, and whether it has another.
+    @State private var page = 1
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
+    @State private var loadMoreFailed = false
+    @State private var loadGeneration = 0
 
     private var source: (any MangaSource)? { store.source(id: sourceID) }
 
@@ -799,7 +880,10 @@ struct SubSourceBrowserView: View {
                         MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
                     }
                     .buttonStyle(PressedButtonStyle())
+                    .onAppear { requestMoreIfNeeded(after: manga) }
                 }
+            } footer: {
+                loadMoreFooter
             }
             // A reload keeps the titles on screen and says it is working.
             .overlay(alignment: .top) {
@@ -809,6 +893,65 @@ struct SubSourceBrowserView: View {
                 }
             }
             .refreshable { await reload() }
+        }
+    }
+
+    @ViewBuilder
+    private var loadMoreFooter: some View {
+        if isLoadingMore {
+            ProgressView()
+                .padding(.top, Space.tight)
+        } else if loadMoreFailed {
+            Button("Couldn't load more. Try again") {
+                loadMoreFailed = false
+                Task { await loadMore() }
+            }
+            .font(.footnote)
+            .padding(.top, Space.tight)
+        }
+    }
+
+    private func requestMoreIfNeeded(after manga: Manga) {
+        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        Task { await loadMore() }
+    }
+
+    private func loadMore() async {
+        guard let source, hasMore, !isLoadingMore, !isLoading else { return }
+        let generation = loadGeneration
+        let nextPage = page + 1
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let listingKey = "sub|\(sourceID)|\(subSourceID)|\(mode.rawValue)"
+        isLoadingMore = true
+        defer { if generation == loadGeneration { isLoadingMore = false } }
+
+        do {
+            let result: SourceListing
+            if !trimmed.isEmpty {
+                result = try await source.search(trimmed, in: subSourceID, page: nextPage)
+            } else if mode == .latest, supportsLatest {
+                result = try await source.latest(in: subSourceID, page: nextPage)
+            } else {
+                result = try await source.popular(in: subSourceID, page: nextPage)
+            }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let known = Set(mangas.map(\.id))
+            let fresh = result.mangas.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else {
+                hasMore = false
+                return
+            }
+            var updated = mangas
+            updated.append(contentsOf: fresh)
+            mangas = updated
+            page = nextPage
+            hasMore = result.hasNextPage
+            if trimmed.isEmpty {
+                store.storeListing(updated, for: listingKey)
+            }
+        } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            loadMoreFailed = true
         }
     }
 
@@ -826,25 +969,32 @@ struct SubSourceBrowserView: View {
             mangas = cached
         }
 
+        loadGeneration += 1
+        let generation = loadGeneration
+        hasMore = false
+        isLoadingMore = false
+        loadMoreFailed = false
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
 
         do {
-            let result: [Manga]
+            let result: SourceListing
             if !trimmed.isEmpty {
-                result = try await source.search(trimmed, in: subSourceID)
+                result = try await source.search(trimmed, in: subSourceID, page: 1)
             } else if mode == .latest, supportsLatest {
-                result = try await source.latest(in: subSourceID)
-                store.storeListing(result, for: listingKey)
+                result = try await source.latest(in: subSourceID, page: 1)
+                store.storeListing(result.mangas, for: listingKey)
             } else {
-                result = try await source.popular(in: subSourceID)
-                store.storeListing(result, for: listingKey)
+                result = try await source.popular(in: subSourceID, page: 1)
+                store.storeListing(result.mangas, for: listingKey)
             }
-            guard !Task.isCancelled else { return }
-            mangas = result
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            mangas = result.mangas
+            page = 1
+            hasMore = result.hasNextPage && !result.mangas.isEmpty
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }

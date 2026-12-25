@@ -56,27 +56,35 @@ final class RuntimeSource: MangaSource {
     // MARK: - MangaSource
 
     func popular() async throws -> [Manga] {
+        try await popular(page: 1).mangas
+    }
+
+    func popular(page: Int) async throws -> SourceListing {
         let isAnime = kind == .anime
         return try await perform { vm, source in
             let outcome = try vm.call(
                 method: isAnime ? "getPopularAnime" : "getPopularManga",
                 descriptor: "(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;",
                 on: source,
-                arguments: [.int(1), .object(0)]
+                arguments: [.int(Int32(page)), .object(0)]
             )
-            return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+            return Self.listing(from: outcome, vm: vm, sourceID: self.id)
         }
     }
 
     func latest() async throws -> [Manga] {
+        try await latest(page: 1).mangas
+    }
+
+    func latest(page: Int) async throws -> SourceListing {
         try await perform { vm, source in
             let outcome = try vm.call(
                 method: "getLatestUpdates",
                 descriptor: "(ILkotlin/coroutines/Continuation;)Ljava/lang/Object;",
                 on: source,
-                arguments: [.int(1), .object(0)]
+                arguments: [.int(Int32(page)), .object(0)]
             )
-            return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+            return Self.listing(from: outcome, vm: vm, sourceID: self.id)
         }
     }
 
@@ -85,6 +93,10 @@ final class RuntimeSource: MangaSource {
     }
 
     func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
+        try await search(query, filters: filters, page: 1).mangas
+    }
+
+    func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> SourceListing {
         let isAnime = kind == .anime
         return try await perform { vm, source in
             let filterList = Self.filtersHandle(vm: vm, source: source, kind: isAnime ? .anime : .manga)
@@ -98,7 +110,7 @@ final class RuntimeSource: MangaSource {
                     descriptor: "(ILjava/lang/String;Leu/kanade/tachiyomi/animesource/model/AnimeFilterList;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
                     on: source,
                     arguments: [
-                        .int(1),
+                        .int(Int32(page)),
                         .object(vm.stringHandle(query)),
                         .object(filterList),
                         .object(0),
@@ -110,14 +122,14 @@ final class RuntimeSource: MangaSource {
                     descriptor: "(ILjava/lang/String;Leu/kanade/tachiyomi/source/model/FilterList;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
                     on: source,
                     arguments: [
-                        .int(1),
+                        .int(Int32(page)),
                         .object(vm.stringHandle(query)),
                         .object(filterList),
                         .object(0),
                     ]
                 )
             }
-            return Self.mangas(from: outcome, vm: vm, sourceID: self.id)
+            return Self.listing(from: outcome, vm: vm, sourceID: self.id)
         }
     }
 
@@ -1233,20 +1245,21 @@ final class RuntimeSource: MangaSource {
         return handle
     }
 
-    private static func mangas(
+    private static func listing(
         from outcome: VirtualMachine.Outcome,
         vm: VirtualMachine,
         sourceID: String
-    ) -> [Manga] {
+    ) -> SourceListing {
         guard case .object(let handle) = outcome.value,
               let page = vm.payload(at: handle, as: NativeMangasPage.self),
               let items = vm.elements(of: page.mangas)
-        else { return [] }
+        else { return SourceListing(mangas: [], hasNextPage: false) }
 
-        return items.compactMap { item in
+        let mangas = items.compactMap { item in
             manga(from: item, vm: vm, sourceID: sourceID)
                 ?? anime(from: item, vm: vm, sourceID: sourceID)
         }
+        return SourceListing(mangas: mangas, hasNextPage: page.hasNextPage && !mangas.isEmpty)
     }
 
     private static func animes(from handle: UInt32, vm: VirtualMachine, sourceID: String) -> [Manga] {

@@ -256,18 +256,25 @@ final class YomuRuntimeSource: MangaSource {
     // MARK: - MangaSource
 
     func popular() async throws -> [Manga] {
-        let page: YomuEntriesPage = try await sourceCall("popular", ["page": "1"])
-        return mangas(from: page)
+        try await popular(page: 1).mangas
+    }
+
+    func popular(page: Int) async throws -> SourceListing {
+        let result: YomuEntriesPage = try await sourceCall("popular", ["page": String(page)])
+        return listing(from: result)
     }
 
     func latest() async throws -> [Manga] {
-        let page: YomuEntriesPage = try await sourceCall("latest", ["page": "1"])
-        return mangas(from: page)
+        try await latest(page: 1).mangas
+    }
+
+    func latest(page: Int) async throws -> SourceListing {
+        let result: YomuEntriesPage = try await sourceCall("latest", ["page": String(page)])
+        return listing(from: result)
     }
 
     func search(_ query: String) async throws -> [Manga] {
-        let page: YomuEntriesPage = try await sourceCall("search", ["page": "1", "query": query])
-        return mangas(from: page)
+        try await search(query, filters: [], page: 1).mangas
     }
 
     /// The filters the extension offers, for the filter sheet above the results.
@@ -279,15 +286,18 @@ final class YomuRuntimeSource: MangaSource {
     /// A search with the user's chosen filters, sent back the way Mihon sends them: the whole
     /// list in order, only the values changed.
     func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
-        var params = ["page": "1", "query": query]
-        if !filters.isEmpty {
-            guard let data = try? JSONEncoder().encode(filters),
-                  let text = String(data: data, encoding: .utf8)
-            else { return try await search(query) }
+        try await search(query, filters: filters, page: 1).mangas
+    }
+
+    func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> SourceListing {
+        var params = ["page": String(page), "query": query]
+        if !filters.isEmpty,
+           let data = try? JSONEncoder().encode(filters),
+           let text = String(data: data, encoding: .utf8) {
             params["filters"] = text
         }
-        let page: YomuEntriesPage = try await sourceCall("search", params)
-        return mangas(from: page)
+        let result: YomuEntriesPage = try await sourceCall("search", params)
+        return listing(from: result)
     }
 
     /// The title's own page on the site: the author, artist, tags and description a listing
@@ -476,6 +486,11 @@ final class YomuRuntimeSource: MangaSource {
 
     private func mangas(from page: YomuEntriesPage) -> [Manga] {
         page.entries.compactMap(manga(from:))
+    }
+
+    private func listing(from page: YomuEntriesPage) -> SourceListing {
+        let items = mangas(from: page)
+        return SourceListing(mangas: items, hasNextPage: page.hasNextPage && !items.isEmpty)
     }
 
     /// One entry of a listing or a details call, as the app's title.

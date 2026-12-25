@@ -42,13 +42,19 @@ enum Grid {
 
 /// The cover grid the library and every source share: covers at a steady
 /// size, a tight gap between them, and room under the last row.
-struct MangaGrid<Content: View>: View {
+struct MangaGrid<Content: View, Footer: View>: View {
     let columns: [GridItem]
     let content: () -> Content
+    let footer: () -> Footer
 
-    init(columns: [GridItem] = Grid.columns, @ViewBuilder content: @escaping () -> Content) {
+    init(
+        columns: [GridItem] = Grid.columns,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder footer: @escaping () -> Footer
+    ) {
         self.columns = columns
         self.content = content
+        self.footer = footer
     }
 
     var body: some View {
@@ -59,6 +65,18 @@ struct MangaGrid<Content: View>: View {
             .padding(.horizontal, Grid.inset)
             .padding(.top, Space.tight)
             .padding(.bottom, Space.section)
+
+            if Footer.self != EmptyView.self {
+                footer()
+                    .padding(.horizontal, Grid.inset)
+                    .padding(.bottom, Space.section)
+            }
         }
+    }
+}
+
+extension MangaGrid where Footer == EmptyView {
+    init(columns: [GridItem] = Grid.columns, @ViewBuilder content: @escaping () -> Content) {
+        self.init(columns: columns, content: content, footer: { EmptyView() })
     }
 }

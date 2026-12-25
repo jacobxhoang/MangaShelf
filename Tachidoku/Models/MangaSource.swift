@@ -34,6 +34,12 @@ protocol MangaSource {
     func search(_ query: String) async throws -> [Manga]
     /// A search narrowed by the source's own filters, in the order `filters()` returned them.
     func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga]
+
+    /// One page of a source's lists, with whether the source has more after it: Browse asks
+    /// for the next page as the reader reaches the end instead of stopping at the first.
+    func popular(page: Int) async throws -> SourceListing
+    func latest(page: Int) async throws -> SourceListing
+    func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> SourceListing
     /// The filters the source offers (Mihon's Filter list); empty when it has none.
     func filters() async throws -> [SourceFilter]
     /// A title's full record: author, artist, tags, description, status, cover. Lists carry
@@ -66,6 +72,16 @@ protocol MangaSource {
     /// The newest titles of one of a server's extensions, when it has a latest list.
     func latest(in subSource: String) async throws -> [Manga]
     func search(_ query: String, in subSource: String) async throws -> [Manga]
+    func popular(in subSource: String, page: Int) async throws -> SourceListing
+    func latest(in subSource: String, page: Int) async throws -> SourceListing
+    func search(_ query: String, in subSource: String, page: Int) async throws -> SourceListing
+}
+
+/// One page of a source's listing: the titles it carries and whether the source has a next
+/// page to ask for.
+struct SourceListing {
+    let mangas: [Manga]
+    let hasNextPage: Bool
 }
 
 extension MangaSource {
@@ -105,6 +121,19 @@ extension MangaSource {
     /// A source with no latest list of its own shows its popular one.
     func latest() async throws -> [Manga] { try await popular() }
     var supportsLatest: Bool { false }
+    /// A source that serves its list whole answers the first page with it and has no more.
+    func popular(page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await popular(), hasNextPage: false)
+    }
+    func latest(page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await latest(), hasNextPage: false)
+    }
+    func search(_ query: String, filters: [SourceFilter], page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await search(query, filters: filters), hasNextPage: false)
+    }
     /// A source that has nothing more to say about a title keeps the copy it was given.
     func details(for manga: Manga) async throws -> Manga { manga }
     /// A source without filters searches the way it always does.
@@ -119,6 +148,18 @@ extension MangaSource {
     func popular(in subSource: String) async throws -> [Manga] { [] }
     func latest(in subSource: String) async throws -> [Manga] { try await popular(in: subSource) }
     func search(_ query: String, in subSource: String) async throws -> [Manga] { [] }
+    func popular(in subSource: String, page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await popular(in: subSource), hasNextPage: false)
+    }
+    func latest(in subSource: String, page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await latest(in: subSource), hasNextPage: false)
+    }
+    func search(_ query: String, in subSource: String, page: Int) async throws -> SourceListing {
+        guard page <= 1 else { return SourceListing(mangas: [], hasNextPage: false) }
+        return SourceListing(mangas: try await search(query, in: subSource), hasNextPage: false)
+    }
 }
 
 /// What one title update answered: the details and the chapter, episode or season list it uses.

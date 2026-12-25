@@ -29,11 +29,11 @@ struct SearchTarget: Identifiable {
     let source: any MangaSource
     let subSourceID: String?
 
-    func search(_ query: String) async throws -> [Manga] {
+    func search(_ query: String, page: Int) async throws -> SourceListing {
         if let subSourceID {
-            return try await source.search(query, in: subSourceID)
+            return try await source.search(query, in: subSourceID, page: page)
         }
-        return try await source.search(query)
+        return try await source.search(query, filters: [], page: page)
     }
 }
 
@@ -42,17 +42,32 @@ struct SearchOutcome: Identifiable {
     var id: String { target.id }
 
     let target: SearchTarget
-    let mangas: [Manga]
+    var mangas: [Manga]
+    var hasNextPage: Bool
+    var nextPage: Int
     let error: String?
 }
 
 /// Runs one target's search without touching the screen's state.
 nonisolated enum SourceSearch {
-    static func perform(_ target: SearchTarget, query: String) async -> SearchOutcome {
+    static func perform(_ target: SearchTarget, query: String, page: Int = 1) async -> SearchOutcome {
         do {
-            return SearchOutcome(target: target, mangas: try await target.search(query), error: nil)
+            let listing = try await target.search(query, page: page)
+            return SearchOutcome(
+                target: target,
+                mangas: listing.mangas,
+                hasNextPage: listing.hasNextPage && !listing.mangas.isEmpty,
+                nextPage: page + 1,
+                error: nil
+            )
         } catch {
-            return SearchOutcome(target: target, mangas: [], error: error.localizedDescription)
+            return SearchOutcome(
+                target: target,
+                mangas: [],
+                hasNextPage: false,
+                nextPage: page + 1,
+                error: error.localizedDescription
+            )
         }
     }
 
@@ -119,6 +134,8 @@ struct GlobalSearchView: View {
     @State private var didSearch = false
     @State private var searchTask: Task<Void, Never>?
     @State private var searchGeneration = 0
+    @State private var loadingMore: Set<String> = []
+    @State private var loadMoreErrors: [String: String] = [:]
 
     var body: some View {
         Group {
@@ -231,6 +248,33 @@ struct GlobalSearchView: View {
                             NavigationLink(value: manga) {
                                 SearchResultRow(manga: manga, sourceName: group.target.name)
                             }
+                            .onAppear {
+                                if manga.id == group.mangas.last?.id, group.hasNextPage,
+                                   !loadingMore.contains(group.id) {
+                                    loadMore(group)
+                                }
+                            }
+                        }
+                        if loadingMore.contains(group.id) {
+                            HStack(spacing: Space.snug) {
+                                ProgressView()
+                                Text("Loading more…")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else if let message = loadMoreErrors[group.id] {
+                            Button {
+                                loadMore(group)
+                            } label: {
+                                Text("Couldn't load more: \(message). Try again")
+                                    .font(.footnote)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } else if group.hasNextPage {
+                            Button("Load more") {
+                                loadMore(group)
+                            }
+                            .font(.footnote.weight(.medium))
                         }
                     }
                 } header: {
@@ -246,6 +290,42 @@ struct GlobalSearchView: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    private func loadMore(_ outcome: SearchOutcome) {
+        let id = outcome.id
+        guard !loadingMore.contains(id) else { return }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let target = outcome.target
+        let page = outcome.nextPage
+        let generation = searchGeneration
+        loadingMore.insert(id)
+        loadMoreErrors[id] = nil
+        Task {
+            let result = await SourceSearch.perform(target, query: trimmed, page: page)
+            loadingMore.remove(id)
+            guard generation == searchGeneration,
+                  let index = groups.firstIndex(where: { $0.id == id })
+            else { return }
+            if result.mangas.isEmpty {
+                if let error = result.error {
+                    loadMoreErrors[id] = error
+                } else {
+                    groups[index].hasNextPage = false
+                }
+                return
+            }
+            let known = Set(groups[index].mangas.map(\.id))
+            let fresh = result.mangas.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else {
+                groups[index].hasNextPage = false
+                return
+            }
+            groups[index].mangas.append(contentsOf: fresh)
+            groups[index].nextPage = page + 1
+            groups[index].hasNextPage = result.hasNextPage
+        }
     }
 
     private func allTargets() async -> [SearchTarget] {
@@ -301,6 +381,8 @@ struct GlobalSearchView: View {
         isSearching = true
         finished = 0
         groups = []
+        loadingMore = []
+        loadMoreErrors = [:]
 
         await withTaskGroup(of: (Int, SearchOutcome).self) { group in
             var next = 0
@@ -350,6 +432,11 @@ struct TagSearchView: View {
     @State private var mangas: [Manga] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var page = 1
+    @State private var hasMore = false
+    @State private var isLoadingMore = false
+    @State private var loadMoreFailed = false
+    @State private var loadGeneration = 0
 
     init(sourceID: String, subSourceID: String? = nil, tag: String) {
         self.sourceID = sourceID
@@ -399,9 +486,29 @@ struct TagSearchView: View {
                             NavigationLink(value: manga) {
                                 SearchResultRow(manga: manga, sourceName: source?.name ?? "")
                             }
+                            .onAppear { requestMoreIfNeeded(after: manga) }
                         }
                     } footer: {
                         Text("\(mangas.count) titles tagged “\(tag)”.")
+                    }
+
+                    if isLoadingMore {
+                        Section {
+                            HStack(spacing: Space.snug) {
+                                ProgressView()
+                                Text("Loading more…")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else if loadMoreFailed {
+                        Section {
+                            Button("Couldn't load more. Try again") {
+                                loadMoreFailed = false
+                                Task { await loadMore() }
+                            }
+                            .font(.footnote)
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -430,29 +537,77 @@ struct TagSearchView: View {
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
+            loadGeneration += 1
             mangas = []
             errorMessage = nil
+            hasMore = false
+            isLoadingMore = false
+            loadMoreFailed = false
             isLoading = false
             return
         }
 
+        loadGeneration += 1
+        let generation = loadGeneration
+        hasMore = false
+        isLoadingMore = false
+        loadMoreFailed = false
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
 
         do {
-            let result: [Manga]
-            if let subSourceID {
-                result = try await source.search(trimmed, in: subSourceID)
-            } else {
-                result = try await source.search(trimmed)
-            }
-            guard !Task.isCancelled else { return }
-            mangas = result
+            let result = try await searchPage(trimmed, page: 1)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            mangas = result.mangas
+            page = 1
+            hasMore = result.hasNextPage && !result.mangas.isEmpty
             errorMessage = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func searchPage(_ query: String, page: Int) async throws -> SourceListing {
+        guard let source else { return SourceListing(mangas: [], hasNextPage: false) }
+        if let subSourceID {
+            return try await source.search(query, in: subSourceID, page: page)
+        }
+        return try await source.search(query, filters: [], page: page)
+    }
+
+    private func requestMoreIfNeeded(after manga: Manga) {
+        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        Task { await loadMore() }
+    }
+
+    private func loadMore() async {
+        guard hasMore, !isLoadingMore, !isLoading else { return }
+        let generation = loadGeneration
+        let nextPage = page + 1
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isLoadingMore = true
+        defer { if generation == loadGeneration { isLoadingMore = false } }
+
+        do {
+            let result = try await searchPage(trimmed, page: nextPage)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let known = Set(mangas.map(\.id))
+            let fresh = result.mangas.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else {
+                hasMore = false
+                return
+            }
+            var updated = mangas
+            updated.append(contentsOf: fresh)
+            mangas = updated
+            page = nextPage
+            hasMore = result.hasNextPage
+        } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            loadMoreFailed = true
         }
     }
 }
