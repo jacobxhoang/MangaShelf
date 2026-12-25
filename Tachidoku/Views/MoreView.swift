@@ -98,7 +98,7 @@ struct MoreView: View {
                         RuntimeHomeView()
                     } label: {
                         LabeledContent {
-                            Text(ExtensionRuntime.shared.isBundled ? "Embedded JVM" : "Interpreter")
+                            Text(ExtensionRuntime.shared.isBundled ? "Interpreter + JVM" : "Interpreter")
                         } label: {
                             Label("Extension Runtime", systemImage: "cpu")
                         }

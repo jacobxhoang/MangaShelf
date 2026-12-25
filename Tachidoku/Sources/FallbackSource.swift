@@ -19,25 +19,75 @@ final class FallbackSource: MangaSource {
     }
 
     var id: String { primary.id }
-    var name: String { primary.name }
-    var summary: String { primary.summary }
+    var name: String { primary.name.isEmpty ? fallback.name : primary.name }
+    var summary: String { primary.summary.isEmpty ? fallback.summary : primary.summary }
     var symbol: String { primary.symbol }
-    var language: String { primary.language }
-    var packageName: String { primary.packageName }
+    var language: String { primary.language.isEmpty ? fallback.language : primary.language }
+    var packageName: String { primary.packageName.isEmpty ? fallback.packageName : primary.packageName }
     var kind: SourceKind { primary.kind }
+    var supportsLatest: Bool { primary.supportsLatest || fallback.supportsLatest }
 
     func popular() async throws -> [Manga] {
-        try await first(
+        normalized(try await first(
             { try await primary.popular() },
             { try await fallback.popular() }
-        )
+        ))
+    }
+
+    /// The interpreter has no latest list of its own, so the host's extension answers it when
+    /// the extension has one; without one, the source's popular list stands in.
+    func latest() async throws -> [Manga] {
+        if primary.supportsLatest {
+            return normalized(try await first(
+                { try await primary.latest() },
+                { try await fallback.latest() }
+            ))
+        }
+        if fallback.supportsLatest {
+            return normalized(try await fallback.latest())
+        }
+        return normalized(try await primary.latest())
     }
 
     func search(_ query: String) async throws -> [Manga] {
-        try await first(
+        normalized(try await first(
             { try await primary.search(query) },
             { try await fallback.search(query) }
+        ))
+    }
+
+    func search(_ query: String, filters: [SourceFilter]) async throws -> [Manga] {
+        normalized(try await first(
+            { try await primary.search(query, filters: filters) },
+            { try await fallback.search(query, filters: filters) }
+        ))
+    }
+
+    func filters() async throws -> [SourceFilter] {
+        try await first(
+            { try await primary.filters() },
+            { try await fallback.filters() }
         )
+    }
+
+    func details(for manga: Manga) async throws -> Manga {
+        let fresh: Manga
+        do {
+            fresh = try await primary.details(for: manga)
+        } catch {
+            return try await hostDetails(for: manga)
+        }
+        // The interpreter returned without adding anything: the host may still read the
+        // title's page when the listing left the details out.
+        if fresh == manga, lacksDetails(manga) {
+            return try await hostDetails(for: manga)
+        }
+        return adopting(fresh, sourceID: manga.sourceID)
+    }
+
+    private func hostDetails(for manga: Manga) async throws -> Manga {
+        let host = try await fallback.details(for: manga)
+        return adopting(host, sourceID: manga.sourceID)
     }
 
     func chapters(for manga: Manga) async throws -> [Chapter] {
@@ -55,10 +105,11 @@ final class FallbackSource: MangaSource {
     }
 
     func seasons(for manga: Manga) async throws -> [Manga] {
-        try await first(
+        let list = try await first(
             { try await primary.seasons(for: manga) },
             { try await fallback.seasons(for: manga) }
         )
+        return list.map { adopting($0, sourceID: manga.sourceID) }
     }
 
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] {
@@ -70,14 +121,103 @@ final class FallbackSource: MangaSource {
 
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster {
         do {
-            return try await primary.resolve(hoster: hoster, in: manga)
+            let resolved = try await primary.resolve(hoster: hoster, in: manga)
+            if resolved != hoster || hoster.lazyKey?.isEmpty != true { return resolved }
         } catch {
-            return try await fallback.resolve(hoster: hoster, in: manga)
+            // The host works it out below.
         }
+        return try await fallback.resolve(hoster: hoster, in: manga)
+    }
+
+    /// The interpreter has no combined update: its details and chapter list are asked one
+    /// after another, and whichever half it cannot answer comes from the host's combined call.
+    func titleUpdate(for manga: Manga) async throws -> TitleUpdateResult {
+        var result = TitleUpdateResult()
+        do {
+            result = try await primary.titleUpdate(for: manga)
+        } catch {
+            result.detailsError = error.localizedDescription
+            result.itemsError = error.localizedDescription
+        }
+        result.details = result.details.map { adopting($0, sourceID: manga.sourceID) }
+        result.seasons = result.seasons?.map { adopting($0, sourceID: manga.sourceID) }
+
+        let missingDetails = result.details == nil
+            || (result.details == manga && lacksDetails(manga))
+        let wantsSeasons = (result.details ?? manga).hasSeasons == true
+        let missingList: Bool
+        if wantsSeasons {
+            missingList = result.seasons == nil || result.seasons?.isEmpty == true
+        } else {
+            missingList = result.items == nil || result.items?.isEmpty == true
+        }
+        guard missingDetails || missingList else { return result }
+
+        do {
+            var fresh = try await fallback.titleUpdate(for: manga)
+            fresh.details = fresh.details.map { adopting($0, sourceID: manga.sourceID) }
+            fresh.seasons = fresh.seasons?.map { adopting($0, sourceID: manga.sourceID) }
+
+            if missingDetails {
+                if let details = fresh.details {
+                    result.details = details
+                    result.detailsError = nil
+                } else if result.detailsError == nil {
+                    result.detailsError = fresh.detailsError
+                }
+            }
+            if missingList {
+                if (result.details ?? manga).hasSeasons == true {
+                    if let seasons = fresh.seasons {
+                        result.seasons = seasons
+                        result.seasonsError = nil
+                    } else if result.seasonsError == nil {
+                        result.seasonsError = fresh.seasonsError
+                    }
+                } else if let items = fresh.items {
+                    result.items = items
+                    result.itemsError = nil
+                } else if result.itemsError == nil {
+                    result.itemsError = fresh.itemsError
+                }
+            }
+        } catch {
+            let message = error.localizedDescription
+            if missingDetails, result.detailsError == nil { result.detailsError = message }
+            if missingList {
+                if wantsSeasons {
+                    if result.seasonsError == nil { result.seasonsError = message }
+                } else if result.itemsError == nil {
+                    result.itemsError = message
+                }
+            }
+        }
+        return result
+    }
+
+    /// The extension's preference screen lives on the host: the interpreter does not keep it.
+    func preferences() async throws -> [SourcePreference] {
+        try await first(
+            { try await primary.preferences() },
+            { try await fallback.preferences() }
+        )
+    }
+
+    func setPreference(_ key: String, value: String) async throws -> [SourcePreference] {
+        try await fallback.setPreference(key, value: value)
     }
 
     func coverURL(for manga: Manga) -> URL? {
         primary.coverURL(for: manga) ?? fallback.coverURL(for: manga)
+    }
+
+    func coverHeaders(for url: URL) -> [String: String] {
+        let headers = primary.coverHeaders(for: url)
+        return headers.isEmpty ? fallback.coverHeaders(for: url) : headers
+    }
+
+    func webURL(for manga: Manga) -> URL? {
+        fallback.webURL(for: manga) ?? primary.webURL(for: manga)
     }
 
     /// Runs the first way; if it throws or finds nothing, the second. When
@@ -100,5 +240,38 @@ final class FallbackSource: MangaSource {
         } catch {
             throw primaryError ?? error
         }
+    }
+
+    /// A title the host answered under its own source id, moved to this source's id so the
+    /// app looks this source up for it; a title opened under an older id keeps that id.
+    private func adopting(_ manga: Manga, sourceID: String) -> Manga {
+        guard manga.sourceID != sourceID else { return manga }
+        return Manga(
+            sourceID: sourceID,
+            url: manga.url,
+            title: manga.title,
+            author: manga.author,
+            artist: manga.artist,
+            summary: manga.summary,
+            genres: manga.genres,
+            status: manga.status,
+            coverSeed: manga.coverSeed,
+            thumbnailURL: manga.thumbnailURL,
+            memo: manga.memo,
+            subSourceID: manga.subSourceID,
+            hasSeasons: manga.hasSeasons,
+            seasonNumber: manga.seasonNumber
+        )
+    }
+
+    private func normalized(_ mangas: [Manga]) -> [Manga] {
+        mangas.map { adopting($0, sourceID: id) }
+    }
+
+    private func lacksDetails(_ manga: Manga) -> Bool {
+        manga.summary.isEmpty
+            && manga.author.isEmpty
+            && manga.artist.isEmpty
+            && manga.genres.isEmpty
     }
 }

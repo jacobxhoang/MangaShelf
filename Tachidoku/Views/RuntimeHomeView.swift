@@ -97,7 +97,7 @@ struct RuntimeHomeView: View {
             } header: {
                 Text("Interpreter self-test")
             } footer: {
-                Text("The fallback interpreter runs a small program written in Dalvik bytecode inside the app: arithmetic, a loop, a call between methods, strings, fields, an object and an array. These are its answers.")
+                Text("The app’s interpreter runs a small program written in Dalvik bytecode inside the app: arithmetic, a loop, a call between methods, strings, fields, an object and an array. These are its answers.")
             }
 
             Section {

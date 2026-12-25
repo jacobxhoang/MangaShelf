@@ -82,6 +82,14 @@ final class ImageStore: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: remoteDirectory, withIntermediateDirectories: true)
     }
 
+    /// The host-side source behind a source, when it has one: a host source itself, or the
+    /// host fallback of a combined source that runs on the interpreter first.
+    private static func hostRuntimeSource(for source: MangaSource?) -> YomuRuntimeSource? {
+        if let host = source as? YomuRuntimeSource { return host }
+        if let combined = source as? FallbackSource { return combined.fallback as? YomuRuntimeSource }
+        return nil
+    }
+
     // MARK: - Covers
 
     func coverImage(for manga: Manga, source: MangaSource?) async -> UIImage {
@@ -96,7 +104,7 @@ final class ImageStore: @unchecked Sendable {
             loaded = await remoteImage(remote, maxWidth: Self.coverWidth, headers: headers)
             // A site that refuses direct covers (hotlink checks, cookies, Cloudflare) is asked
             // through the extension's own client, as Mihon does.
-            if loaded == nil, let runtime = source as? YomuRuntimeSource {
+            if loaded == nil, let runtime = Self.hostRuntimeSource(for: source) {
                 loaded = await hostedCoverImage(
                     sourceID: runtime.sourceID,
                     packageName: runtime.packageName,

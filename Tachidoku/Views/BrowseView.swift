@@ -188,6 +188,7 @@ struct BrowseView: View {
                 if !store.sourcePackagesMissingIcon.isEmpty {
                     await store.extensionRepositories.refreshAllIfStale()
                 }
+                await store.installMissingInterpreterCopies()
             }
             .fileImporter(
                 isPresented: $isImportingScript,

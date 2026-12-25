@@ -54,6 +54,12 @@ struct ExtensionsView: View {
         store.extensionRepositories.repositories.filter { !suggestedURLs.contains($0.urlString) }
     }
 
+    /// Packages the app imported directly: ones the host also installed are listed above, once.
+    private var importedOnlyPackages: [InstalledExtension] {
+        let hosted = Set(store.hostInstalled.map(\.packageName))
+        return store.extensionStore.extensions.filter { !hosted.contains($0.packageName) }
+    }
+
     private func existingRepository(for suggestion: SuggestedRepository) -> ExtensionRepositories.Repository? {
         store.extensionRepositories.repositories.first { $0.urlString == suggestion.urlString }
     }
@@ -194,12 +200,12 @@ struct ExtensionsView: View {
                         }
                     }
                 } footer: {
-                    Text("Each extension’s own Kotlin code runs on the Java runtime embedded in the app, with the Android libraries it expects — the way Mihon runs it on Android. Getting an extension from a repository downloads it, checks its signature and converts it for the runtime.")
+                    Text("Manga extensions run on the app’s own interpreter first, with the Java runtime embedded in the app as their fallback; anime extensions run on that runtime. Getting an extension from a repository downloads it, checks its signature and prepares it for both.")
                 }
             }
 
             Section {
-                ForEach(store.extensionStore.extensions) { item in
+                ForEach(importedOnlyPackages) { item in
                     Button {
                         selected = item
                     } label: {
@@ -223,7 +229,9 @@ struct ExtensionsView: View {
             } header: {
                 Text("Imported packages")
             } footer: {
-                Text("The app reads a package’s manifest, icon and declared sources. Its own code runs on the extension runtime inside the app: the embedded Java runtime when this build carries it, and the app’s interpreter otherwise.")
+                Text(ExtensionRuntime.shared.isBundled
+                     ? "The app reads a package’s manifest, icon and declared sources. Its own code runs on the app’s interpreter; extensions installed from a repository also use the embedded Java runtime as a fallback."
+                     : "The app reads a package’s manifest, icon and declared sources. Its own code runs on the interpreter inside the app.")
             }
 
             if !ExtensionRuntime.shared.isBundled {
@@ -247,6 +255,7 @@ struct ExtensionsView: View {
             if store.hostError != nil {
                 await store.refreshHost()
             }
+            await store.installMissingInterpreterCopies()
         }
         .navigationTitle("Extensions")
         .navigationBarTitleDisplayMode(.inline)
@@ -516,9 +525,7 @@ private struct ExtensionDetailView: View {
                     } label: {
                         Label("What the runtime sees", systemImage: "gearshape.2")
                     }
-                    Text(ExtensionRuntime.shared.isBundled
-                         ? "This extension’s own code runs on the Java runtime embedded in the app, with the Android libraries it expects. Its sources appear in Browse."
-                         : "This build has no embedded Java runtime, so the extension’s own code runs in the app’s interpreter, with stand-ins for the OkHttp, jsoup and kotlinx.serialization calls it makes.")
+                    Text("This extension’s own code runs on the app’s interpreter, with stand-ins for the OkHttp, jsoup and kotlinx.serialization calls it makes.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

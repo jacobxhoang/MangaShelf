@@ -323,13 +323,11 @@ struct RepositoryView: View {
 
         // With the extension runtime in the build, the Yomu host installs it: it downloads the
         // package, checks the repository's signature and converts it for the JVM, as Mihon does.
+        // The interpreter's own copy is kept alongside it, and the interpreter runs it first.
         if ExtensionRuntime.shared.isBundled {
             Task {
                 do {
-                    let _: YomuInstalled = try await ExtensionRuntime.shared.call(
-                        "install",
-                        store.hostInstallParams(for: entry, in: repository)
-                    )
+                    try await store.installHostPackage(entry, in: repository)
                 } catch {
                     let message = error.localizedDescription
                     // An index entry can name a package the repository has since moved: read the

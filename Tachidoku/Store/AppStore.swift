@@ -241,9 +241,7 @@ final class AppStore {
             backupsLoaded,
             dictionaryLoaded
         )
-        if !yomu_jvm_is_bundled() {
-            warmRuntimeExtensions()
-        }
+        warmRuntimeExtensions()
         await runScheduledBackupIfNeeded()
     }
 
@@ -251,7 +249,11 @@ final class AppStore {
     /// one of its sources is opened it does not wait for the machine to be made.
     @MainActor
     private func warmRuntimeExtensions() {
-        let sources = runtimeSources.compactMap { $0 as? RuntimeSource }
+        let sources = runtimeSources.compactMap { source -> RuntimeSource? in
+            if let runtime = source as? RuntimeSource { return runtime }
+            if let combined = source as? FallbackSource { return combined.primary as? RuntimeSource }
+            return nil
+        }
         guard !sources.isEmpty else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(1200))
@@ -436,16 +438,24 @@ final class AppStore {
             hostError = nil
             if changed { saveHostCache(HostCache(installed: hostInstalled, sources: sources)) }
             warmHostExtensions(packages)
+            Task { @MainActor [weak self] in
+                await self?.installMissingInterpreterCopies()
+            }
         } catch {
             hostError = error.localizedDescription
         }
     }
 
-    /// Removes an extension the Yomu host installed, with its converted classes.
+    /// Removes an extension the Yomu host installed, with its converted classes and the copy
+    /// the interpreter reads.
     @MainActor
     func removeHostExtension(_ item: YomuInstalled) async {
         guard ExtensionRuntime.shared.isBundled else { return }
         let _: Bool? = try? await ExtensionRuntime.shared.call("uninstall", ["package": item.packageName])
+        hostInstalled.removeAll { $0.packageName == item.packageName }
+        if let local = extensionStore.extensions.first(where: { $0.packageName == item.packageName }) {
+            extensionStore.remove(local)
+        }
         await refreshHost()
     }
 
@@ -499,10 +509,7 @@ final class AppStore {
         guard let (repository, entry) = update(for: item) else { return }
 
         do {
-            let _: YomuInstalled = try await ExtensionRuntime.shared.call(
-                "install",
-                hostInstallParams(for: entry, in: repository)
-            )
+            try await installHostPackage(entry, in: repository)
         } catch {
             // An index entry can name a package the repository has since moved: read the
             // catalogue again and try the address it gives now, once.
@@ -511,12 +518,100 @@ final class AppStore {
             guard let (freshRepository, fresh) = update(for: item),
                   let freshURL = fresh.apkURL, freshURL != entry.apkURL
             else { throw error }
-            let _: YomuInstalled = try await ExtensionRuntime.shared.call(
-                "install",
-                hostInstallParams(for: fresh, in: freshRepository)
-            )
+            try await installHostPackage(fresh, in: freshRepository)
         }
         await refreshHost()
+    }
+
+    /// Installs one repository entry: the host checks and converts it for the embedded JVM,
+    /// and a manga package is also kept for the interpreter, which runs it first. The download
+    /// for the interpreter starts alongside the host's so both share the wait.
+    @MainActor
+    func installHostPackage(
+        _ entry: RepositoryExtension,
+        in repository: ExtensionRepositories.Repository
+    ) async throws {
+        let params = hostInstallParams(for: entry, in: repository)
+        let apkURL = entry.isAnime ? nil : entry.apkURL
+        let download = apkURL.map { url in
+            Task.detached(priority: .utility) {
+                try? await Self.downloadPackage(url)
+            }
+        }
+        do {
+            let _: YomuInstalled = try await ExtensionRuntime.shared.call("install", params)
+            let packageData: Data?
+            if let download {
+                packageData = await download.value
+            } else {
+                packageData = nil
+            }
+            if let data = packageData, let apkURL {
+                let fileExtension = apkURL.pathExtension.isEmpty
+                    ? "apk"
+                    : apkURL.pathExtension.lowercased()
+                _ = try? await extensionStore.install(data: data, fileExtension: fileExtension)
+            }
+        } catch {
+            download?.cancel()
+            throw error
+        }
+    }
+
+    /// Packages whose interpreter copy was already asked for this session, and the address it
+    /// was asked from: an extension installed before the interpreter had priority has only the
+    /// host's copy, so its package is fetched once into the interpreter's store.
+    @ObservationIgnored private var attemptedInterpreterPackages: [String: String] = [:]
+
+    @MainActor
+    func installMissingInterpreterCopies() async {
+        guard ExtensionRuntime.shared.isBundled else { return }
+        await extensionStore.loadIfNeeded()
+        let installed = Set(extensionStore.extensions.map(\.packageName))
+        for item in hostInstalled {
+            guard item.kind == .manga,
+                  !item.packageName.contains(".animeextension."),
+                  !installed.contains(item.packageName),
+                  let url = interpreterPackageURL(for: item),
+                  attemptedInterpreterPackages[item.packageName] != url.absoluteString
+            else { continue }
+            attemptedInterpreterPackages[item.packageName] = url.absoluteString
+            guard let data = try? await Self.downloadPackage(url) else { continue }
+            // The extension may have been removed, or installed again, while the package downloaded.
+            guard hostInstalled.contains(where: { $0.packageName == item.packageName }),
+                  !extensionStore.extensions.contains(where: { $0.packageName == item.packageName })
+            else { continue }
+            let fileExtension = url.pathExtension.isEmpty
+                ? "apk"
+                : url.pathExtension.lowercased()
+            _ = try? await extensionStore.install(data: data, fileExtension: fileExtension)
+            invalidateSourceCache()
+        }
+    }
+
+    private func interpreterPackageURL(for item: YomuInstalled) -> URL? {
+        if let url = extensionRepositories.entry(for: item.packageName)?.entry.apkURL {
+            return url
+        }
+        guard let base = item.repoBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty else {
+            return nil
+        }
+        var root = base
+        if !root.hasSuffix("/") { root += "/" }
+        guard let rootURL = URL(string: root) else { return nil }
+        let encoded = item.packageName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+            ?? item.packageName
+        return URL(string: "apk/\(encoded).apk", relativeTo: rootURL)?.absoluteURL
+    }
+
+    private nonisolated static func downloadPackage(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw RepositoryError.badResponse(http.statusCode)
+        }
+        return data
     }
 
     // MARK: - Sources
@@ -525,7 +620,13 @@ final class AppStore {
         var items: [any MangaSource] = scriptedSources.map { $0 as any MangaSource }
         items.append(contentsOf: runtimeSources)
         let disabled = Set(settings.disabledSources)
-        return items.filter { !disabled.contains($0.id) }
+        return items.filter { source in
+            if disabled.contains(source.id) { return false }
+            if let combined = source as? FallbackSource, disabled.contains(combined.fallback.id) {
+                return false
+            }
+            return true
+        }
     }
 
     /// Lookups and listings built once and kept until the scripts, host sources or imported
@@ -555,19 +656,47 @@ final class AppStore {
             + settings.servers.map { KomgaSource(account: $0) as any MangaSource }
         for source in builtIn { lookup[source.id] = source }
 
-        let hosted = Set(hostSources.map(\.packageName))
-        var runtime: [any MangaSource] = []
-        runtime.reserveCapacity(builtIn.count + hostSources.count + extensionStore.extensions.count)
-        runtime.append(contentsOf: builtIn)
-        for source in hostSources {
-            runtime.append(source)
-            lookup[source.id] = source
-        }
-        for item in extensionStore.extensions where !hosted.contains(item.packageName) {
+        // The interpreter runs each imported manga package first. Where the host also has a
+        // source for that package, the two become one source: the interpreter answers, and the
+        // host's JVM takes over for whatever the interpreter cannot get.
+        var interpreterByPackage: [String: RuntimeSource] = [:]
+        var interpreterOrder: [String] = []
+        for item in extensionStore.extensions where !item.packageName.contains(".animeextension.") {
             // The interpreter is a manga runtime: anime extensions run on the Yomu host.
-            guard !item.packageName.contains(".animeextension.") else { continue }
             guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
             let source = RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item))
+            interpreterByPackage[item.packageName] = source
+            interpreterOrder.append(item.packageName)
+        }
+        var hostFallbackByPackage: [String: YomuRuntimeSource] = [:]
+        for host in hostSources where host.kind == .manga {
+            if hostFallbackByPackage[host.packageName] == nil,
+               interpreterByPackage[host.packageName] != nil {
+                hostFallbackByPackage[host.packageName] = host
+            }
+        }
+
+        var runtime: [any MangaSource] = []
+        runtime.reserveCapacity(builtIn.count + hostSources.count + interpreterByPackage.count)
+        runtime.append(contentsOf: builtIn)
+        var pairedPackages = Set<String>()
+        for host in hostSources {
+            if let fallback = hostFallbackByPackage[host.packageName],
+               fallback.id == host.id,
+               let interpreter = interpreterByPackage[host.packageName] {
+                let combined = FallbackSource(primary: interpreter, fallback: fallback)
+                runtime.append(combined)
+                lookup[combined.id] = combined
+                // Titles saved under the host source's older id still open this source.
+                lookup[host.id] = combined
+                pairedPackages.insert(host.packageName)
+            } else {
+                runtime.append(host)
+                lookup[host.id] = host
+            }
+        }
+        for package in interpreterOrder where !pairedPackages.contains(package) {
+            guard let source = interpreterByPackage[package] else { continue }
             runtime.append(source)
             lookup[source.id] = source
         }
@@ -590,7 +719,7 @@ final class AppStore {
         // Titles saved under an older source id prefix still open: match the host source's own id.
         if let suffix = id.split(separator: ":").last,
            let host = hostSources.first(where: { $0.sourceID == String(suffix) }) {
-            return host
+            return sourceLookup[host.id] ?? host
         }
         return nil
     }
@@ -724,12 +853,20 @@ final class AppStore {
     }
 
     func isSourceDisabled(_ id: String) -> Bool {
-        settings.disabledSources.contains(id)
+        if settings.disabledSources.contains(id) { return true }
+        if let combined = source(id: id) as? FallbackSource {
+            return settings.disabledSources.contains(combined.fallback.id)
+        }
+        return false
     }
 
     func setSource(_ id: String, enabled: Bool) {
+        var aliases = [id]
+        if let combined = source(id: id) as? FallbackSource {
+            aliases.append(combined.fallback.id)
+        }
         if enabled {
-            settings.disabledSources.removeAll { $0 == id }
+            settings.disabledSources.removeAll { aliases.contains($0) }
         } else if !settings.disabledSources.contains(id) {
             settings.disabledSources.append(id)
         }

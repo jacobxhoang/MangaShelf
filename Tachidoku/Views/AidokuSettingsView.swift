@@ -826,7 +826,7 @@ struct AdvancedSettingsView: View {
         var lines = ["Tachidoku diagnostics",
                      "Version: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")",
                      "Build: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")",
-                     "Extension runtime: \(ExtensionRuntime.shared.isBundled ? "Embedded JVM" : "Interpreter")",
+                     "Extension runtime: \(ExtensionRuntime.shared.isBundled ? "Interpreter + embedded JVM" : "Interpreter")",
                      "Library titles: \(store.library.count)",
                      "History entries: \(store.history.count)",
                      "Downloads: \(store.downloads.summary)"]
