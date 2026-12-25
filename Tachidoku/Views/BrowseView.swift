@@ -30,6 +30,7 @@ struct BrowseView: View {
     @State private var isImportingScript = false
     @State private var isImportingLocal = false
     @State private var importError: String?
+    @State private var languageFilter: ExtensionLanguage.Filter = .preferred
 
     private var scriptTypes: [UTType] {
         var types: [UTType] = [.plainText, .sourceCode, .text]
@@ -48,8 +49,22 @@ struct BrowseView: View {
     }
 
     /// Every source that isn't one of the JavaScript files listed above.
-    private var otherSources: [SourceSummary] {
+    private var allOtherSources: [SourceSummary] {
         store.sourceSummaries.filter { !($0.id.hasPrefix("js:")) }
+    }
+
+    /// The same list narrowed to the chosen languages, starting with the device's own
+    /// language alongside sources made for every language.
+    private var otherSources: [SourceSummary] {
+        let all = allOtherSources
+        switch languageFilter {
+        case .all:
+            return all
+        case .preferred:
+            return all.filter { ExtensionLanguage.matches($0.language, code: preferredCode) }
+        case .language(let code):
+            return all.filter { ExtensionLanguage.matches($0.language, code: code) }
+        }
     }
 
     private var animeSources: [SourceSummary] {
@@ -58,6 +73,38 @@ struct BrowseView: View {
 
     private var mangaSources: [SourceSummary] {
         otherSources.filter { $0.kind != .anime }
+    }
+
+    private var preferredCode: String {
+        ExtensionLanguage.defaultCode()
+    }
+
+    private var preferredFilterTitle: String {
+        "\(ExtensionLanguage.name(preferredCode)) and multiple languages"
+    }
+
+    private var languageFilterTitle: String {
+        switch languageFilter {
+        case .preferred:
+            return preferredFilterTitle
+        case .all:
+            return "All languages"
+        case .language(let code):
+            return "\(ExtensionLanguage.name(code)) and multiple languages"
+        }
+    }
+
+    private var availableLanguageCodes: [String] {
+        var seen = Set<String>()
+        var codes: [String] = []
+        for source in allOtherSources {
+            for code in ExtensionLanguage.specificCodes(source.language) where seen.insert(code).inserted {
+                codes.append(code)
+            }
+        }
+        return codes.sorted {
+            ExtensionLanguage.name($0).localizedCaseInsensitiveCompare(ExtensionLanguage.name($1)) == .orderedAscending
+        }
     }
 
     var body: some View {
@@ -89,7 +136,7 @@ struct BrowseView: View {
                     Text("Search")
                 }
 
-                if store.scriptedSources.isEmpty && otherSources.isEmpty {
+                if store.scriptedSources.isEmpty && otherSources.isEmpty && allOtherSources.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("No sources yet")
@@ -105,6 +152,21 @@ struct BrowseView: View {
                         }
                     } header: {
                         Text("Sources")
+                    }
+                } else if otherSources.isEmpty, !allOtherSources.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("No matching languages", systemImage: "globe")
+                                .font(.headline)
+                            Text("None of your \(allOtherSources.count) sources match \(languageFilterTitle).")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button("Show all languages") {
+                                languageFilter = .all
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
 
@@ -165,6 +227,9 @@ struct BrowseView: View {
             }
             .navigationTitle("Browse")
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    languageMenu
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Add source", systemImage: "doc.badge.plus") {
@@ -253,6 +318,24 @@ struct BrowseView: View {
                 MangaDetailView(manga: manga)
             }
         }
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            Picker("Languages", selection: $languageFilter) {
+                Text(preferredFilterTitle)
+                    .tag(ExtensionLanguage.Filter.preferred)
+                Text("All languages")
+                    .tag(ExtensionLanguage.Filter.all)
+                ForEach(availableLanguageCodes, id: \.self) { code in
+                    Text(ExtensionLanguage.name(code))
+                        .tag(ExtensionLanguage.Filter.language(code))
+                }
+            }
+        } label: {
+            Image(systemName: "globe")
+        }
+        .accessibilityLabel("Language filter")
     }
 
     @ViewBuilder
