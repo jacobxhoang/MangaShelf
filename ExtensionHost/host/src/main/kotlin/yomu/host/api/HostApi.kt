@@ -213,19 +213,27 @@ object HostApi {
             "sources" -> encode(sources(p.stringOrNull("package")))
             // Background warm-up: class-loads one package's extension, builds its sources and
             // their HTTP client, so opening that source does not wait for them after launch.
-            "warm" -> encode(
-                WarmDto(
-                    runCatching {
-                        val first = ExtensionRegistry.sources(p.string("package")).firstOrNull()
-                        when (first) {
-                            is LoadedSource.Manga -> (first.source as? HttpSource)?.client
-                            is LoadedSource.Anime -> (first.source as? AnimeHttpSource)?.client
-                            null -> null
-                        }
-                        true
-                    }.getOrDefault(false),
-                ),
-            )
+            "warm" -> {
+                val warmed = runCatching {
+                    val first = ExtensionRegistry.sources(p.string("package")).firstOrNull()
+                    when (first) {
+                        is LoadedSource.Manga -> (first.source as? HttpSource)?.client
+                        is LoadedSource.Anime -> (first.source as? AnimeHttpSource)?.client
+                        null -> null
+                    }
+                }
+                val failure = warmed.exceptionOrNull()
+                val root = failure?.let { err -> generateSequence(err) { it.cause }.last() } ?: failure
+                encode(
+                    WarmDto(
+                        ok = failure == null,
+                        error = root?.let { err ->
+                            if (root !== failure) "${err.javaClass.name}: ${err.message}" else (err.message ?: err.toString())
+                        },
+                        errorType = root?.javaClass?.simpleName,
+                    ),
+                )
+            }
             // The user agent the app's web view must use: Cloudflare ties its clearance to it.
             "userAgent" -> encode(network.defaultUserAgentProvider())
             "setUserAgent" -> {

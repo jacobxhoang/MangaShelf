@@ -563,6 +563,10 @@ jobs:
 
           name = os.environ.get("FULL_SWEEP_NAME", "sweep")
           status = os.environ.get("SWEEP_STATUS", "?")
+          log = open("sweep.log", errors="replace").read() if os.path.exists("sweep.log") else ""
+          skipped = [line.strip() for line in log.splitlines() if line.startswith("Skipping ")]
+          announced = re.search(r"Sweeping (\d+) extensions", log)
+          expected = int(announced.group(1)) if announced else 0
           rows = []
           if os.path.exists("results.jsonl"):
               for line in open("results.jsonl", errors="replace"):
@@ -586,7 +590,9 @@ jobs:
               if len(examples[key]) < 8:
                   examples[key].append(str(r.get("name")))
           lines = [f"### Full extension sweep — {name}", "",
-                   f"{ok}/{len(rows)} extensions work end to end (sweep exit {status})."]
+                   f"{ok}/{len(rows)} of {expected or len(rows)} extensions work end to end (sweep exit {status})."]
+          if skipped:
+              lines += ["", "Skipped repositories:"] + [f"- {s}" for s in skipped]
           if groups:
               lines += ["", "| Count | Stage | Type | Message | Example |", "|---:|---|---|---|---|"]
               for key, n in groups.most_common(40):
@@ -594,13 +600,15 @@ jobs:
                   ex = ", ".join(examples[key][:2])
                   lines.append(f"| {n} | {stage} | {etype} | {msg.replace('|', '/')} | {ex.replace('|', '/')} |")
           open("summary.md", "w").write("\n".join(lines) + "\n")
-          note = f"{ok}/{len(rows)} work end to end (sweep exit {status})"
+          note = f"{ok}/{len(rows)} of {expected or len(rows)} work end to end (sweep exit {status})"
           if groups:
               top = "; ".join(
                   f"{n}x {k.split(' | ')[0]} {k.split(' | ')[1]}: {k.split(' | ', 2)[2]}"
                   for k, n in groups.most_common(12)
               )
               note += " | " + top
+          if skipped:
+              note += " | skipped repositories: " + "; ".join(skipped)
           def command(kind, message):
               text = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               return f"::{kind} title=full-sweep {name}::{text}"[:3900]
@@ -619,9 +627,10 @@ jobs:
           log = open("sweep.log", errors="replace").read() if os.path.exists("sweep.log") else ""
           m = re.search(r"Sweeping (\d+) extensions", log)
           expected = int(m.group(1)) if m else None
+          skipped = [line for line in log.splitlines() if line.startswith("Skipping ")]
           rows = sum(1 for line in open("results.jsonl", errors="replace") if line.strip()) if os.path.exists("results.jsonl") else 0
-          print(f"full-sweep rows {rows} expected {expected} exit {os.environ.get('SWEEP_STATUS')}")
-          sys.exit(0 if rows > 0 and (expected is None or rows == expected) else 1)
+          print(f"full-sweep rows {rows} expected {expected} skipped {len(skipped)} exit {os.environ.get('SWEEP_STATUS')}")
+          sys.exit(0 if rows > 0 and (expected is None or rows == expected) and not skipped else 1)
           PY
 
       - name: Report failure

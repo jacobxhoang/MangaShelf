@@ -641,7 +641,8 @@ final class ExtensionRepositories {
                     // A repository that names its icons in the index is followed; the
                     // classic ones keep one beside the index for each package.
                     iconURL: resolved(icon, base: base)
-                        ?? URL(string: "icon/\(packageName).png", relativeTo: base)?.absoluteURL
+                        ?? URL(string: "icon/\(packageName).png", relativeTo: base)
+                            .map { contentURL($0.absoluteURL) }
                 )
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -744,7 +745,8 @@ final class ExtensionRepositories {
                 // keep beside their indexes.
                 let namedIcon = resolved(host.first { $0.number == HostField.icon }?.string, base: baseURL)
                 let conventional = baseURL.flatMap {
-                    URL(string: "icon/\(packageName).png", relativeTo: $0)?.absoluteURL
+                    URL(string: "icon/\(packageName).png", relativeTo: $0)
+                        .map { contentURL($0.absoluteURL) }
                 }
 
                 let sourceFields = fields.filter { $0.number == CatalogueField.sources }
@@ -768,23 +770,36 @@ final class ExtensionRepositories {
         return ParsedProtobufIndex(entries: built, signingKey: key?.isEmpty == false ? key : nil)
     }
 
+    /// Some repositories (Codeberg) keep packages and icons in Git LFS: their raw file address
+    /// returns a small LFS pointer instead of the file, while the media address serves the file.
+    static func contentURL(_ url: URL) -> URL {
+        guard let host = url.host?.lowercased(), host == "codeberg.org",
+              url.path.contains("/raw/branch/"),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        components.path = components.path.replacingOccurrences(of: "/raw/branch/", with: "/media/branch/")
+        return components.url ?? url
+    }
+
     /// An address the index gives: a full URL as it is, or a path beside the repository
     /// folder when that is known.
     private static func resolved(_ value: String?, base: URL?) -> URL? {
         guard let value, !value.isEmpty else { return nil }
-        if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+        if let absolute = URL(string: value), absolute.scheme != nil { return contentURL(absolute) }
         guard let base else { return nil }
-        return URL(string: value, relativeTo: base)?.absoluteURL
+        guard let url = URL(string: value, relativeTo: base)?.absoluteURL else { return nil }
+        return contentURL(url)
     }
 
     /// The package an index names: a full URL as it is, a path beside the repository folder, or
     /// a bare file name, which classic Aniyomi indexes leave to the `apk` folder beside them.
     private static func resolvedPackage(_ value: String?, base: URL?) -> URL? {
         guard let value, !value.isEmpty else { return nil }
-        if let absolute = URL(string: value), absolute.scheme != nil { return absolute }
+        if let absolute = URL(string: value), absolute.scheme != nil { return contentURL(absolute) }
         guard let base else { return nil }
         let path = value.contains("/") ? value : "apk/\(value)"
-        return URL(string: path, relativeTo: base)?.absoluteURL
+        guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { return nil }
+        return contentURL(url)
     }
 
     /// The name an extension shows under: Mihon and Aniyomi indexes prefix it with the app it is

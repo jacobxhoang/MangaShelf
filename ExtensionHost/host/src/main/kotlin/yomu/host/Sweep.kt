@@ -52,10 +52,27 @@ object Sweep {
         shard: Pair<Int, Int>? = null,
     ) {
         // A repository that can't be read is reported and skipped, so one dead address doesn't stop the run.
+        // A transient network failure gets a couple more tries before the repository is given up on.
         val repos = repoUrls.mapNotNull { url ->
-            runCatching { url to json.decodeFromString<Repo>(call("repo", "url" to url).toString()) }
-                .onFailure { System.err.println("Skipping $url: ${it.message}") }
-                .getOrNull()
+            var loaded: Pair<String, Repo>? = null
+            var lastError: Throwable? = null
+            for (attempt in 1..3) {
+                runCatching { url to json.decodeFromString<Repo>(call("repo", "url" to url).toString()) }
+                    .onSuccess { loaded = it; lastError = null }
+                    .onFailure {
+                        lastError = it
+                        if (attempt < 3) {
+                            try {
+                                Thread.sleep(1500L * attempt)
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                            }
+                        }
+                    }
+                if (loaded != null) break
+            }
+            if (loaded == null) System.err.println("Skipping $url: ${lastError?.message}")
+            loaded
         }
         val allWork = repos.flatMap { (url, repo) ->
             repo.extensions
@@ -144,25 +161,33 @@ object Sweep {
 
             stage = "warm"
             val warm = stage(stage) { call("warm", "package" to ext.packageName) }.jsonObject
-            if (warm.str("ok") != "true") throw StageFailure(stage, "Warm-up failed", "Warm")
-
+            if (warm.str("ok") != "true") {
+                val detail = listOfNotNull(warm.str("errorType"), warm.str("error")).joinToString(": ")
+                throw StageFailure(
+                    stage,
+                    "Warm-up failed" + if (detail.isEmpty()) "" else " ($detail)",
+                    warm.str("errorType") ?: "Warm",
+                )
+            }
             stage = "browse"
             val sources = stage(stage) { call("sources", "package" to ext.packageName) }.jsonArray
             val source = sources.map { it.jsonObject }.firstOrNull { it.str("lang") == lang } ?: sources.first().jsonObject
             val sourceId = source.str("id")!!
+            val pkg = ext.packageName
             stage = "filters"
-            stage(stage) { call("filters", "source" to sourceId) }
+            stage(stage) { call("filters", "source" to sourceId, "package" to pkg) }
             if (source.str("supportsLatest") == "true") {
                 stage = "latest"
-                val latest = stage(stage) { call("latest", "source" to sourceId, "page" to "1") }.jsonObject["entries"]
+                val latest = stage(stage) { call("latest", "source" to sourceId, "package" to pkg, "page" to "1") }.jsonObject["entries"]
                 if (latest == null) throw StageFailure(stage, "No latest list", "Empty")
             }
             stage = "browse"
-            val entries = stage(stage) { call("popular", "source" to sourceId) }.jsonObject["entries"]!!.jsonArray
+            val entries = stage(stage) { call("popular", "source" to sourceId, "package" to pkg) }.jsonObject["entries"]!!.jsonArray
             if (entries.isEmpty()) throw StageFailure(stage, "The popular list is empty", "Empty")
             val entry = entries.first().jsonObject
             val entryParams = listOfNotNull(
                 "source" to sourceId,
+                "package" to pkg,
                 "url" to entry.str("url")!!,
                 "title" to entry.str("title")!!,
                 entry.str("memo")?.let { "memo" to it },
@@ -189,6 +214,7 @@ object Sweep {
                     val season = seasons.first()
                     val seasonParams = listOfNotNull(
                         "source" to sourceId,
+                        "package" to pkg,
                         "url" to season.str("url")!!,
                         "title" to season.str("title")!!,
                         season.str("memo")?.let { "memo" to it },
@@ -211,7 +237,7 @@ object Sweep {
             stage = "content"
             if (isManga) {
                 val pages = stage(stage) {
-                    call("pages", *listOfNotNull("source" to sourceId, "url" to item.str("url")!!, "name" to item.str("name").orEmpty(),
+                    call("pages", *listOfNotNull("source" to sourceId, "package" to pkg, "url" to item.str("url")!!, "name" to item.str("name").orEmpty(),
                         item.str("scanlator")?.let { "scanlator" to it }, item.str("number")?.let { "number" to it },
                         item.str("dateUpload")?.let { "dateUpload" to it },
                         item.str("memo")?.let { "memo" to it }).toTypedArray())
@@ -219,18 +245,18 @@ object Sweep {
                 if (pages.isEmpty()) throw StageFailure(stage, "No pages", "Empty")
                 val page = pages.first().jsonObject
                 stage(stage) {
-                    call("image", *listOfNotNull("source" to sourceId, "index" to page.str("index")!!,
+                    call("image", *listOfNotNull("source" to sourceId, "package" to pkg, "index" to page.str("index")!!,
                         "url" to page.str("url").orEmpty(), page.str("imageUrl")?.let { "imageUrl" to it }).toTypedArray())
                 }
             } else {
-                val hosters = stage(stage) { call("videos", "source" to sourceId, "url" to item.str("url")!!, "name" to item.str("name").orEmpty()) }.jsonArray
+                val hosters = stage(stage) { call("videos", "source" to sourceId, "package" to pkg, "url" to item.str("url")!!, "name" to item.str("name").orEmpty()) }.jsonArray
                 var videos = hosters.sumOf { it.jsonObject["videos"]!!.jsonArray.size }
                 val errors = hosters.mapNotNull { hoster -> hoster.jsonObject.str("error")?.let { "${hoster.jsonObject.str("name")}: $it" } }.toMutableList()
                 // Servers that are only asked when chosen (extension-lib 16) list no videos until then, as in the app.
                 for (hoster in hosters.filter { it.jsonObject.str("lazyKey") != null }.take(3)) {
                     if (videos > 0) break
                     val answer = runCatching {
-                        stage(stage) { call("hoster", "source" to sourceId, "hoster" to hoster.jsonObject.str("lazyKey")!!) }.jsonObject
+                        stage(stage) { call("hoster", "source" to sourceId, "package" to pkg, "hoster" to hoster.jsonObject.str("lazyKey")!!) }.jsonObject
                     }
                     answer.onSuccess { videos += it["videos"]!!.jsonArray.size; it.str("error")?.let { e -> errors += "${it.str("name")}: $e" } }
                     answer.onFailure { errors += "${hoster.jsonObject.str("name")}: ${it.message}" }

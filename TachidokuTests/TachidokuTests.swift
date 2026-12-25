@@ -1111,3 +1111,16 @@ struct ExtensionLanguageTests {
         #expect(ExtensionLanguage.specificCodes("") == [])
     }
 }
+
+/// Repositories that keep their packages in Git LFS (Codeberg) serve the file from the media
+/// path, while the raw path hands back a small pointer: package addresses must use media.
+struct RepositoryContentURLTests {
+    @Test func codebergRawAddressesBecomeMediaAddresses() {
+        let raw = URL(string: "https://codeberg.org/hollow/aniyomi-extensions-fr/raw/branch/repo/apk/aniyomi-fr.animesama-v14.18.apk")!
+        let content = ExtensionRepositories.contentURL(raw)
+        #expect(content.absoluteString == "https://codeberg.org/hollow/aniyomi-extensions-fr/media/branch/repo/apk/aniyomi-fr.animesama-v14.18.apk")
+
+        let github = URL(string: "https://raw.githubusercontent.com/keiyoushi/extensions/repo/apk/a.apk")!
+        #expect(ExtensionRepositories.contentURL(github) == github)
+    }
+}

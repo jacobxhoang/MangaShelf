@@ -81,7 +81,11 @@ data class PageDto(
 
 /** The answer of a background warm-up that built a package's sources ahead of its first use. */
 @Serializable
-data class WarmDto(val ok: Boolean = true)
+data class WarmDto(
+    val ok: Boolean = true,
+    val error: String? = null,
+    val errorType: String? = null,
+)
 
 /** A page image the host downloaded into its cache. The app reads the file directly. */
 @Serializable

@@ -655,10 +655,21 @@ final class AppStore {
         guard let rootURL = URL(string: root) else { return nil }
         let encoded = item.packageName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
             ?? item.packageName
-        return URL(string: "apk/\(encoded).apk", relativeTo: rootURL)?.absoluteURL
+        guard let url = URL(string: "apk/\(encoded).apk", relativeTo: rootURL)?.absoluteURL else { return nil }
+        return ExtensionRepositories.contentURL(url)
     }
 
     private nonisolated static func downloadPackage(_ url: URL) async throws -> Data {
+        let data = try await fetchPackage(url)
+        if let text = String(data: data.prefix(200), encoding: .utf8),
+           text.hasPrefix("version https://git-lfs.github.com/spec/v1") {
+            let media = ExtensionRepositories.contentURL(url)
+            if media != url { return try await fetchPackage(media) }
+        }
+        return data
+    }
+
+    private nonisolated static func fetchPackage(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
         let (data, response) = try await URLSession.shared.data(for: request)

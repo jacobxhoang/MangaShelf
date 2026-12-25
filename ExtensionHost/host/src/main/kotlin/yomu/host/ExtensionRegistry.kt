@@ -257,9 +257,26 @@ object ExtensionRegistry {
             ?: throw ExtensionInstallException("No installed source with id $id.")
 
     private fun download(url: String, to: File) {
-        network.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw ExtensionInstallException("Download failed (HTTP ${response.code}): $url")
-            to.outputStream().use { response.body.byteStream().copyTo(it) }
+        val response = network.client.newCall(Request.Builder().url(url).build()).execute()
+        response.use {
+            if (!it.isSuccessful) throw ExtensionInstallException("Download failed (HTTP ${it.code}): $url")
+            val length = it.body.contentLength()
+            // Some repositories (Codeberg) keep packages in Git LFS: the raw address returns a
+            // small pointer text instead of the file, and the media address serves the file.
+            if (length in 1L..4096L) {
+                val bytes = it.body.bytes()
+                val text = bytes.toString(Charsets.UTF_8)
+                if (text.startsWith("version https://git-lfs.github.com/spec/v1")) {
+                    val media = url.replace("/raw/branch/", "/media/branch/")
+                    if (media != url) {
+                        download(media, to)
+                        return
+                    }
+                }
+                to.writeBytes(bytes)
+                return
+            }
+            to.outputStream().use { out -> it.body.byteStream().copyTo(out) }
         }
     }
 }
