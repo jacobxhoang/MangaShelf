@@ -252,6 +252,30 @@ struct ReaderView: View {
                 chrome
             }
 
+            if showChrome && !isLoading && !pages.isEmpty {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            openLookup()
+                        } label: {
+                            Image(systemName: "text.viewfinder")
+                                .font(.title3.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel("Look up text on this page")
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 92)
+                    }
+                }
+                .transition(.opacity)
+            }
+
             if incognito && !(showChrome && !isLoading) {
                 VStack {
                     HStack {
@@ -526,97 +550,86 @@ struct ReaderView: View {
             Spacer(minLength: 0)
             bottomBar
         }
-        .padding(.horizontal, Space.edge)
-        .padding(.top, Space.tight)
-        .padding(.bottom, Space.tight)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
         .transition(.opacity)
     }
 
     private var topBar: some View {
-        GlassEffectContainer(spacing: 10) {
+        ZStack {
+            Text(chapter.name.isEmpty ? "Chapter \(chapter.numberText)" : chapter.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .padding(.horizontal, 104)
+
             HStack(spacing: 10) {
-                glassIconButton("chevron.left", label: "Close the reader") {
+                glassIconButton("xmark", label: "Close the reader") {
                     close()
-                }
-
-                HStack(spacing: Space.tight) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(manga.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(chapter.name)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if incognito {
-                        Image(systemName: "theatermasks.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tint)
-                            .accessibilityLabel("Incognito")
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
-                .frame(minHeight: 44)
-                .glassEffect(.regular, in: .capsule)
-
-                glassIconButton(showsBrightness ? "sun.max.fill" : "sun.min", label: showsBrightness ? "Hide brightness" : "Brightness") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        showsBrightness.toggle()
-                    }
                 }
 
                 glassIconButton("list.bullet", label: "Chapters") {
                     showsChapters = true
                 }
 
-                Menu {
-                    Picker("Reading mode", selection: $mode) {
-                        ForEach(ReadingMode.allCases) { option in
-                            Label(option.title, systemImage: option.symbol).tag(option)
+                Spacer(minLength: 0)
+
+                HStack(spacing: 0) {
+                    Menu {
+                        Picker("Reading mode", selection: $mode) {
+                            ForEach(ReadingMode.allCases) { option in
+                                Label(option.title, systemImage: option.symbol).tag(option)
+                            }
                         }
-                    }
-                    Picker("Tap zones", selection: $tapLayout) {
-                        ForEach(ReaderTapLayout.allCases) { option in
-                            Text(option.title).tag(option)
+                        Picker("Tap zones", selection: $tapLayout) {
+                            ForEach(ReaderTapLayout.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
                         }
-                    }
-                    Divider()
-                    Toggle(isOn: incognitoBinding) {
-                        Label("Incognito", systemImage: "theatermasks")
-                    }
-                    if mode.isPaged {
-                        Toggle("Double page", isOn: $doublePage)
-                    }
-                    if mode == .webtoon {
-                        Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
-                    }
-                    if !pages.isEmpty {
-                        Button("Look up text", systemImage: "character.book.closed") {
-                            openLookup()
+                        Divider()
+                        Toggle(isOn: incognitoBinding) {
+                            Label("Incognito", systemImage: "theatermasks")
                         }
+                        if mode.isPaged {
+                            Toggle("Double page", isOn: $doublePage)
+                        }
+                        if mode == .webtoon {
+                            Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
+                        }
+                        Divider()
+                        downloadAction
+                        Divider()
+                        Button("Use as default", systemImage: "pin") {
+                            rememberMode()
+                        }
+                    } label: {
+                        Image(systemName: "textformat.size")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
                     }
-                    Divider()
-                    downloadAction
-                    Divider()
-                    Button("Use as default", systemImage: "pin") {
-                        rememberMode()
+                    .accessibilityLabel("Reading settings")
+
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            showsBrightness.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showsBrightness ? "sun.max.fill" : "sun.min")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
                     }
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showsBrightness ? "Hide brightness" : "Brightness")
                 }
-                .accessibilityLabel("Reading mode, tap zones, incognito and page layout")
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
         }
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 640)
     }
 
     private var brightnessControl: some View {
@@ -664,55 +677,71 @@ struct ReaderView: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 12) {
-                if store.settings.showPageNumber {
-                    Text("\(currentIndex + 1)")
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                }
-
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
                 Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
                     .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
 
-                if store.settings.showPageNumber {
-                    Text("\(pages.count)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.caption.weight(.medium))
-
-            HStack(spacing: Space.inline) {
-                Label(
-                    doublePage && mode.isPaged ? "\(mode.title) · Double page" : mode.title,
-                    systemImage: mode.symbol
-                )
                 if mode == .webtoon {
                     Button {
                         toggleAutoScroll()
                     } label: {
-                        Label(
-                            autoScroll ? "Pause" : "Auto-scroll",
-                            systemImage: autoScroll ? "pause.fill" : "play.fill"
-                        )
+                        Image(systemName: autoScroll ? "pause.fill" : "play.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(autoScroll ? "Pause auto-scroll" : "Start auto-scroll")
                 }
-                Spacer(minLength: Space.tight)
-                Text(tapHint)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    if incognito {
+                        Image(systemName: "theatermasks.fill")
+                    }
+                    Image(systemName: mode.symbol)
+                    Text(mode.title)
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 4)
+
+                if store.settings.showPageNumber {
+                    Text("\(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(pagesLeftLabel)
+                    .font(.system(size: 10))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
-            .font(.caption2)
-            .foregroundStyle(.primary)
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 600)
         .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 8)
+    }
+
+    private var pagesLeftLabel: String {
+        let left = max(pages.count - (currentIndex + 1), 0)
+        guard left > 0 else { return "" }
+        return left == 1 ? "1 page left" : "\(left) pages left"
     }
 
     private var pageBinding: Binding<Double> {

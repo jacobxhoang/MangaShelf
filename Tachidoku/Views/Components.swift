@@ -9,11 +9,12 @@ import UIKit
 struct MangaCover: View {
     let manga: Manga
     var source: MangaSource?
+    var cornerRadius: CGFloat = 12
 
     @State private var image: UIImage?
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(Color.secondary.opacity(0.12))
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
@@ -23,9 +24,9 @@ struct MangaCover: View {
                         .scaledToFill()
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
             }
             .accessibilityHidden(true)

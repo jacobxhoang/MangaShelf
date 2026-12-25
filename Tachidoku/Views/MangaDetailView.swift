@@ -3,6 +3,7 @@
 //  Yomu
 //
 
+import SafariServices
 import SwiftUI
 
 struct MangaDetailView: View {
@@ -20,7 +21,9 @@ struct MangaDetailView: View {
     @State private var tagSearch: TagSearch?
     @State private var showsCategories = false
     @State private var showsMigrate = false
-    @State private var linkingService: TrackerService?
+    @State private var showsTrackers = false
+    @State private var showsBrowser = false
+    @State private var browserURL: URL?
     @State private var seasons: [Manga] = []
     @State private var seasonsError: String?
     @State private var isLoadingSeasons = false
@@ -82,27 +85,27 @@ struct MangaDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Space.section) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
-                actionRow
-                tags
                 detailsNotice
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
                 if !shown.summary.isEmpty {
                     summary
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 12)
                 }
-                if !isAnime {
-                    downloadsRow
-                }
-                trackingSection
+                tags
+                readButton
                 if hasSeasons {
                     seasonSection
                 } else {
                     chapterSection
                 }
             }
-            .padding(Space.edge)
         }
-        .navigationTitle(shown.title)
+        .background(Color(uiColor: .systemBackground))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
         .toolbar {
@@ -176,8 +179,14 @@ struct MangaDetailView: View {
         .sheet(isPresented: $showsMigrate) {
             MigrateView(manga: shown)
         }
-        .sheet(item: $linkingService) { service in
-            TrackerLinkView(manga: shown, service: service)
+        .sheet(isPresented: $showsTrackers) {
+            MangaTrackingSheet(manga: shown)
+        }
+        .sheet(isPresented: $showsBrowser) {
+            if let browserURL {
+                SafariView(url: browserURL)
+                    .ignoresSafeArea()
+            }
         }
         .fullScreenCover(item: $reading) { chapter in
             if isAnime {
@@ -189,42 +198,113 @@ struct MangaDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: Space.edge) {
-            MangaCover(manga: shown, source: store.source(id: shown.sourceID))
-                .frame(width: 112)
+        HStack(alignment: .bottom, spacing: 12) {
+            MangaCover(manga: shown, source: source, cornerRadius: 5)
+                .frame(width: 114)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(shown.title)
-                    .font(.title3.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(4)
+                    .font(.system(.title2).weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.leading)
+                    .padding(.bottom, 4)
 
                 if !shown.author.isEmpty || !shown.artist.isEmpty {
                     Text(shown.byline)
-                        .font(.subheadline)
+                        .lineLimit(1)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .font(.callout)
+                        .padding(.bottom, 6)
                 }
 
-                if shown.status != .unknown {
-                    Text(shown.status.title)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(statusColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(statusColor.opacity(0.15), in: Capsule())
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                labelsRow
+                    .padding(.bottom, 8)
+
+                headerButtons
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(minHeight: 171, alignment: .bottom)
+        .padding(.top, 10)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
     }
 
-    private var statusColor: Color {
-        switch shown.status {
-        case .ongoing: return .green
-        case .completed: return Color.accentColor
-        case .hiatus: return .orange
-        case .unknown: return .secondary
+    @ViewBuilder
+    private var labelsRow: some View {
+        let sourceName = source?.name ?? ""
+        if shown.status != .unknown || isAnime || (store.isInLibrary(shown) && !sourceName.isEmpty) {
+            HStack(spacing: 6) {
+                if shown.status != .unknown {
+                    DetailLabelPill(text: shown.status.title)
+                }
+                if isAnime {
+                    DetailLabelPill(text: "Anime")
+                }
+                if store.isInLibrary(shown), !sourceName.isEmpty {
+                    DetailLabelPill(
+                        text: sourceName,
+                        background: Color(red: 0.25, green: 0.55, blue: 1).opacity(0.24)
+                    )
+                }
+            }
+        }
+    }
+
+    private var hasTrackerLink: Bool {
+        TrackerService.allCases.contains { store.trackerLink(for: shown, service: $0) != nil }
+    }
+
+    private var headerButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                if store.isInLibrary(shown) {
+                    store.removeFromLibrary(shown)
+                } else {
+                    store.addToLibrary(shown)
+                    if !chapters.isEmpty { store.recordChapterList(chapters, for: shown) }
+                }
+            } label: {
+                Image(systemName: "bookmark.fill")
+            }
+            .buttonStyle(DetailActionButtonStyle(selected: store.isInLibrary(shown)))
+            .accessibilityLabel(store.isInLibrary(shown) ? "Remove from library" : "Add to library")
+
+            Button {
+                showsTrackers = true
+            } label: {
+                Image(systemName: "clock.arrow.2.circlepath")
+            }
+            .buttonStyle(DetailActionButtonStyle(selected: hasTrackerLink))
+            .accessibilityLabel("Tracking")
+
+            if let link = source?.webURL(for: shown) {
+                Button {
+                    browserURL = link
+                    showsBrowser = true
+                } label: {
+                    Image(systemName: "safari")
+                }
+                .buttonStyle(DetailActionButtonStyle())
+                .accessibilityLabel("Open in browser")
+            }
+
+            if !isAnime {
+                NavigationLink {
+                    DownloadsView(mangaID: shown.id, mangaTitle: shown.title)
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundStyle(Color.accentColor)
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 32)
+                        .background(Color(uiColor: .secondarySystemFill))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Downloads")
+            }
         }
     }
 
@@ -232,17 +312,31 @@ struct MangaDetailView: View {
     @ViewBuilder
     private var tags: some View {
         if !shown.genres.isEmpty {
-            TagFlow(spacing: 6, lineSpacing: 6) {
-                ForEach(shown.genres, id: \.self) { genre in
-                    TagChip(title: genre) {
-                        tagSearch = TagSearch(
-                            sourceID: shown.sourceID,
-                            subSourceID: shown.subSourceID,
-                            tag: genre
-                        )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(shown.genres, id: \.self) { genre in
+                        Button {
+                            tagSearch = TagSearch(
+                                sourceID: shown.sourceID,
+                                subSourceID: shown.subSourceID,
+                                tag: genre
+                            )
+                        } label: {
+                            Text(genre)
+                                .lineLimit(1)
+                                .foregroundStyle(.secondary)
+                                .font(.footnote)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(Color(uiColor: .tertiarySystemFill))
+                                .clipShape(RoundedRectangle(cornerRadius: 100, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 20)
             }
+            .padding(.bottom, 16)
         }
     }
 
@@ -327,37 +421,28 @@ struct MangaDetailView: View {
             )
     }
 
-    private var actionRow: some View {
-        HStack(spacing: 10) {
-            Button {
-                if hasSeasons {
-                    selectedSeason = nextSeason
-                } else {
-                    reading = resumeChapter
-                }
-            } label: {
-                Label(primaryTitle, systemImage: isAnime ? "play.fill" : "book.fill")
-                    .frame(maxWidth: .infinity)
+    private var readButton: some View {
+        Button {
+            if hasSeasons {
+                selectedSeason = nextSeason
+            } else {
+                reading = resumeChapter
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(hasSeasons ? seasons.isEmpty : chapters.isEmpty)
-
-            Button {
-                if store.isInLibrary(shown) {
-                    store.removeFromLibrary(shown)
-                } else {
-                    store.addToLibrary(shown)
-                    if !chapters.isEmpty { store.recordChapterList(chapters, for: shown) }
-                }
-            } label: {
-                Image(systemName: store.isInLibrary(shown) ? "checkmark" : "plus")
-                    .frame(width: 24)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .accessibilityLabel(store.isInLibrary(shown) ? "Remove from library" : "Add to library")
+        } label: {
+            Text(primaryTitle)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .font(.system(size: 14, weight: .medium))
+        .padding(11)
+        .foregroundStyle(.white)
+        .background(Color.accentColor)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 20)
+        .padding(.bottom, 20)
+        .disabled(hasSeasons ? seasons.isEmpty : chapters.isEmpty)
+        .opacity((hasSeasons ? seasons.isEmpty : chapters.isEmpty) ? 0.5 : 1)
     }
 
     private var categoriesButton: some View {
@@ -417,108 +502,23 @@ struct MangaDetailView: View {
     }
 
     private var primaryTitle: String {
-        if hasSeasons { return "Choose a season" }
+        if hasSeasons { return seasons.isEmpty && isLoading ? "Loading…" : "Choose a Season" }
+        if isLoading && chapters.isEmpty { return "Loading…" }
         if let saved = store.readingProgress(for: shown),
-           chapters.contains(where: { $0.url == saved.chapterURL }) {
-            return isAnime ? "Continue watching" : "Continue"
+           let chapter = chapters.first(where: { $0.url == saved.chapterURL }) {
+            return isAnime
+                ? "Continue Watching Ep. \(chapter.numberText)"
+                : "Continue Reading Ch. \(chapter.numberText)"
         }
-        return isAnime ? "Start watching" : "Start reading"
-    }
-
-    // MARK: - Downloads
-
-    /// What has been kept offline for this title.
-    private var downloadsRow: some View {
-        NavigationLink {
-            DownloadsView(mangaID: shown.id, mangaTitle: shown.title)
-        } label: {
-            HStack(spacing: Space.snug) {
-                Image(systemName: "arrow.down.circle")
-                    .foregroundStyle(.tint)
-                Text("Downloads")
-                    .foregroundStyle(.primary)
-                Spacer(minLength: Space.tight)
-                Text(downloadSummary)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
+        if let first = chapters.min(by: { $0.number < $1.number }) {
+            return isAnime
+                ? "Start Watching Ep. \(first.numberText)"
+                : "Start Reading Ch. \(first.numberText)"
         }
-    }
-
-    private var downloadSummary: String {
-        let saved = store.downloads.entries(for: shown.id)
-        let active = store.downloads.pendingCount(for: shown.id)
-
-        var pieces: [String] = []
-        if !saved.isEmpty {
-            let size = ByteCountFormatter.string(
-                fromByteCount: saved.reduce(0) { $0 + $1.byteCount },
-                countStyle: .file
-            )
-            let count = saved.count == 1 ? "1 chapter" : "\(saved.count) chapters"
-            pieces.append("\(count) · \(size)")
-        }
-        if active > 0 {
-            pieces.append("\(active) in progress")
-        }
-        return pieces.isEmpty ? "None" : pieces.joined(separator: " · ")
+        return isAnime ? "No Episodes Available" : "No Chapters Available"
     }
 
     // MARK: - Tracking
-
-    private var trackingSection: some View {
-        VStack(alignment: .leading, spacing: Space.snug) {
-            Text("Tracking")
-                .font(.headline)
-
-            VStack(spacing: 0) {
-                ForEach(TrackerService.allCases) { service in
-                    trackingRow(service)
-                    if service != TrackerService.allCases.last {
-                        Divider()
-                    }
-                }
-            }
-        }
-    }
-
-    private func trackingRow(_ service: TrackerService) -> some View {
-        let link = store.trackerLink(for: shown, service: service)
-        return HStack(spacing: Space.snug) {
-            Image(systemName: service.symbol)
-                .foregroundStyle(.tint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(service.title)
-                    .font(.subheadline)
-                Text(trackingDetail(link, service: service))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: Space.tight)
-            Button(link == nil ? "Link" : "Manage") {
-                linkingService = service
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .frame(minHeight: 44)
-    }
-
-    private func trackingDetail(_ link: TrackerLink?, service: TrackerService) -> String {
-        if let link {
-            return link.summary
-        }
-        return store.trackers.isSignedIn(service) ? "Not linked" : "Sign in to track progress"
-    }
 
     /// Unread chapters with nothing downloaded or waiting yet.
     private var unreadChapters: [Chapter] {
@@ -565,13 +565,25 @@ struct MangaDetailView: View {
 
             Divider()
 
+            if !isAnime, !unreadChapters.isEmpty {
+                Button(
+                    unreadChapters.count == 1
+                        ? "Download unread chapter"
+                        : "Download \(unreadChapters.count) unread chapters",
+                    systemImage: "arrow.down.circle"
+                ) {
+                    store.downloads.enqueue(chapters: unreadChapters, manga: shown)
+                }
+            }
+
             Button(isAnime ? "Mark all watched" : "Mark all read", systemImage: "checkmark.circle") {
                 store.markAllRead(chapters, manga: shown)
             }
             .disabled(chapters.allSatisfy(store.isRead))
         } label: {
-            Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.body)
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 21, weight: .regular))
+                .foregroundStyle(.tint)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -588,33 +600,12 @@ struct MangaDetailView: View {
     }
 
     private var chapterSection: some View {
-        // Sorted, filtered and counted once per redraw, not once per use: a title can have
-        // hundreds of chapters.
         let visible = visibleChapters
-        let read = readCount
-        let unread: [Chapter] = isAnime ? [] : unreadChapters
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.snug) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isAnime ? "Episodes" : "Chapters")
-                        .font(.headline)
-                    if !isLoading, chapters.count > 0 {
-                        if isAnime {
-                            Text(read == 0
-                                 ? "\(chapters.count) episodes"
-                                 : "\(read) of \(chapters.count) watched")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text(read == 0
-                                 ? "\(chapters.count) chapters"
-                                 : "\(read) of \(chapters.count) read")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                Text(chapterHeaderTitle(visible))
+                    .font(.headline)
 
                 Spacer()
 
@@ -625,25 +616,8 @@ struct MangaDetailView: View {
                     chapterSettings
                 }
             }
-            .padding(.bottom, Space.inline)
-
-            if !isAnime, !unread.isEmpty {
-                Button {
-                    store.downloads.enqueue(chapters: unread, manga: shown)
-                } label: {
-                    Label(
-                        unread.count == 1
-                            ? "Download unread chapter"
-                            : "Download \(unread.count) unread chapters",
-                        systemImage: "arrow.down.circle"
-                    )
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .frame(minHeight: 44)
-                .padding(.bottom, Space.tight)
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 2)
 
             if let loadError {
                 VStack(alignment: .leading, spacing: 8) {
@@ -664,27 +638,26 @@ struct MangaDetailView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                .padding(.vertical, 10)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
 
             if !isLoading && chapters.isEmpty && loadError == nil {
                 Text(isAnime ? "This source returned no episodes." : "This source returned no chapters.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
             } else if !isLoading && visible.isEmpty {
                 Text(isAnime ? "No episode matches the filter." : "No chapter matches the filter.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
             }
 
-            if isLoading && chapters.isEmpty {
-                // Placeholder rows hold the chapter list's place while the source answers.
-                ChapterPlaceholders(count: 6)
-                    .padding(.top, Space.tight)
-            } else {
-                // Rows are built as they scroll into view: a long-running title's list stays quick.
+            if !visible.isEmpty {
+                Divider()
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(visible) { chapter in
                         Button {
@@ -728,68 +701,98 @@ struct MangaDetailView: View {
                         }
                     }
                 }
+            } else if isLoading && chapters.isEmpty {
+                ChapterPlaceholders(count: 6)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
             }
+        }
+    }
+
+    private func chapterHeaderTitle(_ visible: [Chapter]) -> String {
+        if isLoading && chapters.isEmpty { return "Loading…" }
+        let noun = isAnime ? "episode" : "chapter"
+        switch visible.count {
+        case 0: return isAnime ? "No episodes" : "No chapters"
+        case 1: return "1 \(noun)"
+        default: return "\(visible.count) \(noun)s"
         }
     }
 
     private func chapterRow(_ chapter: Chapter) -> some View {
         let isRead = store.isRead(chapter)
+        let title = chapter.name.isEmpty
+            ? (isAnime ? "Episode \(chapter.numberText)" : "Chapter \(chapter.numberText)")
+            : chapter.name
 
         return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(isRead ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.10))
-                Text(chapter.numberText)
-                    .font(.caption2.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundStyle(isRead ? Color.accentColor : Color.secondary)
-            }
-            .frame(width: 30, height: 30)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chapter.name)
-                    .font(.subheadline)
-                    .foregroundStyle(isRead ? .secondary : .primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-
-                Text(chapterDetail(chapter))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                if isAnime, let summary = chapter.summary, !summary.isEmpty {
-                    Text(summary)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+            if isAnime, let preview = chapter.previewURL {
+                AsyncImage(url: preview) { phase in
+                    if let image = phase.image {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Color.secondary.opacity(0.12)
+                    }
                 }
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 8 / 3) {
+                Text(title)
+                    .foregroundStyle(isRead ? .secondary : .primary)
+                    .font(.system(size: 16))
+                    .lineLimit(1)
+
+                Text(chapterSubtitle(chapter))
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14))
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 0)
 
-            if !isAnime, let saved = store.readingProgress(for: shown), saved.chapterURL == chapter.url {
-                Text("p. \(saved.pageIndex + 1)")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-
             if !isAnime, let state = store.downloads.state(of: chapter) {
-                DownloadBadge(state: state)
+                chapterDownloadMark(state)
             }
         }
-        .padding(.vertical, 10)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 22 / 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 
-    /// The date, the scanlation group when the chapter names one, and whether an anime source
-    /// marks the episode as filler.
-    private func chapterDetail(_ chapter: Chapter) -> String {
-        var pieces = [chapter.dateUpload.formatted(date: .abbreviated, time: .omitted)]
+    @ViewBuilder
+    private func chapterDownloadMark(_ state: DownloadStore.State) -> some View {
+        switch state {
+        case .downloaded:
+            Image(systemName: "arrow.down.circle.fill")
+                .imageScale(.small)
+                .foregroundStyle(.tertiary)
+                .accessibilityLabel("Downloaded")
+        case .failed(_):
+            Image(systemName: "exclamationmark.circle.fill")
+                .imageScale(.small)
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Download failed")
+        case .queued, .downloading:
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel("Downloading")
+        }
+    }
+
+    /// The page left off on, the date, the scanlation group when the chapter names one, and
+    /// whether an anime source marks the episode as filler.
+    private func chapterSubtitle(_ chapter: Chapter) -> String {
+        var pieces: [String] = []
+        if !isAnime, let saved = store.readingProgress(for: shown), saved.chapterURL == chapter.url {
+            pieces.append("Page \(saved.pageIndex + 1)")
+        }
+        pieces.append(chapter.dateUpload.formatted(date: .abbreviated, time: .omitted))
         if let scanlator = chapter.scanlator, !scanlator.isEmpty { pieces.append(scanlator) }
         if isAnime, chapter.filler == true { pieces.append("Filler") }
         return pieces.joined(separator: " · ")
@@ -811,15 +814,8 @@ struct MangaDetailView: View {
     private var seasonSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.snug) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Seasons")
-                        .font(.headline)
-                    if !seasons.isEmpty {
-                        Text(seasons.count == 1 ? "1 season" : "\(seasons.count) seasons")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text(seasons.isEmpty ? "Seasons" : (seasons.count == 1 ? "1 season" : "\(seasons.count) seasons"))
+                    .font(.headline)
 
                 Spacer()
 
@@ -827,7 +823,8 @@ struct MangaDetailView: View {
                     ProgressView()
                 }
             }
-            .padding(.bottom, Space.inline)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
 
             if let seasonsError {
                 VStack(alignment: .leading, spacing: 8) {
@@ -845,16 +842,20 @@ struct MangaDetailView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                .padding(.vertical, 10)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             } else if isLoadingSeasons && seasons.isEmpty {
                 ChapterPlaceholders(count: 4)
-                    .padding(.top, Space.tight)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
             } else if !isLoading && seasons.isEmpty {
                 Text("This source returned no seasons.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
             } else {
+                Divider()
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(seasons) { season in
                         NavigationLink {
@@ -875,29 +876,25 @@ struct MangaDetailView: View {
 
     private func seasonRow(_ season: Manga) -> some View {
         HStack(spacing: 12) {
-            MangaCover(manga: season, source: source)
+            MangaCover(manga: season, source: source, cornerRadius: 4)
                 .frame(width: 40)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8 / 3) {
                 Text(season.title)
-                    .font(.subheadline)
-                    .lineLimit(2)
+                    .font(.system(size: 16))
+                    .lineLimit(1)
                     .multilineTextAlignment(.leading)
                 if let number = season.seasonNumber,
                    !season.title.localizedCaseInsensitiveContains("season") {
                     Text(seasonText(number))
-                        .font(.caption2)
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
             }
 
             Spacer(minLength: 0)
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
+        .padding(.horizontal, 20)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
     }
@@ -1059,5 +1056,98 @@ private struct LimitedSummaryHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// A small label in the details header: the status, the kind, the source.
+private struct DetailLabelPill: View {
+    let text: String
+    var background = Color(uiColor: .tertiarySystemFill)
+
+    var body: some View {
+        Text(text)
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .font(.caption2)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// The 40 by 32 action buttons of the details header: filled with the accent when selected,
+/// a soft grey otherwise.
+private struct DetailActionButtonStyle: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? Color.white : Color.accentColor)
+            .opacity(configuration.isPressed ? 0.45 : 1)
+            .font(.system(size: 16, weight: .semibold))
+            .frame(width: 40, height: 32)
+            .background(selected ? Color.accentColor : Color(uiColor: .secondarySystemFill))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// The page source in the system's browser, kept inside the app.
+private struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url: url)
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+/// Progress on MyAnimeList and AniList for a title, opened from the tracker button of its page.
+private struct MangaTrackingSheet: View {
+    let manga: Manga
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var linkingService: TrackerService?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(TrackerService.allCases) { service in
+                    let link = store.trackerLink(for: manga, service: service)
+                    HStack(spacing: 12) {
+                        Image(systemName: service.symbol)
+                            .foregroundStyle(.tint)
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(service.title)
+                            Text(link?.summary ?? (store.trackers.isSignedIn(service) ? "Not linked" : "Sign in to track progress"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button(link == nil ? "Link" : "Manage") {
+                            linkingService = service
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+            .navigationTitle("Tracking")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $linkingService) { service in
+                TrackerLinkView(manga: manga, service: service)
+            }
+        }
+        .presentationDetents([.medium])
     }
 }

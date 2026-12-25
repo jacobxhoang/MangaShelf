@@ -292,7 +292,7 @@ struct AnimePlayerView: View {
                     .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, controlsVisible ? 190 : 70)
+                    .padding(.bottom, controlsVisible ? 176 : 64)
                     .allowsHitTesting(false)
             }
 
@@ -370,35 +370,40 @@ struct AnimePlayerView: View {
     // MARK: - Controls
 
     private var topBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.45), in: Circle())
-            }
-            .foregroundStyle(.white)
-            .accessibilityLabel("Close player")
-
-            VStack(alignment: .leading, spacing: 2) {
+        ZStack {
+            VStack(spacing: 2) {
                 Text(activeEpisode.name)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.7), radius: 3)
+                    .shadow(color: .black.opacity(0.45), radius: 3)
                 Text(manga.title)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .shadow(color: .black.opacity(0.7), radius: 3)
+                    .shadow(color: .black.opacity(0.45), radius: 3)
             }
+            .padding(.horizontal, 104)
 
-            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.title3.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Close player")
 
-            if !hosters.isEmpty {
-                streamMenu
+                Spacer(minLength: 0)
+
+                if !hosters.isEmpty {
+                    streamMenu
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -469,57 +474,64 @@ struct AnimePlayerView: View {
                 if loadingHosterID != nil {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(.white)
+                        .tint(.primary)
                 } else {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.semibold))
+                        .font(.title3.weight(.medium))
                 }
             }
-            .frame(width: 40, height: 40)
-            .background(.black.opacity(0.45), in: Circle())
-            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .foregroundStyle(.primary)
         }
         .accessibilityLabel("Choose server and quality")
     }
 
     private var transportBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 18) {
-                Button {
-                    playback.skip(by: -10)
-                } label: {
-                    Image(systemName: "gobackward.10")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Back 10 seconds")
+        VStack(spacing: 12) {
+            GlassEffectContainer(spacing: 14) {
+                HStack(spacing: 20) {
+                    Button {
+                        playback.skip(by: -10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Back 10 seconds")
 
-                Button {
-                    playback.togglePlay()
-                } label: {
-                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2)
-                        .frame(width: 52, height: 52)
-                        .background(.white.opacity(0.18), in: Circle())
-                }
-                .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
+                    Button {
+                        playback.togglePlay()
+                    } label: {
+                        Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title2)
+                            .frame(width: 54, height: 54)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
 
-                Button {
-                    playback.skip(by: 10)
-                } label: {
-                    Image(systemName: "goforward.10")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
+                    Button {
+                        playback.skip(by: 10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Forward 10 seconds")
                 }
-                .accessibilityLabel("Forward 10 seconds")
+                .foregroundStyle(.primary)
             }
-            .foregroundStyle(.white)
 
-            HStack(spacing: 10) {
-                Text(Self.timeText(isScrubbing ? scrubTime : playback.currentTime))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 44, alignment: .trailing)
+            VStack(spacing: 4) {
                 Slider(
                     value: scrubBinding,
                     in: 0...max(playback.duration, 0.1),
@@ -537,16 +549,28 @@ struct AnimePlayerView: View {
                 )
                 .tint(.white)
                 .disabled(playback.duration <= 0)
-                Text(Self.timeText(playback.duration))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 44, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
+                HStack {
+                    Text(Self.timeText(isScrubbing ? scrubTime : playback.currentTime))
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(Self.timeText(playback.duration))
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
             }
+            .glassEffect(.regular, in: .capsule)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
         .padding(.bottom, 10)
-        .background(Color.black.opacity(0.55))
     }
 
     private var scrubBinding: Binding<Double> {
@@ -763,10 +787,10 @@ struct AnimePlayerView: View {
             if let next = nextEpisode {
                 Text("Up next")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
                 Text(next.name)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 Button {
@@ -779,7 +803,7 @@ struct AnimePlayerView: View {
             } else {
                 Text("Episode finished")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }
             Button {
                 playback.seek(to: 0)
@@ -793,7 +817,7 @@ struct AnimePlayerView: View {
         }
         .padding(18)
         .frame(maxWidth: 300)
-        .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .padding(24)
     }
 
@@ -842,14 +866,14 @@ struct AnimePlayerView: View {
                     .font(.subheadline.weight(.semibold))
                 Text("\(secondsLeft(in: skip))s")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(.black.opacity(0.55), in: Capsule())
         }
         .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("\(skip.title), \(secondsLeft(in: skip)) seconds left")
     }
 
