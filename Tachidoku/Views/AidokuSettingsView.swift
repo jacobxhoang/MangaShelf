@@ -325,6 +325,7 @@ private struct SkipTitlesView: View {
 
 struct ReaderSettingsView: View {
     @Environment(AppStore.self) private var store
+    @State private var showsAutoWebtoonInfo = false
 
     private var fontFamilies: [String] {
         ["System"] + UIFont.familyNames.sorted()
@@ -353,6 +354,17 @@ struct ReaderSettingsView: View {
                     ForEach(ReadingMode.allCases) { option in
                         Text(option.title).tag(option)
                     }
+                }
+                HStack(spacing: 8) {
+                    Toggle("Auto Webtoon Mode", isOn: $store.settings.autoWebtoonMode)
+                    Button {
+                        showsAutoWebtoonInfo = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .foregroundStyle(.tint)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("About Auto Webtoon Mode")
                 }
                 Toggle("Skip Duplicate Chapters", isOn: $store.settings.aidoku.skipDuplicateChapters)
                 Toggle("Mark Duplicate Chapters", isOn: $store.settings.aidoku.markDuplicateChapters)
@@ -508,6 +520,11 @@ struct ReaderSettingsView: View {
         .navigationTitle("Reader")
         .settingsForm()
         .onChange(of: store.settings) { store.save() }
+        .alert("Auto Webtoon Mode", isPresented: $showsAutoWebtoonInfo) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Automatically enable Webtoon mode if the entry's tags contain webtoon, long strip, manhwa.\nIf you read both manga and webtoons, it's recommended to set your default reading mode to paged mode and enable this option.")
+        }
     }
 }
 

@@ -119,6 +119,19 @@ struct Manga: Codable, Hashable, Identifiable {
         return hash
     }
 
+    /// Whether the title's tags call it a webtoon, a long strip or a manhwa.
+    var isWebtoonTagged: Bool {
+        genres.contains { tag in
+            let normalized = tag.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            return normalized.contains("webtoon")
+                || normalized.contains("long strip")
+                || normalized.contains("manhwa")
+        }
+    }
+
     /// What a source said later, laid over what is already known: a details call may leave
     /// fields empty (Mihon keeps its stored copy), so nothing learnt is lost.
     func merging(_ fresh: Manga) -> Manga {
@@ -644,6 +657,14 @@ struct Settings: Codable, Hashable {
     var disabledSources: [String] = []
     /// Download two chapters at once when the source allows it.
     var parallelDownloads: Bool = true
+    /// The tabs shown in the tab bar, in order.
+    var tabs: [AppTab] = AppTab.defaultTabs
+    /// Whether the tab bar shows a label under each icon.
+    var showsTabLabels: Bool = true
+    /// Which tab the app opens on: the last one used, or a fixed tab.
+    var defaultTab: DefaultTab = .lastOpened
+    /// Opening a title tagged webtoon, long strip or manhwa starts in Webtoon mode.
+    var autoWebtoonMode: Bool = false
     /// The aidoku settings pages: appearance, library, reader, dictionary, downloads and more.
     var aidoku = AidokuSettings()
 
@@ -668,6 +689,10 @@ struct Settings: Codable, Hashable {
         case servers
         case disabledSources
         case parallelDownloads
+        case tabs
+        case showsTabLabels
+        case defaultTab
+        case autoWebtoonMode
         case aidoku
     }
 
@@ -692,15 +717,103 @@ struct Settings: Codable, Hashable {
         servers = try container.decodeIfPresent([ServerAccount].self, forKey: .servers) ?? []
         disabledSources = try container.decodeIfPresent([String].self, forKey: .disabledSources) ?? []
         parallelDownloads = try container.decodeIfPresent(Bool.self, forKey: .parallelDownloads) ?? true
+        tabs = AppTab.normalized(try container.decodeIfPresent([AppTab].self, forKey: .tabs) ?? AppTab.defaultTabs)
+        showsTabLabels = try container.decodeIfPresent(Bool.self, forKey: .showsTabLabels) ?? true
+        defaultTab = try container.decodeIfPresent(DefaultTab.self, forKey: .defaultTab) ?? .lastOpened
+        autoWebtoonMode = try container.decodeIfPresent(Bool.self, forKey: .autoWebtoonMode) ?? false
         aidoku = try container.decodeIfPresent(AidokuSettings.self, forKey: .aidoku) ?? AidokuSettings()
     }
 }
 
 // MARK: - Tabs
 
-enum AppTab: Hashable {
+enum AppTab: String, Codable, CaseIterable, Identifiable, Hashable {
     case library
+    case updates
     case browse
     case history
+    case downloads
     case more
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .library: return "Library"
+        case .updates: return "Updates"
+        case .browse: return "Browse"
+        case .history: return "History"
+        case .downloads: return "Downloads"
+        case .more: return "More"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .library: return "books.vertical"
+        case .updates: return "bolt"
+        case .browse: return "square.grid.2x2"
+        case .history: return "clock.arrow.circlepath"
+        case .downloads: return "arrow.down.circle"
+        case .more: return "ellipsis.circle"
+        }
+    }
+
+    /// The tabs a fresh install starts with: Updates has a tab of its own, Downloads is optional.
+    static let defaultTabs: [AppTab] = [.library, .updates, .browse, .history, .more]
+
+    /// The tabs in the order given, without repeats, at least one of them.
+    static func normalized(_ tabs: [AppTab]) -> [AppTab] {
+        var seen = Set<AppTab>()
+        let unique = tabs.filter { seen.insert($0).inserted }
+        return unique.isEmpty ? defaultTabs : unique
+    }
+}
+
+/// The tab the app opens on: the one left open last, or one chosen in settings.
+enum DefaultTab: String, Codable, CaseIterable, Identifiable {
+    case lastOpened
+    case library
+    case updates
+    case browse
+    case history
+    case downloads
+    case more
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lastOpened: return "Last opened tab"
+        case .library: return "Library"
+        case .updates: return "Updates"
+        case .browse: return "Browse"
+        case .history: return "History"
+        case .downloads: return "Downloads"
+        case .more: return "More"
+        }
+    }
+
+    var tab: AppTab? {
+        switch self {
+        case .lastOpened: return nil
+        case .library: return .library
+        case .updates: return .updates
+        case .browse: return .browse
+        case .history: return .history
+        case .downloads: return .downloads
+        case .more: return .more
+        }
+    }
+
+    init(tab: AppTab) {
+        switch tab {
+        case .library: self = .library
+        case .updates: self = .updates
+        case .browse: self = .browse
+        case .history: self = .history
+        case .downloads: self = .downloads
+        case .more: self = .more
+        }
+    }
 }

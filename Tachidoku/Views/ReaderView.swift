@@ -37,6 +37,8 @@ struct ReaderView: View {
     @State private var currentPageID: String?
     @State private var mode: ReadingMode = .pagedLTR
     @State private var automaticMode = false
+    /// Webtoon mode was turned on for this title by Auto Webtoon Mode, not chosen as a default.
+    @State private var autoWebtoonOverride = false
     @State private var doublePage = false
     /// In webtoon mode, carry on into the next chapter's pages below this one.
     @State private var webtoonNextChapter = true
@@ -661,6 +663,7 @@ struct ReaderView: View {
                         downloadAction
                         Divider()
                         Button("Use as default", systemImage: "pin") {
+                            autoWebtoonOverride = false
                             rememberMode()
                         }
                     } label: {
@@ -823,11 +826,17 @@ struct ReaderView: View {
             get: { automaticMode ? .automatic : mode },
             set: { newValue in
                 automaticMode = newValue == .automatic
+                autoWebtoonOverride = false
                 let resolved = ReadingMode.resolved(
                     newValue,
                     language: store.source(id: manga.sourceID)?.language
                 )
-                if resolved != mode { mode = resolved }
+                if store.settings.autoWebtoonMode, manga.isWebtoonTagged, newValue == .automatic {
+                    autoWebtoonOverride = true
+                    if mode != .webtoon { mode = .webtoon }
+                } else if resolved != mode {
+                    mode = resolved
+                }
             }
         )
     }
@@ -1276,7 +1285,9 @@ struct ReaderView: View {
     }
 
     private func rememberMode() {
-        store.settings.readingMode = automaticMode ? .automatic : mode
+        if !autoWebtoonOverride {
+            store.settings.readingMode = automaticMode ? .automatic : mode
+        }
         store.settings.doublePage = doublePage
         store.settings.webtoonNextChapter = webtoonNextChapter
         store.settings.readerTapLayout = tapLayout
@@ -1332,7 +1343,14 @@ struct ReaderView: View {
         if !didLoadOnce {
             let stored = store.settings.readingMode
             automaticMode = stored == .automatic
-            mode = ReadingMode.resolved(stored, language: store.source(id: manga.sourceID)?.language)
+            autoWebtoonOverride = false
+            if store.settings.autoWebtoonMode, manga.isWebtoonTagged {
+                mode = .webtoon
+                automaticMode = false
+                autoWebtoonOverride = true
+            } else {
+                mode = ReadingMode.resolved(stored, language: store.source(id: manga.sourceID)?.language)
+            }
             doublePage = store.settings.doublePage || store.settings.aidoku.pagedPageLayout == .double
             webtoonNextChapter = store.settings.webtoonNextChapter && store.settings.aidoku.verticalInfiniteScroll
             tapLayout = store.settings.readerTapLayout

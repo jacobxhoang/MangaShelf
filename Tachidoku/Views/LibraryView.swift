@@ -11,6 +11,9 @@ struct LibraryView: View {
 
     @State private var query = ""
     @State private var section: LibrarySection = .shelf
+    /// Whether the Library / Updates switch sits at the top: hidden when Updates is its own tab.
+    let showsSectionPicker: Bool
+    let initialSection: LibrarySection
     @State private var reading: ReadingRequest?
     @State private var selectedCategory: String?
     @State private var showsCategories = false
@@ -24,6 +27,12 @@ struct LibraryView: View {
     /// and never on the main thread.
     @State private var sorted: [LibraryEntry] = []
     @State private var sortTask: Task<Void, Never>?
+
+    init(initialSection: LibrarySection = .shelf, showsSectionPicker: Bool = true) {
+        self.initialSection = initialSection
+        self.showsSectionPicker = showsSectionPicker
+        _section = State(initialValue: initialSection)
+    }
 
     private func resort() {
         let order = store.settings.librarySort
@@ -132,14 +141,16 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Section", selection: $section) {
-                    Text("Library").tag(LibrarySection.shelf)
-                    Text(updatesLabel).tag(LibrarySection.updates)
+                if showsSectionPicker {
+                    Picker("Section", selection: $section) {
+                        Text("Library").tag(LibrarySection.shelf)
+                        Text(updatesLabel).tag(LibrarySection.updates)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .padding(.horizontal, Space.edge)
+                    .padding(.top, Space.snug)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, Space.edge)
-                .padding(.top, Space.snug)
 
                 if section == .shelf {
                     if !store.library.isEmpty || !store.categories.isEmpty {
@@ -153,8 +164,8 @@ struct LibraryView: View {
                     updates
                 }
             }
-            .navigationTitle(isSelecting ? "\(selection.count) selected" : "Library")
-            .searchable(text: $query, prompt: "Search library")
+            .navigationTitle(isSelecting ? "\(selection.count) selected" : (section == .updates && !showsSectionPicker ? "Updates" : "Library"))
+            .searchable(text: $query, prompt: section == .updates && !showsSectionPicker ? "Search updates" : "Search library")
             .toolbar {
                 if isSelecting {
                     ToolbarItem(placement: .topBarLeading) {
@@ -196,7 +207,7 @@ struct LibraryView: View {
                         Button {
                             Task {
                                 await store.checkForUpdates()
-                                if store.newChapterCount > 0 { section = .updates }
+                                if store.newChapterCount > 0, showsSectionPicker { section = .updates }
                             }
                         } label: {
                             if store.isCheckingUpdates {
@@ -251,6 +262,12 @@ struct LibraryView: View {
                 MangaDetailView(manga: manga)
             }
             .task { resort() }
+            .onAppear {
+                if !showsSectionPicker { section = initialSection }
+            }
+            .onChange(of: showsSectionPicker) { _, shows in
+                if !shows { section = initialSection }
+            }
             .onChange(of: store.library) { resort() }
             .onChange(of: store.settings.librarySort) { resort() }
             .onChange(of: section) { _, newSection in
@@ -536,7 +553,8 @@ struct LibraryView: View {
             Text("Add titles from Browse.")
         } actions: {
             Button("Browse sources") {
-                store.selectedTab = .browse
+                let tabs = AppTab.normalized(store.settings.tabs)
+                store.selectedTab = tabs.contains(.browse) ? .browse : (tabs.first ?? .library)
             }
             .buttonStyle(.borderedProminent)
         }
@@ -652,9 +670,16 @@ struct LibraryView: View {
     }
 }
 
-private enum LibrarySection {
+enum LibrarySection {
     case shelf
     case updates
+}
+
+/// The Updates screen when Updates is a tab of its own.
+struct UpdatesView: View {
+    var body: some View {
+        LibraryView(initialSection: .updates, showsSectionPicker: false)
+    }
 }
 
 /// A set of picked titles, for the sheet that files them.

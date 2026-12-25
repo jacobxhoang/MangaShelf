@@ -21,25 +21,13 @@ struct RootView: View {
 
         ZStack {
             TabView(selection: $store.selectedTab) {
-                Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
-                    LibraryView()
-                }
-                // New chapters found by the update check show as a count on the tab, and leave
-                // as each one is opened.
-                .badge(store.newChapterCount)
-
-                Tab("Browse", systemImage: "square.grid.2x2", value: AppTab.browse) {
-                    BrowseView()
-                }
-
-                Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
-                    NavigationStack {
-                        HistoryView(showsLargeTitle: true)
+                ForEach(tabs) { tab in
+                    Tab(value: tab) {
+                        tabContent(for: tab)
+                    } label: {
+                        tabLabel(for: tab)
                     }
-                }
-
-                Tab("More", systemImage: "ellipsis.circle", value: AppTab.more) {
-                    MoreView()
+                    .badge(badge(for: tab))
                 }
             }
             .allowsHitTesting(!store.isStartingHostRuntime)
@@ -62,6 +50,19 @@ struct RootView: View {
         }
         .onChange(of: store.selectedTab) { _, tab in
             checkLock(tab)
+            // Remembered for the Default tab setting's "Last opened tab".
+            if store.isLoaded {
+                store.save()
+            }
+        }
+        .onChange(of: store.settings.tabs) { _, newTabs in
+            let normalized = AppTab.normalized(newTabs)
+            if normalized != newTabs {
+                store.settings.tabs = normalized
+            }
+            if !normalized.contains(store.selectedTab), let first = normalized.first {
+                store.selectedTab = first
+            }
         }
         .onChange(of: store.settings.aidoku.lockLibrary) { _, _ in
             checkLock(store.selectedTab)
@@ -89,9 +90,58 @@ struct RootView: View {
             }
         }
         .task {
+            if !tabs.contains(store.selectedTab), let first = tabs.first {
+                store.selectedTab = first
+            }
             checkLock(store.selectedTab)
         }
         .preferredColorScheme(forcedColorScheme)
+    }
+
+    /// The tabs to show, in the order chosen in Customize Tabs.
+    private var tabs: [AppTab] {
+        AppTab.normalized(store.settings.tabs)
+    }
+
+    @ViewBuilder
+    private func tabContent(for tab: AppTab) -> some View {
+        switch tab {
+        case .library:
+            LibraryView(showsSectionPicker: !tabs.contains(.updates))
+        case .updates:
+            UpdatesView()
+        case .browse:
+            BrowseView()
+        case .history:
+            NavigationStack {
+                HistoryView(showsLargeTitle: true)
+            }
+        case .downloads:
+            NavigationStack {
+                DownloadsView()
+            }
+        case .more:
+            MoreView()
+        }
+    }
+
+    @ViewBuilder
+    private func tabLabel(for tab: AppTab) -> some View {
+        if store.settings.showsTabLabels {
+            Label(tab.title, systemImage: tab.systemImage)
+        } else {
+            Image(systemName: tab.systemImage)
+                .accessibilityLabel(tab.title)
+        }
+    }
+
+    /// New chapters found by the update check show on the Updates tab, or on Library while
+    /// Updates is not a tab of its own.
+    private func badge(for tab: AppTab) -> Int {
+        guard store.newChapterCount > 0 else { return 0 }
+        if tab == .updates { return store.newChapterCount }
+        if tab == .library, !tabs.contains(.updates) { return store.newChapterCount }
+        return 0
     }
 
     /// Whether a tab asks for Face ID or the device passcode before it shows.
@@ -99,7 +149,7 @@ struct RootView: View {
         switch tab {
         case .library: return store.settings.aidoku.lockLibrary
         case .history: return store.settings.aidoku.lockHistoryTab
-        case .browse, .more: return false
+        case .updates, .browse, .downloads, .more: return false
         }
     }
 

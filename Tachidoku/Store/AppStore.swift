@@ -179,6 +179,7 @@ final class AppStore {
             progress = state.progress
             readChapters = state.readChapters
             settings = state.settings
+            settings.tabs = AppTab.normalized(settings.tabs)
             removedSampleBooks = state.removedSampleBooks ?? false
             removedLocalBooks = state.removedLocalBooks ?? false
             updates = state.updates ?? [:]
@@ -190,6 +191,7 @@ final class AppStore {
             readingTime.restore(state.readingTime ?? [:])
             lastAutomaticBackup = state.lastAutomaticBackup
             trackerLinks = state.trackerLinks ?? [:]
+            selectedTab = Self.startingTab(for: settings, lastOpened: state.lastOpenedTab)
         }
 
         if state != nil {
@@ -1927,6 +1929,20 @@ final class AppStore {
         var categories: [LibraryCategory]? = nil
         var readingTime: [String: Double]? = nil
         var trackerLinks: [String: TrackerLink]? = nil
+        var lastOpenedTab: AppTab? = nil
+    }
+
+    /// The tab the app opens with: the chosen default when it is shown, else the last tab
+    /// left open, else the first tab in the bar.
+    private static func startingTab(for settings: Settings, lastOpened: AppTab?) -> AppTab {
+        let tabs = AppTab.normalized(settings.tabs)
+        if let chosen = settings.defaultTab.tab, tabs.contains(chosen) {
+            return chosen
+        }
+        if settings.defaultTab == .lastOpened, let lastOpened, tabs.contains(lastOpened) {
+            return lastOpened
+        }
+        return tabs.first ?? .library
     }
 
     private let saveQueue = DispatchQueue(label: "Yomu.save", qos: .utility)
@@ -1973,7 +1989,8 @@ final class AppStore {
             lastAutomaticBackup: lastAutomaticBackup,
             categories: categories.isEmpty ? nil : categories,
             readingTime: readingTime.days.isEmpty ? nil : readingTime.days,
-            trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks
+            trackerLinks: trackerLinks.isEmpty ? nil : trackerLinks,
+            lastOpenedTab: selectedTab
         )
 
         saveCondition.lock()
