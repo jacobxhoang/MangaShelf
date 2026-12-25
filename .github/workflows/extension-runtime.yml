@@ -152,11 +152,14 @@ jobs:
       - name: Report failure
         if: failure()
         run: |
-          for log in test-1.log test-2.log; do
-            [ -f "$log" ] || continue
-            grep -E "error:|failed|XCTAssert|Expectation failed|Restarting after|Fatal error|Terminating|timed out" "$log" | sort -u | head -25 |
-              while IFS= read -r line; do echo "::error title=tests::${line:0:1000}"; done
-          done
+          log=test-2.log
+          [ -f "$log" ] || log=test-1.log
+          [ -f "$log" ] || exit 0
+          {
+            grep -E "error:|failed|XCTAssert|Expectation failed|Restarting after|Fatal error|Terminating|timed out" "$log" | sort -u | head -8 || true
+            echo "--- tail of $log ---"
+            tail -3 "$log" || true
+          } | while IFS= read -r line; do echo "::error title=tests::${line:0:1000}"; done
 
   jvm:
     name: Java runtime (${{ matrix.target }})
@@ -524,10 +527,17 @@ jobs:
               tail -120 ipa-build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY" || true
-            {
-              grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol|error: compile command failed|^[0-9]+\. |While evaluating request|Stack dump|PLEASE submit a bug report|IPA validation|Archive did not|doesn't export" ipa-build.log | head -12 || true
-              tail -5 ipa-build.log || true
-            } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+            if grep -q "Stack dump without symbol names" ipa-build.log; then
+              {
+                grep -E "While evaluating request|While running pass|PLEASE submit a bug report" ipa-build.log | head -2 || true
+                grep -A 8 "Stack dump without symbol names" ipa-build.log | tail -8 || true
+              } | head -10 | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+            else
+              {
+                grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol|IPA validation|Archive did not|doesn't export" ipa-build.log | head -8 || true
+                tail -4 ipa-build.log || true
+              } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+            fi
           else
             echo "### Unsigned IPA build failed before the build log was made" >> "$GITHUB_STEP_SUMMARY" || true
           fi
