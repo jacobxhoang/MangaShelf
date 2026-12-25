@@ -362,12 +362,13 @@ enum ReadingMode: String, Codable, CaseIterable, Identifiable {
     }
 
     var isPaged: Bool {
-        self == .pagedLTR || self == .pagedRTL
+        self == .pagedLTR || self == .pagedRTL || self == .vertical
     }
 
-    /// The modes shown in a vertical scroll: webtoon, vertical and continuous with gaps.
+    /// The modes shown in a vertical scroll: webtoon (pages meet as one strip) and continuous
+    /// with gaps (the same scroll, with space between the pages).
     var isWebtoonLike: Bool {
-        self == .webtoon || self == .vertical || self == .continuous
+        self == .webtoon || self == .continuous
     }
 
     /// Automatic picks a direction from the source's language, right to left for Japanese and

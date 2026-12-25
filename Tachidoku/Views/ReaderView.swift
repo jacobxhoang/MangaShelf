@@ -405,11 +405,12 @@ struct ReaderView: View {
     @ViewBuilder
     private var content: some View {
         switch mode {
-        case .webtoon, .vertical, .continuous:
+        case .webtoon, .continuous:
             ScrollView(.vertical) {
-                // Pages meet with no gap in webtoon mode, the way a strip reads; only the
-                // chapter divider and the end card bring their own space.
-                LazyVStack(spacing: 0) {
+                // Pages meet with no gap in webtoon mode, the way a strip reads; continuous
+                // keeps the same scroll with a gap between the pages. Only the chapter divider
+                // and the end card bring their own space.
+                LazyVStack(spacing: mode == .continuous ? 15 : 0) {
                     ForEach(Array(webtoonSections.enumerated()), id: \.element.id) { position, section in
                         if position > 0 {
                             webtoonDivider(for: section.chapter)
@@ -443,6 +444,56 @@ struct ReaderView: View {
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.05) { ids in
                 Task { @MainActor in
                     webtoonVisiblePagesChanged(ids)
+                }
+            }
+
+        case .vertical:
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(spreads) { spread in
+                            PagedSpreadView(
+                                manga: manga,
+                                chapter: chapter,
+                                pages: spread.pages,
+                                reversed: false,
+                                background: readerBackground,
+                                ink: ink,
+                                onTap: { fraction in handleTap(fraction) },
+                                onZoom: { zoomed in isZoomed = zoomed },
+                                onAspect: { id, ratio in
+                                    // The widths ahead are already known: only a new page writes.
+                                    if aspect[id] == nil { aspect[id] = ratio }
+                                }
+                            )
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(spread.id)
+                            // The next spread coming into view keeps the pages after it loading.
+                            .onAppear {
+                                if let index = spreads.firstIndex(where: { $0.id == spread.id }) {
+                                    preloadUpcoming(after: index)
+                                }
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: spreadBinding)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(isZoomed)
+                .onChange(of: viewSize) { _, _ in
+                    // After a rotation, back to the page being read.
+                    if let spread = currentSpread {
+                        proxy.scrollTo(spread.id, anchor: .center)
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if isAtEnd && !isLoading {
+                    chapterEnd
+                        .padding(.bottom, showChrome ? 124 : Space.section)
+                        .transition(.opacity)
                 }
             }
 
