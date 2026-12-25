@@ -254,6 +254,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ env.SUWAYOMI_COMMIT }}-${{ hashFiles('ExtensionHost/settings.gradle.kts', 'ExtensionHost/build.gradle.kts', 'ExtensionHost/host/build.gradle.kts', 'ExtensionHost/gradle.properties', 'ExtensionHost/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ env.SUWAYOMI_COMMIT }}-
+
       - name: Check out Suwayomi-Server
         uses: actions/checkout@v7
         with:
@@ -306,15 +316,15 @@ jobs:
         working-directory: ExtensionHost
         run: |
           set -uo pipefail
-          # A dependency fetch can fail on a busy network; a couple of retries keep a push from
-          # going red for that alone, and pipefail surfaces the real Gradle failure if it still
-          # fails.
-          for attempt in 1 2 3; do
+          # A dependency fetch can fail on a busy network; a few retries with a growing pause keep a
+          # push from going red for that alone, and pipefail surfaces the real Gradle failure if it
+          # still fails. Gradle retries individual requests itself (see gradle.properties).
+          for attempt in 1 2 3 4 5; do
             if bash ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              delay=$((attempt * 15))
+            if [ "$attempt" -lt 5 ]; then
+              delay=$((attempt * 20))
               echo "::warning title=host::Gradle build failed; retrying in ${delay}s"
               sleep "$delay"
             fi
@@ -489,6 +499,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ env.SUWAYOMI_COMMIT }}-${{ hashFiles('ExtensionHost/settings.gradle.kts', 'ExtensionHost/build.gradle.kts', 'ExtensionHost/host/build.gradle.kts', 'ExtensionHost/gradle.properties', 'ExtensionHost/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ env.SUWAYOMI_COMMIT }}-
+
       - name: Check out Suwayomi-Server
         uses: actions/checkout@v7
         with:
@@ -533,12 +553,15 @@ jobs:
         working-directory: ExtensionHost
         run: |
           set -uo pipefail
-          for attempt in 1 2 3; do
+          # Dependency downloads occasionally fail on a busy network; Gradle retries individual
+          # requests itself (see gradle.properties), and the whole build is retried with a growing
+          # pause if resolution still fails.
+          for attempt in 1 2 3 4 5; do
             if bash ./gradlew :host:classes --no-daemon --console=plain 2>&1 | tee host-build.log; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              delay=$((attempt * 15))
+            if [ "$attempt" -lt 5 ]; then
+              delay=$((attempt * 20))
               echo "::warning title=full-sweep ${{ matrix.name }}::Gradle build failed; retrying in ${delay}s"
               sleep "$delay"
             fi
