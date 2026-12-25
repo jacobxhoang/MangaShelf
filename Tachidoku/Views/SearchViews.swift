@@ -137,6 +137,10 @@ struct GlobalSearchView: View {
     @State private var loadingMore: Set<String> = []
     @State private var loadMoreErrors: [String: String] = [:]
 
+    /// How close to the end of a source's results the next page is asked for, so the titles
+    /// below are there before the reader reaches them.
+    private static let prefetchDistance = 16
+
     var body: some View {
         Group {
             if !didSearch {
@@ -249,20 +253,14 @@ struct GlobalSearchView: View {
                                 SearchResultRow(manga: manga, sourceName: group.target.name)
                             }
                             .onAppear {
-                                if manga.id == group.mangas.last?.id, group.hasNextPage,
-                                   !loadingMore.contains(group.id) {
-                                    loadMore(group)
-                                }
+                                guard group.hasNextPage, !loadingMore.contains(group.id),
+                                      let index = group.mangas.firstIndex(where: { $0.id == manga.id }),
+                                      index >= group.mangas.count - Self.prefetchDistance
+                                else { return }
+                                loadMore(group)
                             }
                         }
-                        if loadingMore.contains(group.id) {
-                            HStack(spacing: Space.snug) {
-                                ProgressView()
-                                Text("Loading more…")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else if let message = loadMoreErrors[group.id] {
+                        if let message = loadMoreErrors[group.id] {
                             Button {
                                 loadMore(group)
                             } label: {
@@ -270,7 +268,7 @@ struct GlobalSearchView: View {
                                     .font(.footnote)
                                     .multilineTextAlignment(.leading)
                             }
-                        } else if group.hasNextPage {
+                        } else if group.hasNextPage, !loadingMore.contains(group.id) {
                             Button("Load more") {
                                 loadMore(group)
                             }
@@ -492,16 +490,7 @@ struct TagSearchView: View {
                         Text("\(mangas.count) titles tagged “\(tag)”.")
                     }
 
-                    if isLoadingMore {
-                        Section {
-                            HStack(spacing: Space.snug) {
-                                ProgressView()
-                                Text("Loading more…")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } else if loadMoreFailed {
+                    if loadMoreFailed {
                         Section {
                             Button("Couldn't load more. Try again") {
                                 loadMoreFailed = false
@@ -577,8 +566,13 @@ struct TagSearchView: View {
         return try await source.search(query, filters: [], page: page)
     }
 
+    private static let prefetchDistance = 16
+
     private func requestMoreIfNeeded(after manga: Manga) {
-        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        guard hasMore, !isLoadingMore, !loadMoreFailed,
+              let index = mangas.firstIndex(where: { $0.id == manga.id }),
+              index >= mangas.count - Self.prefetchDistance
+        else { return }
         Task { await loadMore() }
     }
 

@@ -589,10 +589,7 @@ struct SourceBrowserView: View {
 
     @ViewBuilder
     private var loadMoreFooter: some View {
-        if isLoadingMore {
-            ProgressView()
-                .padding(.top, Space.tight)
-        } else if loadMoreFailed {
+        if loadMoreFailed {
             Button("Couldn't load more. Try again") {
                 loadMoreFailed = false
                 Task { await loadMore() }
@@ -602,8 +599,15 @@ struct SourceBrowserView: View {
         }
     }
 
+    /// How close to the end of the loaded titles the next page is asked for: far enough
+    /// ahead that the reader never waits at the bottom for it.
+    private static let prefetchDistance = 16
+
     private func requestMoreIfNeeded(after manga: Manga) {
-        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        guard hasMore, !isLoadingMore, !loadMoreFailed,
+              let index = mangas.firstIndex(where: { $0.id == manga.id }),
+              index >= mangas.count - Self.prefetchDistance
+        else { return }
         Task { await loadMore() }
     }
 
@@ -898,10 +902,7 @@ struct SubSourceBrowserView: View {
 
     @ViewBuilder
     private var loadMoreFooter: some View {
-        if isLoadingMore {
-            ProgressView()
-                .padding(.top, Space.tight)
-        } else if loadMoreFailed {
+        if loadMoreFailed {
             Button("Couldn't load more. Try again") {
                 loadMoreFailed = false
                 Task { await loadMore() }
@@ -911,8 +912,13 @@ struct SubSourceBrowserView: View {
         }
     }
 
+    private static let prefetchDistance = 16
+
     private func requestMoreIfNeeded(after manga: Manga) {
-        guard hasMore, !isLoadingMore, !loadMoreFailed, mangas.last?.id == manga.id else { return }
+        guard hasMore, !isLoadingMore, !loadMoreFailed,
+              let index = mangas.firstIndex(where: { $0.id == manga.id }),
+              index >= mangas.count - Self.prefetchDistance
+        else { return }
         Task { await loadMore() }
     }
 
