@@ -249,9 +249,11 @@ struct GlobalSearchView: View {
     }
 
     private func allTargets() async -> [SearchTarget] {
-        let sources = store.sourceSummaries.compactMap { summary in
-            store.source(id: summary.id).map { (summary.id, $0) }
-        }
+        let sources = store.sourceSummaries
+            .filter { !store.isSourceDisabled($0.id) }
+            .compactMap { summary in
+                store.source(id: summary.id).map { (summary.id, $0) }
+            }
         guard !sources.isEmpty else { return [] }
 
         // Each source is asked for its extensions at the same time, and their answers are put

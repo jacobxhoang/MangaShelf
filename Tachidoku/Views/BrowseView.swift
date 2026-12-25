@@ -28,12 +28,21 @@ struct BrowseView: View {
     @Environment(AppStore.self) private var store
 
     @State private var isImportingScript = false
+    @State private var isImportingLocal = false
     @State private var importError: String?
 
     private var scriptTypes: [UTType] {
         var types: [UTType] = [.plainText, .sourceCode, .text]
         if let javaScript = UTType(filenameExtension: "js") {
             types.insert(javaScript, at: 0)
+        }
+        return types
+    }
+
+    private var archiveTypes: [UTType] {
+        var types: [UTType] = [.zip]
+        if let cbz = UTType(filenameExtension: "cbz") {
+            types.insert(cbz, at: 0)
         }
         return types
     }
@@ -124,6 +133,10 @@ struct BrowseView: View {
                             NavigationLink(value: SourceRoute(id: item.id)) {
                                 SourceRow(item: item)
                             }
+                            .opacity(store.isSourceDisabled(item.id) ? 0.55 : 1)
+                            .contextMenu {
+                                sourceToggle(item.id, name: item.name)
+                            }
                         }
                     } header: {
                         Text("Anime sources")
@@ -138,6 +151,10 @@ struct BrowseView: View {
                             NavigationLink(value: SourceRoute(id: item.id)) {
                                 SourceRow(item: item)
                             }
+                            .opacity(store.isSourceDisabled(item.id) ? 0.55 : 1)
+                            .contextMenu {
+                                sourceToggle(item.id, name: item.name)
+                            }
                         }
                     } header: {
                         Text(animeSources.isEmpty ? "Sources" : "Manga sources")
@@ -149,8 +166,13 @@ struct BrowseView: View {
             .navigationTitle("Browse")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isImportingScript = true
+                    Menu {
+                        Button("Add source", systemImage: "doc.badge.plus") {
+                            isImportingScript = true
+                        }
+                        Button("Import local files", systemImage: "folder.badge.plus") {
+                            isImportingLocal = true
+                        }
                     } label: {
                         Label("Add source", systemImage: "plus")
                     }
@@ -189,6 +211,26 @@ struct BrowseView: View {
             } message: {
                 Text(importError ?? "")
             }
+            .fileImporter(
+                isPresented: $isImportingLocal,
+                allowedContentTypes: archiveTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    Task {
+                        for url in urls {
+                            do {
+                                _ = try await store.importLocalFile(url: url)
+                            } catch {
+                                importError = error.localizedDescription
+                            }
+                        }
+                    }
+                case .failure(let error):
+                    importError = error.localizedDescription
+                }
+            }
             .navigationDestination(for: SourceRoute.self) { route in
                 SourceBrowserView(sourceID: route.id)
             }
@@ -203,6 +245,14 @@ struct BrowseView: View {
             .navigationDestination(for: Manga.self) { manga in
                 MangaDetailView(manga: manga)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sourceToggle(_ id: String, name: String) -> some View {
+        let disabled = store.isSourceDisabled(id)
+        Button(disabled ? "Enable source" : "Disable source", systemImage: disabled ? "checkmark.circle" : "pause.circle") {
+            store.setSource(id, enabled: disabled)
         }
     }
 }

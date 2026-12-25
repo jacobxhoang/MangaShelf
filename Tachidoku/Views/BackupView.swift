@@ -17,6 +17,8 @@ struct BackupView: View {
     @State private var pendingRestore: Data?
     @State private var errorMessage: String?
     @State private var note: String?
+    @State private var showsNamePrompt = false
+    @State private var backupName = ""
 
     var body: some View {
         @Bindable var store = store
@@ -30,7 +32,7 @@ struct BackupView: View {
 
             Section {
                 Button {
-                    export()
+                    showsNamePrompt = true
                 } label: {
                     Label("Export backup", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
@@ -141,6 +143,13 @@ struct BackupView: View {
         } message: {
             Text("The library, reading progress and settings in the file replace the ones here. Downloads and extensions stay.")
         }
+        .alert("Name this backup", isPresented: $showsNamePrompt) {
+            TextField("Backup name", text: $backupName)
+            Button("Export") { export() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave it empty to use the date.")
+        }
         .alert(
             "Backup",
             isPresented: Binding(
@@ -217,7 +226,14 @@ struct BackupView: View {
     }()
 
     private var filename: String {
-        "Tachidoku " + Self.filenameDate.string(from: Date())
+        let trimmed = backupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Tachidoku " + Self.filenameDate.string(from: Date())
+        }
+        let safe = trimmed
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        return safe
     }
 
     private func export() {

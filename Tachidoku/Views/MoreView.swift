@@ -33,6 +33,15 @@ struct MoreView: View {
                             Label("Extension runtime", systemImage: "cpu")
                         }
                     }
+                    NavigationLink {
+                        ServersView()
+                    } label: {
+                        LabeledContent {
+                            Text("\(store.settings.servers.count)")
+                        } label: {
+                            Label("Media servers", systemImage: "server.rack")
+                        }
+                    }
                 } header: {
                     Text("Extensions")
                 } footer: {
@@ -73,6 +82,22 @@ struct MoreView: View {
 
                 Section {
                     NavigationLink {
+                        DictionaryView()
+                    } label: {
+                        LabeledContent {
+                            Text("\(store.dictionary.dictionaries.count)")
+                        } label: {
+                            Label("Dictionary", systemImage: "character.book.closed")
+                        }
+                    }
+                } header: {
+                    Text("Reference")
+                } footer: {
+                    Text("Import Yomitan-compatible dictionaries and look up words on a reader page with the system’s text recognizer.")
+                }
+
+                Section {
+                    NavigationLink {
                         DownloadsView()
                     } label: {
                         LabeledContent {
@@ -81,10 +106,11 @@ struct MoreView: View {
                             Label("Downloads", systemImage: "arrow.down.circle")
                         }
                     }
+                    Toggle("Parallel downloads", isOn: $store.settings.parallelDownloads)
                 } header: {
                     Text("Offline")
                 } footer: {
-                    Text("Chapters saved in the app’s container, readable in airplane mode.")
+                    Text("Chapters saved in the app’s container, readable in airplane mode. Parallel downloads fetch two chapters at once; turn it off for a server that limits simultaneous requests.")
                 }
 
                 Section {

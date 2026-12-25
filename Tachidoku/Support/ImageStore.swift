@@ -141,6 +141,24 @@ final class ImageStore: @unchecked Sendable {
                 chapterName: chapter.name
             )
 
+        case .remoteAuth(let url, let headers):
+            let key = "remote|\(url.absoluteString)" as NSString
+            if let cached = cache.object(forKey: key) {
+                return cached
+            }
+
+            if let image = await remoteImage(url, maxWidth: Self.pageWidth, headers: headers) {
+                store(image, forKey: key)
+                return image
+            }
+
+            return PageArt.make(
+                seed: page.index,
+                pageIndex: page.index,
+                title: manga.title,
+                chapterName: chapter.name
+            )
+
         case .hosted(let sourceID, let packageName, let index, let url, let imageUrl):
             let key = "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString
             if let cached = cache.object(forKey: key) {
@@ -178,6 +196,8 @@ final class ImageStore: @unchecked Sendable {
         case .file(let url):
             return cache.object(forKey: "file|\(url.path)" as NSString)
         case .remote(let url):
+            return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
+        case .remoteAuth(let url, _):
             return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
         case .hosted(let sourceID, _, let index, let url, let imageUrl):
             return cache.object(forKey: "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString)
@@ -487,6 +507,28 @@ final class ImageStore: @unchecked Sendable {
         }
 
         return fallback()
+    }
+
+    /// Whether a page is light enough to want dark text and a light background around it.
+    static func isLight(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return false }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        context.interpolationQuality = .low
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let red = Double(pixel[0]) / 255
+        let green = Double(pixel[1]) / 255
+        let blue = Double(pixel[2]) / 255
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.55
     }
 
     private func store(_ image: UIImage, forKey key: NSString) {

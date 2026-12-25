@@ -253,6 +253,8 @@ struct PageRef: Identifiable, Hashable {
         case file(URL)
         /// An image served over the network.
         case remote(URL)
+        /// An image on a server that needs its sign-in headers (Komga).
+        case remoteAuth(URL, [String: String])
         /// A page an extension downloads itself on the Yomu host: its client, headers, cookies
         /// and any unscrambling. `sourceID` is the host's source, `"source"` in its calls;
         /// `packageName` lets the host load only that extension's classes when it is asked for.
@@ -451,6 +453,7 @@ enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
     case black
     case dim
     case white
+    case auto
 
     var id: String { rawValue }
 
@@ -459,6 +462,7 @@ enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
         case .black: return "Black"
         case .dim: return "Dim"
         case .white: return "White"
+        case .auto: return "Auto"
         }
     }
 }
@@ -563,6 +567,12 @@ struct Settings: Codable, Hashable {
     var incognito: Bool = false
     /// How much the reader dims the pages, from 0 (off) to 1 (nearly black).
     var readerBrightness: Double = 0
+    /// Media servers (Komga) added to Browse.
+    var servers: [ServerAccount] = []
+    /// Sources turned off in Browse: their titles stay in the library.
+    var disabledSources: [String] = []
+    /// Download two chapters at once when the source allows it.
+    var parallelDownloads: Bool = true
 
     init() {}
 
@@ -582,6 +592,9 @@ struct Settings: Codable, Hashable {
         case backupSchedule
         case incognito
         case readerBrightness
+        case servers
+        case disabledSources
+        case parallelDownloads
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -602,6 +615,9 @@ struct Settings: Codable, Hashable {
         backupSchedule = try container.decodeIfPresent(BackupSchedule.self, forKey: .backupSchedule) ?? .off
         incognito = try container.decodeIfPresent(Bool.self, forKey: .incognito) ?? false
         readerBrightness = min(max(try container.decodeIfPresent(Double.self, forKey: .readerBrightness) ?? 0, 0), 1)
+        servers = try container.decodeIfPresent([ServerAccount].self, forKey: .servers) ?? []
+        disabledSources = try container.decodeIfPresent([String].self, forKey: .disabledSources) ?? []
+        parallelDownloads = try container.decodeIfPresent(Bool.self, forKey: .parallelDownloads) ?? true
     }
 }
 

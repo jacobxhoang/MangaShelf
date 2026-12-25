@@ -43,6 +43,10 @@ final class AppStore {
     /// The chapters and details a title last came back with: a title opens with its chapter
     /// count and list at once while the source is asked again.
     let chaptersCache: ChapterCache
+    /// CBZ archives imported from Files.
+    let localFiles: LocalLibrarySource
+    /// Yomitan dictionaries for looking words up while reading.
+    let dictionary: DictionaryStore
 
     /// Sources that run entirely on this device, as JavaScript files.
     private(set) var scriptedSources: [ScriptedSource] = []
@@ -90,6 +94,12 @@ final class AppStore {
         )
         chaptersCache = ChapterCache(
             root: directory.appendingPathComponent("Chapters", isDirectory: true)
+        )
+        localFiles = LocalLibrarySource(
+            root: directory.appendingPathComponent("LocalFiles", isDirectory: true)
+        )
+        dictionary = DictionaryStore(
+            root: directory.appendingPathComponent("Dictionaries", isDirectory: true)
         )
 
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -174,13 +184,23 @@ final class AppStore {
                 save()
             }
 
-            // Installs from before the local-file source was taken out drop its imports once.
+            // Installs from before the local-file source was taken out drop its old imports
+            // once; titles imported from Files now keep their archive beside them.
             if !removedLocalBooks {
                 removedLocalBooks = true
-                removeLocalBooks()
-                save()
+                let stale = library
+                    .filter { $0.manga.sourceID == "local" && !localFiles.contains(url: $0.manga.url) }
+                    .map(\.manga.id)
+                if !stale.isEmpty {
+                    let ids = Set(stale)
+                    library.removeAll { ids.contains($0.manga.id) }
+                    save()
+                }
             }
         }
+
+        downloads.parallelDownloads = settings.parallelDownloads
+        invalidateSourceCache()
 
         isLoaded = true
 
@@ -204,7 +224,15 @@ final class AppStore {
         async let readingTimeLoaded: Void = readingTime.loadIfNeeded()
         async let repositoriesLoaded: Void = extensionRepositories.loadSaved()
         async let backupsLoaded: Void = refreshAutomaticBackups()
-        _ = await (extensionsLoaded, downloadsLoaded, readingTimeLoaded, repositoriesLoaded, backupsLoaded)
+        async let dictionaryLoaded: Void = dictionary.load()
+        _ = await (
+            extensionsLoaded,
+            downloadsLoaded,
+            readingTimeLoaded,
+            repositoriesLoaded,
+            backupsLoaded,
+            dictionaryLoaded
+        )
         if !yomu_jvm_is_bundled() {
             warmRuntimeExtensions()
         }
@@ -488,7 +516,8 @@ final class AppStore {
     var sources: [any MangaSource] {
         var items: [any MangaSource] = scriptedSources.map { $0 as any MangaSource }
         items.append(contentsOf: runtimeSources)
-        return items
+        let disabled = Set(settings.disabledSources)
+        return items.filter { !disabled.contains($0.id) }
     }
 
     /// Lookups and listings built once and kept until the scripts, host sources or imported
@@ -514,9 +543,14 @@ final class AppStore {
         var lookup: [String: any MangaSource] = [:]
         for source in scriptedSources { lookup[source.id] = source }
 
+        let builtIn: [any MangaSource] = [localFiles]
+            + settings.servers.map { KomgaSource(account: $0) as any MangaSource }
+        for source in builtIn { lookup[source.id] = source }
+
         let hosted = Set(hostSources.map(\.packageName))
         var runtime: [any MangaSource] = []
-        runtime.reserveCapacity(hostSources.count + extensionStore.extensions.count)
+        runtime.reserveCapacity(builtIn.count + hostSources.count + extensionStore.extensions.count)
+        runtime.append(contentsOf: builtIn)
         for source in hostSources {
             runtime.append(source)
             lookup[source.id] = source
@@ -605,6 +639,57 @@ final class AppStore {
     func removeScript(_ source: ScriptedSource) {
         scriptLibrary.remove(source)
         scriptedSources.removeAll { $0.id == source.id }
+        invalidateSourceCache()
+    }
+
+    // MARK: - Local files and servers
+
+    /// Imports a CBZ archive from Files, adds it to the library and returns its title.
+    @MainActor
+    func importLocalFile(url: URL) async throws -> Manga {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.deletingPathExtension().lastPathComponent
+        let source = localFiles
+        let manga = try await Task.detached(priority: .userInitiated) {
+            let data = try Data(contentsOf: url)
+            return try source.importArchive(data: data, name: name)
+        }.value
+        invalidateSourceCache()
+        addToLibrary(manga)
+        return manga
+    }
+
+    @MainActor
+    func removeLocalFile(_ manga: Manga) {
+        localFiles.remove(manga)
+        removeFromLibrary(manga)
+        invalidateSourceCache()
+    }
+
+    func addServer(_ account: ServerAccount) {
+        settings.servers.append(account)
+        save()
+        invalidateSourceCache()
+    }
+
+    func removeServer(_ account: ServerAccount) {
+        settings.servers.removeAll { $0.id == account.id }
+        save()
+        invalidateSourceCache()
+    }
+
+    func isSourceDisabled(_ id: String) -> Bool {
+        settings.disabledSources.contains(id)
+    }
+
+    func setSource(_ id: String, enabled: Bool) {
+        if enabled {
+            settings.disabledSources.removeAll { $0 == id }
+        } else if !settings.disabledSources.contains(id) {
+            settings.disabledSources.append(id)
+        }
+        save()
         invalidateSourceCache()
     }
 
@@ -1453,10 +1538,19 @@ final class AppStore {
         readingTime.restore(backup.readingTime ?? [:])
         trackerLinks = backup.trackerLinks ?? [:]
         updates = [:]
-        // Backups written while the sample shelf or the local-file source existed can name
-        // titles those sources no longer offer.
+        // Backups written while the sample shelf existed can name titles it seeded; a local
+        // title whose archive is not in this install is dropped too.
         removeBooks(from: "demo")
-        removeBooks(from: "local")
+        let missingLocal = Set(
+            library
+                .filter { $0.manga.sourceID == "local" && !localFiles.contains(url: $0.manga.url) }
+                .map(\.manga.id)
+        )
+        if !missingLocal.isEmpty {
+            library.removeAll { missingLocal.contains($0.manga.id) }
+        }
+        downloads.parallelDownloads = settings.parallelDownloads
+        invalidateSourceCache()
         lastBackup = Date()
         save()
     }
@@ -1499,6 +1593,7 @@ final class AppStore {
     /// saves progress, and a mode change saves the settings — so only the newest state is
     /// written, at most a few times a second: the reader never waits on the disk.
     func save() {
+        downloads.parallelDownloads = settings.parallelDownloads
         let state = PersistedState(
             library: library,
             progress: progress,

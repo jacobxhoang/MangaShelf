@@ -285,12 +285,14 @@ final class DownloadStore {
 
     /// Chapters downloading side by side, so a queue of them keeps the extension runtime and the
     /// network busy instead of waiting for one chapter's page list before starting the next.
-    private static let parallelChapters = 2
+    /// Turned off in settings for servers that limit parallel requests.
+    var parallelDownloads = true
 
     @MainActor
     private func run() async {
         while !jobs.isEmpty {
-            let batch = Array(jobs.prefix(Self.parallelChapters))
+            let width = parallelDownloads ? 2 : 1
+            let batch = Array(jobs.prefix(width))
             jobs.removeFirst(batch.count)
             await withTaskGroup(of: Void.self) { group in
                 for job in batch {
@@ -432,6 +434,17 @@ final class DownloadStore {
         switch page.kind {
         case .remote(let url):
             let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw DownloadError.http(http.statusCode)
+            }
+            return data
+
+        case .remoteAuth(let url, let headers):
+            var request = URLRequest(url: url)
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 throw DownloadError.http(http.statusCode)
             }

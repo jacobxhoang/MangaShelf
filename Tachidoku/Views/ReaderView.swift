@@ -54,6 +54,11 @@ struct ReaderView: View {
     @State private var preload: Task<Void, Never>?
     /// Works out the page widths just ahead of the reader, a window at a time.
     @State private var aspectsTask: Task<Void, Never>?
+    /// In webtoon mode, pages advance on their own while this is on.
+    @State private var autoScroll = false
+    @State private var autoScrollTask: Task<Void, Never>?
+    /// The page being looked up in the imported dictionaries.
+    @State private var lookupPage: PageRef?
 
     /// The title's chapters, for the way on from the last page. Empty when it could not be read.
     @State private var chapters: [Chapter] = []
@@ -64,6 +69,7 @@ struct ReaderView: View {
 
     /// Width over height of a page's image, once it has loaded.
     @State private var aspect: [String: CGFloat] = [:]
+    @State private var autoBackgroundIsLight = false
     @State private var isZoomed = false
     @State private var viewSize: CGSize = .zero
     /// The title's chapter list, opened to move to another chapter without leaving the page.
@@ -166,12 +172,20 @@ struct ReaderView: View {
         case .black: return .black
         case .dim: return Color(white: 0.16)
         case .white: return .white
+        case .auto: return autoBackgroundIsLight ? .white : .black
         }
     }
 
     /// What sits on the page rather than on a bar: it has to contrast with the background.
     private var ink: Color {
-        store.settings.readerBackground == .white ? .black : .white
+        store.settings.readerBackground == .white
+            || (store.settings.readerBackground == .auto && autoBackgroundIsLight)
+            ? .black
+            : .white
+    }
+
+    private var autoBackgroundKey: String {
+        "\(currentPageID ?? "")|\(store.settings.readerBackground.rawValue)"
     }
 
     /// The last spread of the chapter is on screen.
@@ -242,14 +256,15 @@ struct ReaderView: View {
                 VStack {
                     HStack {
                         Spacer(minLength: 0)
-                        Image(systemName: "theatermasks.fill")
-                            .font(.footnote.weight(.semibold))
+                        Label("Incognito", systemImage: "theatermasks.fill")
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .frame(width: 34, height: 34)
-                            .glassEffect(.regular, in: .circle)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .glassEffect(.regular, in: .capsule)
                             .padding(.top, Space.tight)
                             .padding(.trailing, Space.edge)
-                            .accessibilityLabel("Incognito")
+                            .accessibilityLabel("Incognito reading")
                     }
                     Spacer(minLength: 0)
                 }
@@ -272,6 +287,14 @@ struct ReaderView: View {
             recordReadingTime()
             await load()
         }
+        .task(id: autoBackgroundKey) {
+            guard store.settings.readerBackground == .auto else { return }
+            let list = mode == .webtoon ? webtoonSections.flatMap(\.pages) : pages
+            guard let page = list.first(where: { $0.id == currentPageID }) ?? list.first else { return }
+            let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
+            guard !Task.isCancelled else { return }
+            autoBackgroundIsLight = ImageStore.isLight(image)
+        }
         .onAppear {
             // Reading should not let the screen go dark mid-page.
             UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn
@@ -281,6 +304,7 @@ struct ReaderView: View {
             handlePageChange()
         }
         .onChange(of: mode) { _, newMode in
+            if newMode != .webtoon { stopAutoScroll() }
             normalizePosition()
             if newMode == .webtoon { aspectsTask?.cancel() }
             resetWebtoonFeed()
@@ -325,6 +349,7 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             preload?.cancel()
             aspectsTask?.cancel()
+            autoScrollTask?.cancel()
             saveProgress()
             rememberMode()
             store.flush()
@@ -336,6 +361,9 @@ struct ReaderView: View {
                 guard next.id != chapter.id else { return }
                 open(next, finished: false)
             }
+        }
+        .sheet(item: $lookupPage) { page in
+            PageLookupSheet(page: page, manga: manga, chapter: chapter, dictionary: store.dictionary)
         }
     }
 
@@ -566,6 +594,11 @@ struct ReaderView: View {
                     if mode == .webtoon {
                         Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
                     }
+                    if !pages.isEmpty {
+                        Button("Look up text", systemImage: "character.book.closed") {
+                            openLookup()
+                        }
+                    }
                     Divider()
                     downloadAction
                     Divider()
@@ -655,6 +688,18 @@ struct ReaderView: View {
                     doublePage && mode.isPaged ? "\(mode.title) · Double page" : mode.title,
                     systemImage: mode.symbol
                 )
+                if mode == .webtoon {
+                    Button {
+                        toggleAutoScroll()
+                    } label: {
+                        Label(
+                            autoScroll ? "Pause" : "Auto-scroll",
+                            systemImage: autoScroll ? "pause.fill" : "play.fill"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(autoScroll ? "Pause auto-scroll" : "Start auto-scroll")
+                }
                 Spacer(minLength: Space.tight)
                 Text(tapHint)
                     .foregroundStyle(.secondary)
@@ -680,6 +725,57 @@ struct ReaderView: View {
                 currentPageID = pages[index].id
             }
         )
+    }
+
+    /// Looks up the text on the page on screen in the imported dictionaries.
+    private func openLookup() {
+        let list = mode == .webtoon ? webtoonSections.flatMap(\.pages) : pages
+        guard !list.isEmpty else { return }
+        lookupPage = list.first { $0.id == currentPageID } ?? list.first
+    }
+
+    /// Advances the webtoon a page at a time without touching the screen.
+    private func toggleAutoScroll() {
+        autoScroll.toggle()
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        guard autoScroll else { return }
+        autoScrollTask = Task { @MainActor in
+            while !Task.isCancelled, autoScroll {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, autoScroll else { return }
+                advanceAutoScroll()
+            }
+        }
+    }
+
+    private func advanceAutoScroll() {
+        let list = webtoonSections.flatMap(\.pages)
+        guard let first = list.first else {
+            autoScroll = false
+            return
+        }
+        guard let current = currentPageID,
+              let index = list.firstIndex(where: { $0.id == current })
+        else {
+            withAnimation(.easeInOut(duration: 1.2)) {
+                currentPageID = first.id
+            }
+            return
+        }
+        guard index + 1 < list.count else {
+            autoScroll = false
+            return
+        }
+        withAnimation(.easeInOut(duration: 1.2)) {
+            currentPageID = list[index + 1].id
+        }
+    }
+
+    private func stopAutoScroll() {
+        autoScroll = false
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
     }
 
     /// The pager's position, kept by page and mapped onto the spread it is in.
@@ -1073,6 +1169,7 @@ struct ReaderView: View {
     }
 
     private func close() {
+        stopAutoScroll()
         saveProgress()
         rememberMode()
         store.flush()
@@ -1083,6 +1180,7 @@ struct ReaderView: View {
     /// last page is marked read; one left early, or stepped away from through the chapter list,
     /// keeps whatever marks it had.
     private func open(_ next: Chapter, finished: Bool = true) {
+        stopAutoScroll()
         if finished {
             markRead(chapter)
             store.flush()
