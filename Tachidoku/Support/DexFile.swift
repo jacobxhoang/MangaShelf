@@ -46,6 +46,9 @@ struct DexMethodInfo {
     let codeOffset: Int
     /// The method's try blocks, for the exceptions its own code catches.
     let tries: [DexTry]
+    /// Where the method sits in its class's method list, for the call stack to name
+    /// it without the interpreter retaining its name string on every call.
+    let index: Int
 
     var isStatic: Bool { accessFlags & 0x0008 != 0 }
     var isAbstractOrNative: Bool { accessFlags & (0x0400 | 0x0100) != 0 }
@@ -60,6 +63,9 @@ struct DexClassInfo {
     let interfaces: [String]
     let accessFlags: UInt32
     let methods: [DexMethodInfo]
+    /// Where the class sits in the file's class list, for the call stack to name it
+    /// without the interpreter retaining its name string on every call.
+    let index: Int
 
     var isPublic: Bool { accessFlags & 0x0001 != 0 }
 }
@@ -274,7 +280,8 @@ struct DexFile {
                     superName: superName,
                     interfaces: interfaces,
                     accessFlags: accessFlags,
-                    methods: methods
+                    methods: methods,
+                    index: parsedClasses.count
                 )
             )
         }
@@ -363,7 +370,8 @@ struct DexFile {
                         registerCount: registerCount,
                         codeUnits: codeUnits,
                         codeOffset: code,
-                        tries: tries
+                        tries: tries,
+                        index: methods.count
                     )
                 )
             }
@@ -449,7 +457,9 @@ struct DexFile {
 
 // MARK: - Method table entries
 
-struct DexMethodReference {
+/// A method table entry. A class, not a struct: the interpreter fetches one for every
+/// `invoke`, and a reference is copied rather than four strings being retained each time.
+final class DexMethodReference {
     let owner: String
     let name: String
     let descriptor: String

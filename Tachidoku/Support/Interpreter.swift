@@ -134,9 +134,56 @@ enum RuntimeValue {
     case object(UInt32)
 }
 
+/// An instance's fields, keyed by the package's field reference index. A sorted run of
+/// pairs instead of a dictionary: an object has a handful of fields, and a lookup is
+/// then a few integer comparisons rather than a hash table probe.
+struct InstanceFields {
+    private var entries: [(key: Int, value: UInt64)] = []
+
+    var isEmpty: Bool { entries.isEmpty }
+
+    subscript(key: Int) -> UInt64? {
+        get {
+            var low = 0
+            var high = entries.count
+            while low < high {
+                let middle = (low + high) >> 1
+                if entries[middle].key < key {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            if low < entries.count, entries[low].key == key { return entries[low].value }
+            return nil
+        }
+        set {
+            var low = 0
+            var high = entries.count
+            while low < high {
+                let middle = (low + high) >> 1
+                if entries[middle].key < key {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            if low < entries.count, entries[low].key == key {
+                if let value = newValue {
+                    entries[low].value = value
+                } else {
+                    entries.remove(at: low)
+                }
+            } else if let value = newValue {
+                entries.insert((key: key, value: value), at: low)
+            }
+        }
+    }
+}
+
 final class HeapInstance {
     let className: String
-    var fields: [Int: UInt64] = [:]
+    var fields = InstanceFields()
 
     init(className: String) {
         self.className = className
@@ -172,24 +219,52 @@ enum HeapObject {
 }
 
 /// One method's registers. Reads and writes are checked so malformed code
-/// becomes an error rather than a crash.
+/// becomes an error rather than a crash. The words live in a raw buffer reused for
+/// the depth's calls: register accesses are the interpreter's hottest instructions,
+/// and a pointer read has no bounds or reference-count check of its own.
 final class Registers {
-    private var words: [UInt32]
+    private var words: UnsafeMutablePointer<UInt32>
+    private var capacity: Int
     private var count: Int
 
     init(count: Int) {
         self.count = max(count, 0)
-        words = [UInt32](repeating: 0, count: self.count)
+        capacity = max(self.count, 1)
+        words = UnsafeMutablePointer<UInt32>.allocate(capacity: capacity)
+        words.initialize(repeating: 0, count: capacity)
+    }
+
+    deinit {
+        words.deallocate()
     }
 
     /// Fits the file to a call of that many registers, zeroed: a file kept from an earlier
     /// call at the same depth is used again instead of allocating a new one.
     func reset(count newCount: Int) {
-        count = max(newCount, 0)
-        if words.count < count {
-            words = [UInt32](repeating: 0, count: count)
-        } else if count > 0 {
-            for index in 0..<count { words[index] = 0 }
+        let wanted = max(newCount, 0)
+        if wanted > capacity {
+            words.deallocate()
+            capacity = wanted
+            words = UnsafeMutablePointer<UInt32>.allocate(capacity: capacity)
+            words.initialize(repeating: 0, count: capacity)
+        } else if wanted > 0 {
+            words.update(repeating: 0, count: wanted)
+        }
+        count = wanted
+    }
+
+    /// Copies a call's argument words into the registers that hold them.
+    func setWords(_ values: [UInt32], at start: Int) {
+        let end = start + values.count
+        guard start >= 0, end <= count else {
+            for (offset, word) in values.enumerated() {
+                let index = start + offset
+                if index >= 0, index < count { words[index] = word }
+            }
+            return
+        }
+        for offset in 0..<values.count {
+            words[start + offset] = values[offset]
         }
     }
 
@@ -217,16 +292,24 @@ final class Registers {
 
     @inline(__always)
     func long(_ index: Int) throws -> Int64 {
-        let low = try word(index)
-        let high = try word(index + 1)
+        guard index >= 0, index + 1 < count else {
+            if index < 0 || index >= count { throw InterpreterError.badRegister(index) }
+            throw InterpreterError.badRegister(index + 1)
+        }
+        let low = words[index]
+        let high = words[index + 1]
         return Int64(bitPattern: UInt64(low) | UInt64(high) << 32)
     }
 
     @inline(__always)
     func setLong(_ value: Int64, _ index: Int) throws {
+        guard index >= 0, index + 1 < count else {
+            if index < 0 || index >= count { throw InterpreterError.badRegister(index) }
+            throw InterpreterError.badRegister(index + 1)
+        }
         let bits = UInt64(bitPattern: value)
-        try setWord(UInt32(bits & 0xFFFF_FFFF), index)
-        try setWord(UInt32(bits >> 32), index + 1)
+        words[index] = UInt32(bits & 0xFFFF_FFFF)
+        words[index + 1] = UInt32(bits >> 32)
     }
 
     @inline(__always)
@@ -241,16 +324,24 @@ final class Registers {
 
     @inline(__always)
     func double(_ index: Int) throws -> Double {
-        let low = try word(index)
-        let high = try word(index + 1)
+        guard index >= 0, index + 1 < count else {
+            if index < 0 || index >= count { throw InterpreterError.badRegister(index) }
+            throw InterpreterError.badRegister(index + 1)
+        }
+        let low = words[index]
+        let high = words[index + 1]
         return Double(bitPattern: UInt64(low) | UInt64(high) << 32)
     }
 
     @inline(__always)
     func setDouble(_ value: Double, _ index: Int) throws {
+        guard index >= 0, index + 1 < count else {
+            if index < 0 || index >= count { throw InterpreterError.badRegister(index) }
+            throw InterpreterError.badRegister(index + 1)
+        }
         let bits = value.bitPattern
-        try setWord(UInt32(bits & 0xFFFF_FFFF), index)
-        try setWord(UInt32(bits >> 32), index + 1)
+        words[index] = UInt32(bits & 0xFFFF_FFFF)
+        words[index + 1] = UInt32(bits >> 32)
     }
 }
 
@@ -267,12 +358,36 @@ final class VirtualMachine {
 
     typealias Native = (VirtualMachine, [UInt32]) throws -> RuntimeValue
 
-    /// What a method call lands on: the package's own method, a stand-in, or
-    /// nothing at all.
+    /// What a call is made through: a bound package method, a stand-in, or nothing.
+    /// Held by reference so the caches hold one pointer per call site.
     private enum Callable {
-        case method(DexClassInfo, DexMethodInfo)
+        case bound(BoundMethod)
         case native(Native)
         case missing
+
+        init(_ classInfo: DexClassInfo, _ method: DexMethodInfo) {
+            self = .bound(BoundMethod(classInfo, method))
+        }
+    }
+
+    /// One resolved method, held by reference so a cached call copies a pointer
+    /// rather than a class and method with their strings and arrays.
+    private final class BoundMethod {
+        let classInfo: DexClassInfo
+        let method: DexMethodInfo
+        init(_ classInfo: DexClassInfo, _ method: DexMethodInfo) {
+            self.classInfo = classInfo
+            self.method = method
+        }
+    }
+
+    /// What one virtual call site has resolved so far: the calls by receiver class,
+    /// and the receiver class that answered last. A call in a loop is almost always
+    /// on the same class again, and that answer is compared without hashing a key.
+    private final class VirtualCallSite {
+        var byOwner: [String: Callable] = [:]
+        var lastOwner: String?
+        var lastCallable: Callable?
     }
 
     private let dex: DexFile
@@ -285,30 +400,67 @@ final class VirtualMachine {
     /// indexed, kept by their string handle.
     private var utf16Units: [UInt32: [UInt16]] = [:]
     private var classHandles: [String: UInt32] = [:]
-    private var staticFields: [Int: UInt64] = [:]
+    private let staticFieldCount: Int
+    private let staticFieldValues: UnsafeMutablePointer<UInt64>
+    private let staticFieldFlags: UnsafeMutablePointer<UInt64>
     private var natives: [String: Native] = [:]
     /// Stand-ins that take any descriptor under one class and method name, for constructors
     /// whose Kotlin default arguments produce several shapes (Video, Hoster and their peers).
     var wildcardNatives: [String: (VirtualMachine, [UInt32], String) throws -> RuntimeValue] = [:]
-    /// One method's decoded instructions: a slot per code unit pointing at its operation
-    /// in `operationStore`, so fetching one is an array index instead of a dictionary lookup.
-    private final class OperationTable {
-        var slots: [Int32]
-        init(count: Int) { slots = [Int32](repeating: -1, count: count) }
+    /// One method's decoded form: its code units, and a slot per code unit. Kept by the
+    /// code item's offset, so a call reads both with one dictionary lookup and decoding
+    /// happens once per method. A slot holds the instruction's index in `operationStore`,
+    /// `unread` until the code unit is first reached, or the negated size of the payload
+    /// that starts there.
+    private final class CompiledMethod {
+        let units: [UInt16]
+        /// One slot per code unit: an instruction index in `operationStore`, the
+        /// unread marker until first reached, or the negated size of a payload.
+        let slots: UnsafeMutablePointer<Int32>
+
+        init(units: [UInt16]) {
+            self.units = units
+            slots = UnsafeMutablePointer<Int32>.allocate(capacity: max(units.count, 1))
+            slots.initialize(repeating: CompiledMethod.unread, count: max(units.count, 1))
+        }
+
+        deinit {
+            slots.deinitialize(count: max(units.count, 1))
+            slots.deallocate()
+        }
+
+        static let unread: Int32 = Int32.min
     }
-    private var operationTables: [Int: OperationTable] = [:]
+    private var compiledMethods: [Int: CompiledMethod] = [:]
     private var operationStore: [Dalvik.Operation] = []
-    /// Code units of the methods run so far, by their code item's offset: read from the
-    /// package once instead of copying them out on every call.
-    private var codeCache: [Int: [UInt16]] = [:]
     /// Register files by call depth, reused instead of allocated for every call.
     private var registerFiles: [Registers] = []
+    /// Argument words handed to a call, one buffer per call depth, so an invoke in a loop
+    /// reuses its array instead of making one per instruction.
+    private var argumentBuffers: [[UInt32]] = []
     /// String handles for the package's constant strings, by their string index.
     private var constantStrings: [Int: UInt32] = [:]
-    /// The calls already looked up, by the class and the method's member name, for static
-    /// and virtual lookups apart so neither needs a key string built on every call.
-    private var staticCallables: [String: [String: Callable]] = [:]
-    private var virtualCallables: [String: [String: Callable]] = [:]
+    /// Class names for type descriptors, by the type's pool index.
+    private var typeNames: [Int: String] = [:]
+    /// The calls already looked up: static and direct calls by their method reference in the
+    /// package, virtual calls by that reference and the receiver's class, and calls made by
+    /// name from the stand-ins by class and member. Kept apart so a call reads its
+    /// resolution with one lookup of an index or a name it already holds.
+    private var staticCallables: [Int: Callable] = [:]
+    private var virtualCallables: [Int: VirtualCallSite] = [:]
+    private var namedCallables: [String: [CallName: Callable]] = [:]
+    /// A class's methods by name and descriptor, built the first time one is looked up.
+    private var methodIndexes: [String: [String: DexMethodInfo]] = [:]
+    /// A class and everything it inherits from, built once per class: a lookup walks the
+    /// chain on every call, and building it walks the whole file.
+    private var supertypeChains: [String: [String]] = [:]
+    /// What a type check needs for a class: everything it is, and whether its chain leaves
+    /// this file (in which case the check cannot say no).
+    private struct TypeChain {
+        let names: Set<String>
+        let isOpen: Bool
+    }
+    private var typeChains: [String: TypeChain] = [:]
 
     /// Swift objects behind handles the interpreter holds but does not model —
     /// a URL, a list, an HTML element — for the library stand-ins.
@@ -353,14 +505,20 @@ final class VirtualMachine {
 
     /// The methods running right now, outermost first, and the stack as it stood
     /// when a call last failed — the pair that turns "it broke" into a location.
-    /// Kept as the class and method names already at hand: the text is built only
-    /// when something fails, not on every call.
+    /// Kept as the class and method's places in the file: neither retains a string on
+    /// every call, and the text is built only when something fails.
     private struct CallFrame {
-        let owner: String
-        let name: String
+        let classIndex: Int
+        let methodIndex: Int
     }
     private var frames: [CallFrame] = []
-    var callStack: [String] { frames.map { "\($0.owner).\($0.name)" } }
+    var callStack: [String] {
+        frames.map { frame in
+            let dexClass = dex.classes[frame.classIndex]
+            let method = dexClass.methods[frame.methodIndex]
+            return "\(dexClass.name).\(method.name)"
+        }
+    }
     private(set) var lastFailureStack: [String] = []
 
     /// Library enum constants handed out by stand-ins, cached by owner and name.
@@ -373,7 +531,17 @@ final class VirtualMachine {
     init(dex: DexFile, budget: Int = 20_000_000) {
         self.dex = dex
         self.budget = budget
+        staticFieldCount = dex.fieldReferences.count
+        staticFieldValues = UnsafeMutablePointer<UInt64>.allocate(capacity: max(staticFieldCount, 1))
+        staticFieldValues.initialize(repeating: 0, count: max(staticFieldCount, 1))
+        staticFieldFlags = UnsafeMutablePointer<UInt64>.allocate(capacity: max((staticFieldCount + 63) / 64, 1))
+        staticFieldFlags.initialize(repeating: 0, count: max((staticFieldCount + 63) / 64, 1))
         installNatives()
+    }
+
+    deinit {
+        staticFieldValues.deallocate()
+        staticFieldFlags.deallocate()
     }
 
     /// Counts a call from nothing, so a machine kept for the next call spends
@@ -411,6 +579,12 @@ final class VirtualMachine {
 
     private func words(for arguments: [RuntimeValue]) -> [UInt32] {
         var words: [UInt32] = []
+        words.reserveCapacity(arguments.count)
+        appendWords(arguments, to: &words)
+        return words
+    }
+
+    private func appendWords(_ arguments: [RuntimeValue], to words: inout [UInt32]) {
         for argument in arguments {
             switch argument {
             case .void:
@@ -431,7 +605,6 @@ final class VirtualMachine {
                 words.append(handle)
             }
         }
-        return words
     }
 
     /// Creates an instance of a class from the package, running the class's
@@ -451,7 +624,9 @@ final class VirtualMachine {
         return handle
     }
 
-    /// Calls a method on an instance the runtime holds.
+    /// Calls a method on an instance the runtime holds. The method's resolution is looked
+    /// up once per class and member and kept, so a callback called in a loop pays only the
+    /// call itself after the first.
     func call(
         method name: String,
         descriptor: String,
@@ -463,15 +638,19 @@ final class VirtualMachine {
         }
         let className = runtimeClassName(of: object)
         let before = instructionCount
-        let words = [receiver] + self.words(for: arguments)
+        var words: [UInt32] = []
+        words.reserveCapacity(arguments.count + 1)
+        words.append(receiver)
+        appendWords(arguments, to: &words)
 
-        if let (classInfo, method) = resolve(owner: className, name: name, descriptor: descriptor) {
+        switch callableNamed(owner: className, name: name, descriptor: descriptor) {
+        case .bound(let bound):
             let value: RuntimeValue
             do {
-                value = try execute(method: method, of: classInfo, arguments: words)
+                value = try execute(method: bound.method, of: bound.classInfo, arguments: words)
             } catch {
                 // Keep the path that reached the failure, after the stack unwinds.
-                lastFailureStack = callStack + ["\(classInfo.name).\(method.name)"]
+                lastFailureStack = callStack + ["\(bound.classInfo.name).\(bound.method.name)"]
                 throw error
             }
             return Outcome(
@@ -480,8 +659,7 @@ final class VirtualMachine {
                 instructions: instructionCount - before,
                 calls: callCount
             )
-        }
-        if let native = nativeFor(owner: className, name: name, descriptor: descriptor) {
+        case .native(let native):
             let value = try native(self, words)
             return Outcome(
                 value: value,
@@ -489,8 +667,9 @@ final class VirtualMachine {
                 instructions: instructionCount - before,
                 calls: callCount
             )
+        case .missing:
+            throw InterpreterError.missingMethod("\(className).\(name)\(descriptor)")
         }
-        throw InterpreterError.missingMethod("\(className).\(name)\(descriptor)")
     }
 
     /// The first stand-in along a class's own classes, its packages' classes, the interfaces it
@@ -511,6 +690,13 @@ final class VirtualMachine {
 
     /// A class and every class, interface and library supertype it inherits from, breadth first.
     func supertypeChain(of owner: String) -> [String] {
+        supertypeChainCached(of: owner)
+    }
+
+    /// The chain as one lookup, kept per class so a call does not walk the file again.
+    private func supertypeChainCached(of owner: String) -> [String] {
+        if let cached = supertypeChains[owner] { return cached }
+
         var result: [String] = []
         var queue: [String] = [owner]
         var seen = Set<String>()
@@ -529,7 +715,73 @@ final class VirtualMachine {
         if !seen.contains("java.lang.Object") {
             result.append("java.lang.Object")
         }
+        supertypeChains[owner] = result
         return result
+    }
+
+    /// A class's own methods by name and descriptor, built once: a resolve walks a
+    /// chain and scans every class's method list, and this keeps it to one dictionary.
+    private func methodIndex(for owner: String) -> [String: DexMethodInfo] {
+        if let cached = methodIndexes[owner] { return cached }
+        var index: [String: DexMethodInfo] = [:]
+        if let classInfo = dex.classNamed(owner) {
+            index.reserveCapacity(classInfo.methods.count)
+            for method in classInfo.methods {
+                index["\(method.name)\(method.descriptor)"] = method
+            }
+        }
+        methodIndexes[owner] = index
+        return index
+    }
+
+    /// The first method along the class's chain with a name and descriptor, given as
+    /// the member key ("name(descriptor)") the method indexes hold.
+    private func resolve(
+        owner: String,
+        member: String
+    ) -> (DexClassInfo, DexMethodInfo)? {
+        for current in supertypeChainCached(of: owner) {
+            if let method = methodIndex(for: current)[member] {
+                if let classInfo = dex.classNamed(current) {
+                    return (classInfo, method)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func resolve(
+        owner: String,
+        name: String,
+        descriptor: String
+    ) -> (DexClassInfo, DexMethodInfo)? {
+        resolve(owner: owner, member: "\(name)\(descriptor)")
+    }
+
+    /// The name and descriptor of a method a stand-in calls, as a dictionary key: both
+    /// are strings already at hand, so a lookup does not build a joined key string.
+    private struct CallName: Hashable {
+        let name: String
+        let descriptor: String
+    }
+
+    /// The call one of the library stand-ins makes by name, looked up once per class
+    /// and member and kept for the calls that follow.
+    private func callableNamed(owner: String, name: String, descriptor: String) -> Callable {
+        let key = CallName(name: name, descriptor: descriptor)
+        if let known = namedCallables[owner]?[key] { return known }
+
+        let member = "\(name)\(descriptor)"
+        let found: Callable
+        if let (classInfo, method) = resolve(owner: owner, member: member) {
+            found = Callable(classInfo, method)
+        } else if let native = nativeFor(owner: owner, name: name, descriptor: descriptor) {
+            found = .native(native)
+        } else {
+            found = .missing
+        }
+        namedCallables[owner, default: [:]][key] = found
+        return found
     }
 
     /// Whether an instance has a method, in the package's code or a stand-in.
@@ -674,6 +926,12 @@ final class VirtualMachine {
         natives[key] = native
     }
 
+    /// Registers a stand-in under another class's name: the same method on a
+    /// sibling type, as StrictMath is to Math.
+    func registerAlias(_ key: String, _ source: String) {
+        if let native = natives[source] { natives[key] = native }
+    }
+
     func registerWildcard(_ key: String, _ native: @escaping (VirtualMachine, [UInt32], String) throws -> RuntimeValue) {
         wildcardNatives[key] = native
     }
@@ -710,12 +968,30 @@ final class VirtualMachine {
         return array.words
     }
 
+    /// A static field's stored value, if one has been set: a slot array with a presence
+    /// bitmap, so `sget` in a loop (every Kotlin `object` reads its `INSTANCE`) never
+    /// hashes a dictionary key.
+    @inline(__always)
+    private func storedStaticField(at index: Int) -> UInt64? {
+        guard index >= 0, index < staticFieldCount else { return nil }
+        let mask = UInt64(1) << UInt64(index & 63)
+        guard staticFieldFlags[index >> 6] & mask != 0 else { return nil }
+        return staticFieldValues[index]
+    }
+
+    @inline(__always)
+    private func storeStaticField(_ value: UInt64, at index: Int) {
+        guard index >= 0, index < staticFieldCount else { return }
+        staticFieldValues[index] = value
+        staticFieldFlags[index >> 6] |= UInt64(1) << UInt64(index & 63)
+    }
+
     /// A static field's value. A class in the package is initialised the first
     /// time one of its static fields is read; a library class's companion
     /// object has not been set by anything, so one is made for it, to be
     /// answered by a stand-in.
     private func staticValue(at index: Int) -> UInt64 {
-        if let stored = staticFields[index] { return stored }
+        if let stored = storedStaticField(at: index) { return stored }
         guard index >= 0, index < dex.fieldReferences.count else { return 0 }
 
         let field = dex.fieldReferences[index]
@@ -726,17 +1002,17 @@ final class VirtualMachine {
                 } catch {
                     if trace { recentOperations.append("init \(owner.name) failed: \(error.localizedDescription)") }
                 }
-                if let stored = staticFields[index] { return stored }
+                if let stored = storedStaticField(at: index) { return stored }
             }
         }
         if (field.name == "Companion" || field.name == "INSTANCE"),
            field.type.hasPrefix("L"), field.type.hasSuffix(";") {
             let handle = singleton(of: DexFile.className(from: field.type))
-            staticFields[index] = UInt64(handle)
+            storeStaticField(UInt64(handle), at: index)
             return UInt64(handle)
         }
         if let known = libraryStaticFields["\(field.owner).\(field.name)"] {
-            staticFields[index] = known
+            storeStaticField(known, at: index)
             return known
         }
 
@@ -746,7 +1022,7 @@ final class VirtualMachine {
             let nestedName = DexFile.className(from: field.type)
             if nestedName == field.owner + "$" + field.name {
                 let handle = runtimeInstance(nestedName)
-                staticFields[index] = UInt64(handle)
+                storeStaticField(UInt64(handle), at: index)
                 return UInt64(handle)
             }
         }
@@ -755,7 +1031,7 @@ final class VirtualMachine {
         if field.type.hasPrefix("L"), field.type.hasSuffix(";"),
            DexFile.className(from: field.type) == field.owner {
             let handle = allocateForeign(field.owner, NativeEnum(field.name, 0))
-            staticFields[index] = UInt64(handle)
+            storeStaticField(UInt64(handle), at: index)
             return UInt64(handle)
         }
         return 0
@@ -767,6 +1043,16 @@ final class VirtualMachine {
 
     func hasDexClass(_ name: String) -> Bool {
         dex.classNamed(name) != nil
+    }
+
+    /// The superclass a package class names, when the package has one.
+    func classSuperName(_ name: String) -> String? {
+        dex.classNamed(name)?.superName
+    }
+
+    /// The interfaces a package class names directly.
+    func classInterfaceNames(_ name: String) -> [String] {
+        dex.classNamed(name)?.interfaces ?? []
     }
 
     /// A library enum constant, cached so the same object is handed out each time.
@@ -955,6 +1241,15 @@ final class VirtualMachine {
         return dex.types[index]
     }
 
+    /// The class name a type descriptor stands for, kept by its type index: a cast, an
+    /// `instance-of` and a `new-instance` in a loop ask for the same one every pass.
+    private func typeClassName(at index: Int) throws -> String {
+        if let cached = typeNames[index] { return cached }
+        let name = DexFile.className(from: try typeDescriptor(at: index))
+        typeNames[index] = name
+        return name
+    }
+
     private func checkFieldReference(_ index: Int) throws {
         guard index >= 0, index < dex.fieldReferences.count else {
             throw InterpreterError.badIndex("field \(index)")
@@ -980,28 +1275,26 @@ final class VirtualMachine {
         return file
     }
 
-    private func methodReference(_ index: Int) throws -> DexMethodReference {
-        guard index >= 0, index < dex.methodReferences.count else {
-            throw InterpreterError.badIndex("method \(index)")
+    /// The argument words an invoke passes, gathered from the instruction's packed
+    /// register list into a buffer reused per call depth.
+    private func argumentWords(_ op: Dalvik.Operation, in regs: Registers, depth: Int) throws -> [UInt32] {
+        while argumentBuffers.count <= depth {
+            argumentBuffers.append([])
         }
-        return dex.methodReferences[index]
-    }
-
-    private func resolve(
-        owner: String,
-        name: String,
-        descriptor: String
-    ) -> (DexClassInfo, DexMethodInfo)? {
-        for current in supertypeChain(of: owner) {
-            guard let classInfo = dex.classNamed(current) else { continue }
-            if let method = classInfo.methods.first(where: {
-                $0.name == name && $0.descriptor == descriptor
-            }) {
-                return (classInfo, method)
+        argumentBuffers[depth].removeAll(keepingCapacity: true)
+        let count = op.argumentCount
+        if op.hasRangeArguments {
+            let first = op.argumentRegisters
+            for position in 0..<count {
+                argumentBuffers[depth].append(try regs.word(first + position))
+            }
+        } else {
+            let packed = op.argumentRegisters
+            for position in 0..<count {
+                argumentBuffers[depth].append(try regs.word((packed >> (position * 4)) & 0xF))
             }
         }
-
-        return nil
+        return argumentBuffers[depth]
     }
 
     // MARK: - Type checks
@@ -1175,7 +1468,8 @@ final class VirtualMachine {
         "okio.ByteString": ["java.io.Serializable", "java.lang.Comparable"],
     ]
 
-    private func isInstance(_ handle: UInt32, of typeDescriptor: String) -> Bool {
+    private func isInstance(_ handle: UInt32, ofTypeAt index: Int) throws -> Bool {
+        let typeDescriptor = try typeDescriptor(at: index)
         guard let object = object(at: handle) else { return false }
 
         switch object {
@@ -1201,28 +1495,14 @@ final class VirtualMachine {
                 || typeDescriptor == "Ljava/lang/Cloneable;"
                 || typeDescriptor == "Ljava/io/Serializable;"
         case .instance(let instance):
-            let target = DexFile.className(from: typeDescriptor)
+            let target = try typeClassName(at: index)
             if target == "java.lang.Object" { return true }
+            if instance.className == target { return true }
 
-            var pending: [String] = [instance.className]
-            var seen = Set<String>()
-            while let current = pending.popLast() {
-                guard seen.insert(current).inserted else { continue }
-                if current == target { return true }
-                if let supertypes = Self.librarySupertypes[current] {
-                    pending.append(contentsOf: supertypes)
-                    continue
-                }
-                guard let classInfo = dex.classNamed(current) else {
-                    // The chain leaves this file, so the cast cannot be judged.
-                    return true
-                }
-                pending.append(contentsOf: classInfo.interfaces)
-                if let superName = classInfo.superName {
-                    pending.append(superName)
-                }
-            }
-            return false
+            let chain = typeChain(of: instance.className)
+            if chain.names.contains(target) { return true }
+            // The chain leaves this file, so the cast cannot be judged.
+            return chain.isOpen
         case .classObject(let descriptor):
             return typeDescriptor == "Ljava/lang/Object;"
                 || typeDescriptor == "Ljava/lang/Class;"
@@ -1230,32 +1510,60 @@ final class VirtualMachine {
         }
     }
 
+    /// Everything an instance of a class is, and whether the chain leaves this file.
+    /// Built once per class: a cast and an `instance-of` walk the graph on their own.
+    private func typeChain(of className: String) -> TypeChain {
+        if let cached = typeChains[className] { return cached }
+
+        var names = Set<String>()
+        var isOpen = false
+        var pending: [String] = [className]
+        while let current = pending.popLast() {
+            guard names.insert(current).inserted else { continue }
+            if let supertypes = Self.librarySupertypes[current] {
+                pending.append(contentsOf: supertypes)
+                continue
+            }
+            guard let classInfo = dex.classNamed(current) else {
+                // The chain leaves this file, so the cast cannot be judged.
+                isOpen = true
+                continue
+            }
+            pending.append(contentsOf: classInfo.interfaces)
+            if let superName = classInfo.superName {
+                pending.append(superName)
+            }
+        }
+        let chain = TypeChain(names: names, isOpen: isOpen)
+        typeChains[className] = chain
+        return chain
+    }
+
     // MARK: - Calling
 
     private func invoke(
-        reference: DexMethodReference,
+        referenceIndex: Int,
         opcode: UInt16,
         argumentWords: [UInt32],
         caller: DexClassInfo
     ) throws -> RuntimeValue {
-        let key = reference.key
-        if trace { recentOperations.append("invoke \(key)") }
+        guard referenceIndex >= 0, referenceIndex < dex.methodReferences.count else {
+            throw InterpreterError.badIndex("method \(referenceIndex)")
+        }
+        if trace { recentOperations.append("invoke \(dex.methodReferences[referenceIndex].key)") }
 
         switch opcode {
         case 0x6F, 0x75:
             // invoke-super: the superclass's method, not the receiver's own.
             if let superName = caller.superName {
-                if let (classInfo, method) = resolve(
-                    owner: superName,
-                    name: reference.name,
-                    descriptor: reference.descriptor
-                ) {
-                    return try execute(method: method, of: classInfo, arguments: argumentWords)
-                }
-                if let native = nativeFor(owner: superName, name: reference.name, descriptor: reference.descriptor) {
-                    return try native(self, argumentWords)
+                let target = callableVirtual(referenceIndex: referenceIndex, owner: superName)
+                if case .missing = target {
+                    // Fall through to the stand-in keyed by the reference's own owner.
+                } else {
+                    return try perform(target, argumentWords: argumentWords, referenceIndex: referenceIndex)
                 }
             }
+            let key = dex.methodReferences[referenceIndex].key
             if let native = natives[key] {
                 return try native(self, argumentWords)
             }
@@ -1263,85 +1571,100 @@ final class VirtualMachine {
 
         case 0x71, 0x77, 0x70, 0x76:
             // invoke-static and invoke-direct
-            let target = callable(reference, owner: reference.owner, nativesFirst: true)
-            return try perform(target, argumentWords: argumentWords, key: key)
+            let target = callableStatic(referenceIndex: referenceIndex)
+            return try perform(target, argumentWords: argumentWords, referenceIndex: referenceIndex)
 
         default:
             // invoke-virtual, invoke-super and invoke-interface
             guard let receiver = argumentWords.first else {
-                throw InterpreterError.arguments("\(key) has no receiver")
+                throw InterpreterError.arguments(
+                    "\(dex.methodReferences[referenceIndex].key) has no receiver"
+                )
             }
             guard receiver != 0 else {
-                throw InterpreterError.nullReference(key)
+                throw InterpreterError.nullReference(dex.methodReferences[referenceIndex].key)
             }
 
             let actualClass: String
-            switch object(at: receiver) {
-            case .instance(let instance)?:
-                actualClass = instance.className
-            case .string?:
-                actualClass = "java.lang.String"
-            case .array?:
-                actualClass = "java.lang.Object"
-            case .classObject?:
-                actualClass = "java.lang.Class"
-            case nil:
-                throw InterpreterError.nullReference(key)
+            if let object = object(at: receiver) {
+                actualClass = runtimeClassName(of: object)
+            } else {
+                throw InterpreterError.nullReference(dex.methodReferences[referenceIndex].key)
             }
 
-            let target = callable(reference, owner: actualClass, nativesFirst: false)
-            return try perform(target, argumentWords: argumentWords, key: key)
+            let target = callableVirtual(referenceIndex: referenceIndex, owner: actualClass)
+            return try perform(target, argumentWords: argumentWords, referenceIndex: referenceIndex)
         }
     }
 
-    /// The call a method reference lands on in the given class: the package's own
-    /// method or a stand-in, looked up once and kept for the calls that follow.
-    private func callable(
-        _ reference: DexMethodReference,
-        owner: String,
-        nativesFirst: Bool
-    ) -> Callable {
-        if nativesFirst {
-            if let known = staticCallables[owner]?[reference.member] { return known }
-        } else if let known = virtualCallables[owner]?[reference.member] {
-            return known
+    /// The call a static or direct method reference lands on: the stand-in registered for
+    /// its owner if there is one, the package's own method, or a stand-in along the chain.
+    /// Looked up once per reference and kept for the calls that follow.
+    private func callableStatic(referenceIndex: Int) -> Callable {
+        if let known = staticCallables[referenceIndex] { return known }
+
+        let reference = dex.methodReferences[referenceIndex]
+        let found: Callable
+        if let native = natives[reference.key] {
+            found = .native(native)
+        } else if let (classInfo, method) = resolve(owner: reference.owner, member: reference.member) {
+            found = Callable(classInfo, method)
+        } else if let native = nativeFor(owner: reference.owner, name: reference.name, descriptor: reference.descriptor) {
+            found = .native(native)
+        } else {
+            found = .missing
+        }
+        staticCallables[referenceIndex] = found
+        return found
+    }
+
+    /// The call a method reference lands on for an object of `owner`: the package's own
+    /// method or a stand-in, looked up once per class and reference.
+    private func callableVirtual(referenceIndex: Int, owner: String) -> Callable {
+        let site: VirtualCallSite
+        if let existing = virtualCallables[referenceIndex] {
+            site = existing
+            if let lastOwner = site.lastOwner, let last = site.lastCallable, lastOwner == owner {
+                return last
+            }
+            if let known = site.byOwner[owner] {
+                site.lastOwner = owner
+                site.lastCallable = known
+                return known
+            }
+        } else {
+            let created = VirtualCallSite()
+            virtualCallables[referenceIndex] = created
+            site = created
         }
 
-        let member = owner + "." + reference.member
+        let reference = dex.methodReferences[referenceIndex]
         let found: Callable
-        if nativesFirst, let native = natives[member] {
-            found = .native(native)
-        } else if let (classInfo, method) = resolve(
-            owner: owner,
-            name: reference.name,
-            descriptor: reference.descriptor
-        ) {
-            found = .method(classInfo, method)
+        if let (classInfo, method) = resolve(owner: owner, member: reference.member) {
+            found = Callable(classInfo, method)
         } else if let native = nativeFor(owner: owner, name: reference.name, descriptor: reference.descriptor) {
             found = .native(native)
         } else {
             found = .missing
         }
-        if nativesFirst {
-            staticCallables[owner, default: [:]][reference.member] = found
-        } else {
-            virtualCallables[owner, default: [:]][reference.member] = found
-        }
+        site.byOwner[owner] = found
+        site.lastOwner = owner
+        site.lastCallable = found
         return found
     }
 
     private func perform(
         _ callable: Callable,
         argumentWords: [UInt32],
-        key: String
+        referenceIndex: Int
     ) throws -> RuntimeValue {
         switch callable {
-        case .method(let classInfo, let method):
-            return try execute(method: method, of: classInfo, arguments: argumentWords)
+        case .bound(let bound):
+            return try execute(method: bound.method, of: bound.classInfo, arguments: argumentWords)
         case .native(let native):
             return try native(self, argumentWords)
         case .missing:
-            throw InterpreterError.missingMethod(key)
+            throw InterpreterError.missingMethod(dex.methodReferences[referenceIndex].key)
         }
     }
 
@@ -1362,32 +1685,32 @@ final class VirtualMachine {
             )
         }
 
-        let units: [UInt16]
-        if let cached = codeCache[method.codeOffset] {
-            units = cached
+        let compiled: CompiledMethod
+        if let cached = compiledMethods[method.codeOffset] {
+            compiled = cached
         } else {
             let loaded = dex.codeUnits(at: method.codeOffset, count: method.codeUnits)
-            codeCache[method.codeOffset] = loaded
-            units = loaded
+            let created = CompiledMethod(units: loaded)
+            compiledMethods[method.codeOffset] = created
+            compiled = created
         }
-        let table: OperationTable
-        if let cached = operationTables[method.codeOffset] {
-            table = cached
-        } else {
-            let created = OperationTable(count: units.count)
-            operationTables[method.codeOffset] = created
-            table = created
-        }
-        let regs = registerFile(at: level, count: method.registerCount)
+        let units = compiled.units
+        let slots = compiled.slots
         guard method.registerCount >= arguments.count else {
             throw InterpreterError.arguments("\(classInfo.name).\(method.name)")
         }
-        for (offset, word) in arguments.enumerated() {
-            try regs.setWord(word, method.registerCount - arguments.count + offset)
+        let regs = registerFile(at: level, count: method.registerCount)
+        if !arguments.isEmpty {
+            regs.setWords(arguments, at: method.registerCount - arguments.count)
         }
 
+        // The return type decides how a return-wide reads its register, and the
+        // descriptor cannot change while the method runs: ask once per call.
+        let returnsFloat = method.descriptor.hasSuffix(")F")
+        let returnsDouble = method.descriptor.hasSuffix(")D")
+
         callCount += 1
-        frames.append(CallFrame(owner: classInfo.name, name: method.name))
+        frames.append(CallFrame(classIndex: classInfo.index, methodIndex: method.index))
         defer { _ = frames.popLast() }
 
         var pc = 0
@@ -1399,24 +1722,27 @@ final class VirtualMachine {
             guard instructionCount < budget else { throw InterpreterError.budget }
             instructionCount += 1
 
-            // A payload is data embedded in the code stream; stepping into one
-            // (the spec says not to) skips its words rather than executing them.
-            if Dalvik.isPayloadMarker(units[pc]) {
-                pc += payloadSize(units: units, at: pc)
-                continue
-            }
-
-            let slot = table.slots[pc]
+            // The instruction at this code unit, decoded once: a payload is data
+            // embedded in the code stream (the spec says not to step into one, so
+            // its words are skipped) and is kept in the same slot as a skip count.
             let op: Dalvik.Operation
+            let slot = slots[pc]
             if slot >= 0 {
                 op = operationStore[Int(slot)]
-            } else {
-                guard let decoded = Dalvik.operation(units: units, at: pc) else {
-                    throw InterpreterError.malformed("an instruction at code unit \(pc)")
-                }
+            } else if slot > Int32.min {
+                pc -= Int(slot)
+                continue
+            } else if Dalvik.isPayloadMarker(units[pc]) {
+                let skip = payloadSize(units: units, at: pc)
+                slots[pc] = Int32(-skip)
+                pc += skip
+                continue
+            } else if let decoded = Dalvik.operation(units: units, at: pc) {
                 operationStore.append(decoded)
-                table.slots[pc] = Int32(operationStore.count - 1)
+                slots[pc] = Int32(operationStore.count - 1)
                 op = decoded
+            } else {
+                throw InterpreterError.malformed("an instruction at code unit \(pc)")
             }
 
             if trace {
@@ -1486,12 +1812,12 @@ final class VirtualMachine {
             case 0x0E:
                 return .void
             case 0x0F:
-                if returnType(of: method.descriptor) == "F" {
+                if returnsFloat {
                     return .float(try regs.float(op.a))
                 }
                 return .int(try regs.int(op.a))
             case 0x10:
-                if returnType(of: method.descriptor) == "D" {
+                if returnsDouble {
                     return .double(try regs.double(op.a))
                 }
                 return .long(try regs.long(op.a))
@@ -1521,19 +1847,18 @@ final class VirtualMachine {
             case 0x1F:
                 let handle = try regs.word(op.a)
                 if handle != 0 {
-                    let type = try typeDescriptor(at: op.reference)
-                    if trace { recentOperations.append("cast \(type)") }
-                    guard isInstance(handle, of: type) else {
+                    if trace { recentOperations.append("cast \(try typeDescriptor(at: op.reference))") }
+                    guard try isInstance(handle, ofTypeAt: op.reference) else {
                         throw InterpreterError.cast(
-                            "\(describe(.object(handle))) cannot be cast to \(type)"
+                            "\(describe(.object(handle))) cannot be cast to \(try typeDescriptor(at: op.reference))"
                         )
                     }
                 }
             case 0x20:
                 let handle = try regs.word(op.b)
-                let type = try typeDescriptor(at: op.reference)
-                if trace { recentOperations.append("instanceof \(type)") }
-                try regs.setInt(handle != 0 && isInstance(handle, of: type) ? 1 : 0, op.a)
+                if trace { recentOperations.append("instanceof \(try typeDescriptor(at: op.reference))") }
+                let matches = try isInstance(handle, ofTypeAt: op.reference)
+                try regs.setInt(matches ? 1 : 0, op.a)
             case 0x27:
                 let handle = try regs.word(op.a)
                 guard handle != 0 else { throw InterpreterError.nullReference("throw") }
@@ -1553,9 +1878,8 @@ final class VirtualMachine {
                 try regs.setInt(Int32(array.count), op.a)
 
             case 0x22:
-                let descriptor = try typeDescriptor(at: op.reference)
-                if trace { recentOperations.append("new \(descriptor)") }
-                let className = DexFile.className(from: descriptor)
+                if trace { recentOperations.append("new \(try typeDescriptor(at: op.reference))") }
+                let className = try typeClassName(at: op.reference)
                 try regs.setWord(allocate(.instance(HeapInstance(className: className))), op.a)
 
             case 0x23:
@@ -1579,7 +1903,19 @@ final class VirtualMachine {
                 guard descriptor.hasPrefix("[") else {
                     throw InterpreterError.malformed("filled-new-array of \(descriptor)")
                 }
-                let words = try op.arguments.map { try regs.word($0) }
+                var words: [UInt32] = []
+                words.reserveCapacity(op.argumentCount)
+                if op.hasRangeArguments {
+                    let first = op.argumentRegisters
+                    for position in 0..<op.argumentCount {
+                        words.append(try regs.word(first + position))
+                    }
+                } else {
+                    let packed = op.argumentRegisters
+                    for position in 0..<op.argumentCount {
+                        words.append(try regs.word((packed >> (position * 4)) & 0xF))
+                    }
+                }
                 let array = HeapArray(typeDescriptor: descriptor, words: words)
                 pending = .object(allocate(.array(array)))
 
@@ -1663,20 +1999,21 @@ final class VirtualMachine {
 
             case 0x67...0x6D:
                 try checkFieldReference(op.reference)
-                staticFields[op.reference] = try readField(
-                    kind: Int(op.opcode - 0x67),
-                    from: op.a,
-                    in: regs
+                storeStaticField(
+                    try readField(
+                        kind: Int(op.opcode - 0x67),
+                        from: op.a,
+                        in: regs
+                    ),
+                    at: op.reference
                 )
 
             // MARK: calls
             case 0x6E...0x72, 0x74...0x78:
-                let reference = try methodReference(op.reference)
-                let words = try op.arguments.map { try regs.word($0) }
                 pending = try invoke(
-                    reference: reference,
+                    referenceIndex: op.reference,
                     opcode: op.opcode,
-                    argumentWords: words,
+                    argumentWords: try argumentWords(op, in: regs, depth: level),
                     caller: classInfo
                 )
 
@@ -1787,7 +2124,7 @@ final class VirtualMachine {
                 next = try jump(op.target, in: units)
 
             case 0x2B, 0x2C:
-                next = try switchTarget(op, key: try regs.int(op.a), units: units)
+                next = try switchTarget(op, at: instructionPC, key: try regs.int(op.a), units: units)
 
             case 0x2D...0x31:
                 try regs.setInt(try compare(op, in: regs), op.a)
@@ -1831,11 +2168,6 @@ final class VirtualMachine {
 
     // MARK: - Operand helpers
 
-    private func returnType(of descriptor: String) -> String {
-        guard let separator = descriptor.lastIndex(of: ")") else { return "V" }
-        return String(descriptor[descriptor.index(after: separator)...])
-    }
-
     private func jump(_ target: Int, in units: [UInt16]) throws -> Int {
         guard target >= 0, target <= units.count else {
             throw InterpreterError.malformed("branch to code unit \(target)")
@@ -1843,7 +2175,12 @@ final class VirtualMachine {
         return target
     }
 
-    private func switchTarget(_ op: Dalvik.Operation, key: Int32, units: [UInt16]) throws -> Int {
+    private func switchTarget(
+        _ op: Dalvik.Operation,
+        at instructionIndex: Int,
+        key: Int32,
+        units: [UInt16]
+    ) throws -> Int {
         let payload = op.target
         guard payload >= 0, payload + 2 <= units.count else {
             throw InterpreterError.malformed("switch payload at \(payload)")
@@ -1858,7 +2195,7 @@ final class VirtualMachine {
                 bitPattern: UInt32(units[payload + 2]) | UInt32(units[payload + 3]) << 16
             )
             let delta = Int(key) - Int(firstKey)
-            guard delta >= 0, delta < size else { return op.index + op.width }
+            guard delta >= 0, delta < size else { return instructionIndex + op.width }
             let entry = payload + 4 + delta * 2
             guard entry + 1 < units.count else {
                 throw InterpreterError.malformed("packed-switch entry")
@@ -1866,7 +2203,7 @@ final class VirtualMachine {
             let offset = Int32(
                 bitPattern: UInt32(units[entry]) | UInt32(units[entry + 1]) << 16
             )
-            return try jump(op.index + Int(offset), in: units)
+            return try jump(instructionIndex + Int(offset), in: units)
         }
 
         guard units[payload] == 0x0200 else {
@@ -1878,20 +2215,29 @@ final class VirtualMachine {
         guard targetsStart + size * 2 <= units.count else {
             throw InterpreterError.malformed("sparse-switch size")
         }
-        for position in 0..<size {
-            let entry = keysStart + position * 2
+        // The keys are sorted by the file format, so a switch with many cases is bisected.
+        var low = 0
+        var high = size - 1
+        while low <= high {
+            let middle = (low + high) >> 1
+            let entry = keysStart + middle * 2
             let candidate = Int32(
                 bitPattern: UInt32(units[entry]) | UInt32(units[entry + 1]) << 16
             )
             if candidate == key {
-                let target = targetsStart + position * 2
+                let target = targetsStart + middle * 2
                 let offset = Int32(
                     bitPattern: UInt32(units[target]) | UInt32(units[target + 1]) << 16
                 )
-                return try jump(op.index + Int(offset), in: units)
+                return try jump(instructionIndex + Int(offset), in: units)
+            }
+            if candidate < key {
+                low = middle + 1
+            } else {
+                high = middle - 1
             }
         }
-        return op.index + op.width
+        return instructionIndex + op.width
     }
 
     /// The handler a thrown instruction goes to in this method, if one of

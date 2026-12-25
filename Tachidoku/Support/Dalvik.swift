@@ -307,11 +307,11 @@ enum Dalvik {
     }
 
     /// One instruction with the operands the interpreter needs, decoded from its
-    /// format (see the instruction formats document).
+    /// format (see the instruction formats document). The type holds no reference
+    /// values, so fetching a decoded instruction while the interpreter runs copies
+    /// plain integers and never touches a retain count.
     struct Operation {
-        let index: Int
         let opcode: UInt16
-        let name: String
         let width: Int
         var a: Int = 0
         var b: Int = 0
@@ -321,8 +321,24 @@ enum Dalvik {
         var reference: Int = 0
         /// Absolute branch target, in code units.
         var target: Int = 0
-        /// Argument registers of an invoke or filled-new-array.
-        var arguments: [Int] = []
+        /// How many argument registers an invoke or filled-new-array passes.
+        var argumentCount: Int = 0
+        /// The argument registers: for the 35c form the five 4-bit registers packed
+        /// low to high, and for the 3rc form the first register of the run.
+        var argumentRegisters: Int = 0
+
+        /// The instruction's name, built only when something asks (trace and errors).
+        var name: String { Dalvik.name(of: opcode) }
+
+        /// Whether the arguments are a run from `argumentRegisters` (3rc) rather
+        /// than registers packed into nibbles (35c).
+        @inline(__always)
+        var hasRangeArguments: Bool {
+            switch opcode {
+            case 0x25, 0x74...0x78, 0xFB, 0xFD: return true
+            default: return false
+            }
+        }
     }
 
     static func operation(units: [UInt16], at index: Int) -> Operation? {
@@ -333,7 +349,7 @@ enum Dalvik {
         let width = width(of: opcode)
         guard index + width <= units.count else { return nil }
 
-        var op = Operation(index: index, opcode: opcode, name: name(of: opcode), width: width)
+        var op = Operation(opcode: opcode, width: width)
 
         func word(_ offset: Int) -> UInt16 {
             units[index + offset]
@@ -466,22 +482,17 @@ enum Dalvik {
             let count = Int((word0 >> 12) & 0xF)
             let g = Int((word0 >> 8) & 0xF)
             let last = word(2)
-            let registers = [
-                Int(last & 0xF),
-                Int((last >> 4) & 0xF),
-                Int((last >> 8) & 0xF),
-                Int((last >> 12) & 0xF),
-                g,
-            ]
             op.reference = Int(word(1))
-            op.arguments = Array(registers.prefix(min(count, 5)))
+            op.argumentCount = min(count, 5)
+            op.argumentRegisters = Int(last) | (g << 16)
 
         // 3rc: {vCCCC .. vNNNN}, kind@BBBB
         case 0x25, 0x74...0x78, 0xFB, 0xFD:
             let count = Int(word0 >> 8)
             let first = Int(word(2))
             op.reference = Int(word(1))
-            op.arguments = count > 0 ? Array(first..<(first + count)) : []
+            op.argumentCount = count
+            op.argumentRegisters = first
 
         // 31t: vAA, +BBBBBBBB
         case 0x26, 0x2B, 0x2C:

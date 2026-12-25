@@ -555,6 +555,13 @@ extension VirtualMachine {
         installAndroidSurfaceStandIns()
         installExtensionAPIs()
         installJavaExtraStandIns()
+        installJavaCoreStandIns()
+        installJavaTextNetStandIns()
+        installJavaCollectionsStandIns()
+        installJavaMoreStandIns()
+        installJavaBigIntegerStandIns()
+        installCryptoAndroidStandIns()
+        installStreamStandIns()
     }
 
     func handle(_ arguments: [UInt32], _ index: Int) -> UInt32 {

@@ -137,12 +137,29 @@ Each page is one image, and for extension sources one call through the host:
   and kept, so `length()`, `charAt(I)` and `substring` read them instead of rebuilding the
   whole string for every character. A source that scans a page a character at a time is
   linear: Armageddon's list went from 40 s to 0.5 s, Asura Toons from 16 s to 0.6 s.
-- **Calls** (`VirtualMachine.callable`, `OperationTable`): a method is looked up once per class
-  and member in a nested cache (no key string built per call), and each method's instructions
-  are decoded once into an array indexed by code unit instead of a dictionary lookup per
-  instruction. Register files are reused by call depth, a method's code units are read from
-  the package once, constant strings keep their handles by index, and the call stack keeps
-  class and method names without building text until something fails.
+- **Calls** (`VirtualMachine.callableStatic`, `callableVirtual`, `callableNamed`, `CompiledMethod`):
+  a static call is cached by its method reference index, a virtual call by reference and
+  receiver class with the last class answered without hashing, and a call made by a stand-in by
+  class, name and descriptor (no key string built). A resolved method is held by reference, so a
+  cached call copies one pointer instead of a class and method with their strings and arrays.
+  Each method's code units and instruction slots are one cache entry; a slot holds the decoded
+  instruction's index, or a payload's size to skip, so the raw words are read once. Register
+  files (a raw buffer, cleared with a memset) and argument-word buffers are reused by call
+  depth, so an invoke in a loop neither allocates its registers nor its argument array. The call
+  stack keeps a class's and method's places in the file, so a call retains no name string and
+  the names are built only when something fails.
+- **Instructions** (`Dalvik.Operation`, `VirtualMachine.execute`): a decoded instruction holds
+  only integers — no name string and no argument array — so fetching one in the loop touches no
+  retain count, and invoke arguments are packed into one integer. A method's return type is read
+  once per call instead of building a string at every return; static fields keep their values in
+  a slot array with a presence bitmap, so Kotlin's `INSTANCE` reads never hash; instance fields
+  are a sorted run of pairs searched by bisection; a cast or `instance-of` checks an exact class
+  first and otherwise reads a cached supertype set per class, with descriptors mapped to class
+  names once per type index.
+- **The interpreter's data** (`HeapInstance`, `Registers`, `DexMethodReference`): a method
+  reference is a class copied by pointer, an instance's fields are a sorted array rather than a
+  dictionary, and register words live in an unsafe mutable buffer, taking bounds and
+  reference-count checks out of every register read.
 - **Catalogues** (`ExtensionRepositories.entry(for:)`): the repositories' entries are indexed
   by package name once per change, so the Extensions list and each update check look one
   package up instead of scanning every entry of every repository for every installed row.
@@ -220,8 +237,8 @@ these paths cut work on the interpreter rather than expecting a JIT to warm it a
   the host answers as soon as the VM and its data directory are up — TLS, Koin, the emulated
   Application, the main looper and web views are built on a thread of its own, and every call
   that needs them waits there. The startup gate's `ready` call is answered in `NativeBridge`
-  without loading `HostApi`, and the first screen waits at most 0.6 s for the host before it
-  shows; the installed list and the self-test follow beside it. `loadHost` reads
+  without loading `HostApi`, and the first screen draws at once while the host starts beside
+  it; the installed list and the self-test follow as it answers. `loadHost` reads
   `host-cache.json` before asking the host so unchanged packages keep their cached sources
   instead of being class-loaded again at launch, the VM skips local bytecode verification of
   the trusted JDK modules, and a stored self-test answer is read as plain text without loading

@@ -1348,7 +1348,7 @@ private enum TestProgram {
             guard let op = Dalvik.operation(units: words, at: index) else { break }
             switch op.opcode {
             case 0x24, 0x25, 0x6E...0x72, 0x74...0x78:
-                maximum = max(maximum, op.arguments.count)
+                maximum = max(maximum, op.argumentCount)
             default:
                 break
             }
