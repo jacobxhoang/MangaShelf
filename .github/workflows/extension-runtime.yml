@@ -421,6 +421,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Pick the Xcode
+        id: xcode
+        run: |
+          set -euo pipefail
+          # The image's default Xcode 26.6 crashes swift-frontend while optimizing this app's
+          # whole-module Release build; 26.4.1 builds the same archive cleanly.
+          for app in /Applications/Xcode_26.4.1.app /Applications/Xcode_26.4.app; do
+            if [ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]; then
+              "$app/Contents/Developer/usr/bin/xcodebuild" -version
+              echo "developer_dir=$app/Contents/Developer" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=xcode::Xcode 26.4.1 is not on this image; using the default"
+          echo "developer_dir=$(xcode-select -p)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@v7
         with:
           name: jvm-ios-device
@@ -458,6 +474,7 @@ jobs:
 
       - name: Build the IPA
         env:
+          DEVELOPER_DIR: ${{ steps.xcode.outputs.developer_dir }}
           RUNTIME_XCCONFIG: ${{ runner.temp }}/runtime.xcconfig
           RUNTIME_DIR: ${{ github.workspace }}/runtime
         run: |
@@ -476,12 +493,12 @@ jobs:
               echo "### Unsigned IPA build failed"
               echo
               echo '```text'
-              tail -80 ipa-build.log
+              tail -120 ipa-build.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY" || true
             {
-              grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol|error: |IPA validation|Archive did not|doesn't export|No such file|command not found" ipa-build.log | sort -u | head -20 || true
-              tail -15 ipa-build.log || true
+              grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol|error: compile command failed|^[0-9]+\. |While evaluating request|Stack dump|PLEASE submit a bug report|IPA validation|Archive did not|doesn't export" ipa-build.log | head -12 || true
+              tail -5 ipa-build.log || true
             } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
           else
             echo "### Unsigned IPA build failed before the build log was made" >> "$GITHUB_STEP_SUMMARY" || true
