@@ -39,21 +39,47 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Pick a simulator
-        id: sim
+      - name: Pick the Xcode
+        id: xcode
         run: |
           set -euo pipefail
-          # The app deploys to iOS 26, so the newest iOS runtime GitHub's image has is the one:
-          # one picked by identifier, since names repeat across runtimes.
+          # The image's default Xcode 26.6 crashes or stalls swift-frontend on this app's
+          # optimized builds; 26.4.1 builds and tests it.
+          for app in /Applications/Xcode_26.4.1.app /Applications/Xcode_26.4.app; do
+            if [ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]; then
+              "$app/Contents/Developer/usr/bin/xcodebuild" -version
+              sdk=$(DEVELOPER_DIR="$app/Contents/Developer" xcrun --sdk iphonesimulator --show-sdk-version 2>/dev/null || true)
+              echo "developer_dir=$app/Contents/Developer" >> "$GITHUB_OUTPUT"
+              echo "sdk_version=$sdk" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=xcode::Xcode 26.4.1 is not on this image; using the default"
+          echo "developer_dir=$(xcode-select -p)" >> "$GITHUB_OUTPUT"
+          echo "sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      - name: Pick a simulator
+        id: sim
+        env:
+          DEVELOPER_DIR: ${{ steps.xcode.outputs.developer_dir }}
+          SDK_VERSION: ${{ steps.xcode.outputs.sdk_version }}
+        run: |
+          set -euo pipefail
+          # The app deploys to iOS 26, so the newest iOS runtime GitHub's image has that the
+          # chosen Xcode supports is the one: one picked by identifier, since names repeat
+          # across runtimes.
           id=$(xcrun simctl list devices available --json | python3 -c '
-          import json, re, sys
+          import json, os, re, sys
           devices = json.load(sys.stdin)["devices"]
+          limit = tuple(int(part) for part in os.environ.get("SDK_VERSION", "").split(".")[:2] if part.isdigit())
           best = None
           for runtime, items in devices.items():
               match = re.search(r"iOS-(\d+)-(\d+)", runtime)
               if not match:
                   continue
               version = (int(match.group(1)), int(match.group(2)))
+              if len(limit) == 2 and version > limit:
+                  continue
               for device in items:
                   if "iPhone" in device["name"]:
                       if best is None or version > best[0]:
@@ -67,6 +93,8 @@ jobs:
           echo "Running on $id"
 
       - name: Run the tests
+        env:
+          DEVELOPER_DIR: ${{ steps.xcode.outputs.developer_dir }}
         run: |
           set -uo pipefail
           # The simulator runner has been seen to crash the test host or hang now and then:
