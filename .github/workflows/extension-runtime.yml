@@ -6,8 +6,15 @@ name: Extension runtime
 #   ipa   an unsigned IPA with the two linked and bundled: extensions run out of the box
 # The jvm and host jobs also run on their own, for a simulator build that keeps the runtime out.
 # tests runs on every push: the app's unit tests, on a simulator GitHub's runners already have.
+# full-sweep runs on demand, or on a push whose message contains [sweep]: every extension the app's
+# repositories list, across every language, end to end through the host (sharded across jobs).
 on:
   workflow_dispatch:
+    inputs:
+      sweep:
+        description: "Run the full extension sweep over every repository"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -438,6 +445,203 @@ jobs:
           name: host-jars
           path: ExtensionHost/host/build/ios-runtime/*.jar
           if-no-files-found: error
+          retention-days: 7
+
+  full-sweep:
+    name: Full sweep (${{ matrix.name }})
+    # Dispatched with the sweep box ticked, or on a push whose message asks for it with [sweep].
+    if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[sweep]')) || (github.event_name == 'workflow_dispatch' && inputs.sweep) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: keiyoushi-1of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "0/6"
+          - name: keiyoushi-2of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "1/6"
+          - name: keiyoushi-3of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "2/6"
+          - name: keiyoushi-4of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "3/6"
+          - name: keiyoushi-5of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "4/6"
+          - name: keiyoushi-6of6
+            repo: https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
+            shard: "5/6"
+          - name: yuzono-anime-1of2
+            repo: https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json
+            shard: "0/2"
+          - name: yuzono-anime-2of2
+            repo: https://raw.githubusercontent.com/yuzono/anime-repo/repo/index.min.json
+            shard: "1/2"
+          - name: other-repos
+            repo: "https://raw.githubusercontent.com/yuzono/cursed-manga-repo/repo/index.json,https://raw.githubusercontent.com/salmanbappi/extensions-repo/main/index.min.json,https://raw.githubusercontent.com/Secozzi/aniyomi-extensions/repo/index.min.json,https://codeberg.org/hollow/aniyomi-extensions-fr/raw/branch/repo/index.min.json,https://raw.githubusercontent.com/Claudemirovsky/cursedyomi-extensions/repo/index.min.json"
+            shard: "0/1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out Suwayomi-Server
+        uses: actions/checkout@v7
+        with:
+          repository: Suwayomi/Suwayomi-Server
+          ref: ${{ env.SUWAYOMI_COMMIT }}
+          path: ExtensionHost/vendor/suwayomi
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Pin the Android stub jar
+        working-directory: ExtensionHost
+        run: |
+          set -euo pipefail
+          dir=vendor/android-jar/com/github/Suwayomi/android-jar/1.0.0
+          mkdir -p "$dir"
+          curl -sSfL -o "$dir/android-jar-1.0.0.jar" \
+            "https://raw.githubusercontent.com/Suwayomi/Suwayomi-Server/$ANDROID_JAR_COMMIT/com/github/Suwayomi/android-jar/1.0.0/android-jar-1.0.0.jar"
+          echo "$ANDROID_JAR_SHA256  $dir/android-jar-1.0.0.jar" | sha256sum -c -
+          cat > "$dir/android-jar-1.0.0.pom" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.github.Suwayomi</groupId>
+            <artifactId>android-jar</artifactId>
+            <version>1.0.0</version>
+          </project>
+          EOF
+          perl -0pi -e 's/(repositories \{\n)(\s*mavenCentral\(\)\n)/$1        maven(rootDir.resolve("vendor\/android-jar"))\n$2/' settings.gradle.kts
+          grep -q 'vendor/android-jar' settings.gradle.kts
+
+      - name: Apply the vendor network patch
+        working-directory: ExtensionHost
+        run: |
+          set -euo pipefail
+          patch -p1 --batch --forward < "$GITHUB_WORKSPACE/.github/ios/vendor-network.patch" 2>&1 | tee patch.log
+
+      - name: Build host
+        working-directory: ExtensionHost
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            if bash ./gradlew :host:classes --no-daemon --console=plain 2>&1 | tee host-build.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 15))
+              echo "::warning title=full-sweep ${{ matrix.name }}::Gradle build failed; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+          done
+          grep -nE "^e: " host-build.log | head -40 || true
+          tail -30 host-build.log || true
+          exit 1
+
+      - name: Sweep every extension in this shard
+        env:
+          FULL_SWEEP_NAME: ${{ matrix.name }}
+        working-directory: ExtensionHost
+        run: |
+          set -uo pipefail
+          timeout 5100 bash ./gradlew :host:run --no-daemon --console=plain \
+            --args="--data sweep-data sweep repos=${{ matrix.repo }} shard=${{ matrix.shard }} timeout=30 threads=12 out=results.jsonl" \
+            > sweep.log 2>&1
+          SWEEP_STATUS=$?
+          export SWEEP_STATUS
+          python3 - <<'PY'
+          import json, os, re, collections
+
+          name = os.environ.get("FULL_SWEEP_NAME", "sweep")
+          status = os.environ.get("SWEEP_STATUS", "?")
+          rows = []
+          if os.path.exists("results.jsonl"):
+              for line in open("results.jsonl", errors="replace"):
+                  line = line.strip()
+                  if line:
+                      try:
+                          rows.append(json.loads(line))
+                      except Exception:
+                          pass
+          ok = sum(1 for r in rows if r.get("ok"))
+          fail = [r for r in rows if not r.get("ok")]
+          groups = collections.Counter()
+          examples = collections.defaultdict(list)
+          for r in fail:
+              err = (r.get("error") or "").replace("\n", " ")
+              sig = re.sub(r"https?://\S+", "<url>", err)
+              sig = re.sub(r"\d+", "#", sig)
+              sig = re.sub(r"'[^']*'", "'x'", sig)[:120]
+              key = f"{r.get('stage')} | {r.get('errorType')} | {sig}"
+              groups[key] += 1
+              if len(examples[key]) < 8:
+                  examples[key].append(str(r.get("name")))
+          lines = [f"### Full extension sweep — {name}", "",
+                   f"{ok}/{len(rows)} extensions work end to end (sweep exit {status})."]
+          if groups:
+              lines += ["", "| Count | Stage | Type | Message | Example |", "|---:|---|---|---|---|"]
+              for key, n in groups.most_common(40):
+                  stage, etype, msg = key.split(" | ", 2)
+                  ex = ", ".join(examples[key][:2])
+                  lines.append(f"| {n} | {stage} | {etype} | {msg.replace('|', '/')} | {ex.replace('|', '/')} |")
+          open("summary.md", "w").write("\n".join(lines) + "\n")
+          note = f"{ok}/{len(rows)} work end to end (sweep exit {status})"
+          if groups:
+              top = "; ".join(
+                  f"{n}x {k.split(' | ')[0]} {k.split(' | ')[1]}: {k.split(' | ', 2)[2]}"
+                  for k, n in groups.most_common(12)
+              )
+              note += " | " + top
+          def command(kind, message):
+              text = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              return f"::{kind} title=full-sweep {name}::{text}"[:3900]
+          ann = [command("notice", note[:3500])]
+          for key, n in groups.most_common(25):
+              stage, etype, msg = key.split(" | ", 2)
+              ex = ", ".join(examples[key][:6])
+              text = f"{n}x {stage} {etype}: {msg} — e.g. {ex}"
+              ann.append(command("warning", text[:900]))
+          open("annotations.txt", "w").write("\n".join(ann) + "\n")
+          PY
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          [ -f annotations.txt ] && cat annotations.txt
+          python3 - <<'PY'
+          import os, re, sys
+          log = open("sweep.log", errors="replace").read() if os.path.exists("sweep.log") else ""
+          m = re.search(r"Sweeping (\d+) extensions", log)
+          expected = int(m.group(1)) if m else None
+          rows = sum(1 for line in open("results.jsonl", errors="replace") if line.strip()) if os.path.exists("results.jsonl") else 0
+          print(f"full-sweep rows {rows} expected {expected} exit {os.environ.get('SWEEP_STATUS')}")
+          sys.exit(0 if rows > 0 and (expected is None or rows == expected) else 1)
+          PY
+
+      - name: Report failure
+        if: failure()
+        working-directory: ExtensionHost
+        run: |
+          for f in sweep.log host-build.log patch.log; do
+            [ -f "$f" ] || continue
+            tail -30 "$f" | while IFS= read -r line; do echo "::error title=full-sweep ${{ matrix.name }} ${f}::${line:0:900}"; done
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: full-sweep-${{ matrix.name }}
+          path: |
+            ExtensionHost/results.jsonl
+            ExtensionHost/summary.md
+            ExtensionHost/sweep.log
+          if-no-files-found: ignore
           retention-days: 7
 
   ipa:

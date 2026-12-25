@@ -80,9 +80,17 @@ fun main(args: Array<String>) {
     HostRuntime.awaitReady()
 
     if (method == "sweep") {
-        // sweep repos=<url,url> [langs=en,all] [limit=N] [threads=8] [timeout=180] [out=sweep.jsonl]
+        // sweep repos=<url,url> [langs=en,all] [limit=N] [shard=i/n] [threads=8] [timeout=180] [out=sweep.jsonl]
         val p = params.mapValues { it.value.content }
         val out = File(p["out"] ?: "sweep.jsonl")
+        val shard = p["shard"]?.let { text ->
+            val parts = text.split('/')
+            if (parts.size != 2) usage()
+            val start = parts[0].toIntOrNull() ?: usage()
+            val count = parts[1].toIntOrNull() ?: usage()
+            if (count <= 0 || start !in 0 until count) usage()
+            start to count
+        }
         Sweep.run(
             repoUrls = p["repos"]?.split(',')?.map { it.trim() } ?: usage(),
             langs = p["langs"]?.split(',')?.map { it.trim() }?.toSet(),
@@ -91,6 +99,7 @@ fun main(args: Array<String>) {
             timeoutSeconds = p["timeout"]?.toLong() ?: 180,
             out = out,
             packages = p["packages"]?.split(',')?.map { it.trim() }?.toSet(),
+            shard = shard,
         )
         val results = out.readLines().filter { it.isNotBlank() }.map { Json.decodeFromString<Sweep.Result>(it) }
         resultOut.println(Sweep.summarize(results))

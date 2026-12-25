@@ -49,6 +49,7 @@ object Sweep {
         timeoutSeconds: Long,
         out: File,
         packages: Set<String>? = null,
+        shard: Pair<Int, Int>? = null,
     ) {
         // A repository that can't be read is reported and skipped, so one dead address doesn't stop the run.
         val repos = repoUrls.mapNotNull { url ->
@@ -56,7 +57,7 @@ object Sweep {
                 .onFailure { System.err.println("Skipping $url: ${it.message}") }
                 .getOrNull()
         }
-        val work = repos.flatMap { (url, repo) ->
+        val allWork = repos.flatMap { (url, repo) ->
             repo.extensions
                 .filter { !it.torrent }
                 .filter { packages == null || it.packageName in packages }
@@ -66,7 +67,11 @@ object Sweep {
             // An extension several repos list installs to the same file: test its newest copy once.
             .groupBy { it.second.packageName }
             .map { (_, copies) -> copies.maxBy { it.second.versionCode } }
-            .let { if (limit != null) it.take(limit) else it }
+        // Full sweeps split the work across jobs: shard=i/n keeps entries i, i+n, i+2n and so on.
+        val sharded = shard?.let { (part, count) ->
+            allWork.filterIndexed { index, _ -> index % count == part }
+        } ?: allWork
+        val work = if (limit != null) sharded.take(limit) else sharded
 
         System.err.println("Sweeping ${work.size} extensions with $threads threads")
         // The app runs extension calls on threads with 64 MB stacks; some extensions parse that deeply.

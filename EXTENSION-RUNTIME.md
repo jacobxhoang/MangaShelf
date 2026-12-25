@@ -94,3 +94,10 @@ it never fails the build; each extension's result is a notice annotation and eac
 warning that names the stage and error, on the run's check page. Beside it, a wider sweep over
 each repository's English extensions reports its pass counts and grouped failure causes in one
 notice, so compatibility gaps across many more sources show up without failing the build.
+
+The `full-sweep` job runs every extension listed by all the repositories the app offers — Keiyoushi,
+Cursed Yūzōnō, Yūzōnō anime, salmanbappi, Secozzi, hollow FR and Claudemirovsky — across every
+language, through the same stages. Start it by ticking the sweep box when dispatching the workflow,
+or by pushing a commit whose message contains `[sweep]`. It uses `shard=i/n` so the work spreads
+over several jobs; each shard reports its pass count and grouped failures as annotations, writes a
+summary table, and uploads its JSONL results and log as an artifact.
