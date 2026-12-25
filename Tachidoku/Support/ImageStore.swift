@@ -48,6 +48,8 @@ final class ImageStore: @unchecked Sendable {
     /// How many images download at the same time: as many as the host has workers, so a
     /// chapter's pages come in together instead of one after another.
     private static let parallelLoads = ExtensionRuntime.workerCount
+    /// How many covers a list warms at the same time as it scrolls ahead.
+    private static let coverPrefetchLoads = 4
     /// The width pages and covers are kept at: enough to zoom a page, and small enough to hold many.
     static let pageWidth: CGFloat = 2000
     /// The width pages are decoded at when downsampling is turned off.
@@ -99,8 +101,12 @@ final class ImageStore: @unchecked Sendable {
 
     // MARK: - Covers
 
+    private func coverKey(for manga: Manga) -> NSString {
+        "cover|\(manga.id)|\(manga.coverSeed)|\(manga.thumbnailURL?.absoluteString ?? "-")" as NSString
+    }
+
     func coverImage(for manga: Manga, source: MangaSource?) async -> UIImage {
-        let key = "cover|\(manga.id)|\(manga.coverSeed)|\(manga.thumbnailURL?.absoluteString ?? "-")" as NSString
+        let key = coverKey(for: manga)
         if let cached = cache.object(forKey: key) {
             return cached
         }
@@ -413,6 +419,36 @@ final class ImageStore: @unchecked Sendable {
                 for page in chunk {
                     group.addTask { [self] in
                         _ = await self.pageImage(for: page, manga: manga, chapter: chapter)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Starts loading a list's covers into the cache without waiting for them, so the rows of
+    /// a listing are already drawn as the grid scrolls down to them.
+    func prefetchCoversInBackground(_ mangas: [Manga], source: MangaSource?) {
+        guard !mangas.isEmpty else { return }
+        Task(priority: .utility) { [self] in
+            await prefetchCovers(for: mangas, source: source)
+        }
+    }
+
+    /// Loads covers a few at a time, in the order the list shows them, leaving out the ones
+    /// already in memory.
+    func prefetchCovers(for mangas: [Manga], source: MangaSource?) async {
+        let pending = mangas.filter { cache.object(forKey: coverKey(for: $0)) == nil }
+        var index = 0
+        while index < pending.count {
+            if Task.isCancelled { return }
+            let end = min(index + Self.coverPrefetchLoads, pending.count)
+            let chunk = pending[index..<end]
+            index = end
+
+            await withTaskGroup(of: Void.self) { group in
+                for manga in chunk {
+                    group.addTask { [self] in
+                        _ = await self.coverImage(for: manga, source: source)
                     }
                 }
             }

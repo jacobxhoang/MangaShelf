@@ -323,6 +323,7 @@ struct GlobalSearchView: View {
             groups[index].mangas.append(contentsOf: fresh)
             groups[index].nextPage = page + 1
             groups[index].hasNextPage = result.hasNextPage
+            ImageStore.shared.prefetchCoversInBackground(fresh, source: outcome.target.source)
         }
     }
 
@@ -552,6 +553,7 @@ struct TagSearchView: View {
             page = 1
             hasMore = result.hasNextPage && !result.mangas.isEmpty
             errorMessage = nil
+            ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
@@ -599,6 +601,7 @@ struct TagSearchView: View {
             mangas = updated
             page = nextPage
             hasMore = result.hasNextPage
+            ImageStore.shared.prefetchCoversInBackground(fresh, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             loadMoreFailed = true

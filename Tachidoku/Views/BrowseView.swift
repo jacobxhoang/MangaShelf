@@ -641,6 +641,7 @@ struct SourceBrowserView: View {
             mangas = updated
             page = nextPage
             hasMore = result.hasNextPage
+            ImageStore.shared.prefetchCoversInBackground(fresh, source: source)
             if trimmed.isEmpty && !didApplyFilters {
                 store.storeListing(updated, for: listingKey)
             }
@@ -722,6 +723,7 @@ struct SourceBrowserView: View {
             mangas = result.mangas
             page = 1
             hasMore = result.hasNextPage && !result.mangas.isEmpty
+            ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
@@ -952,6 +954,7 @@ struct SubSourceBrowserView: View {
             mangas = updated
             page = nextPage
             hasMore = result.hasNextPage
+            ImageStore.shared.prefetchCoversInBackground(fresh, source: source)
             if trimmed.isEmpty {
                 store.storeListing(updated, for: listingKey)
             }
@@ -999,6 +1002,7 @@ struct SubSourceBrowserView: View {
             mangas = result.mangas
             page = 1
             hasMore = result.hasNextPage && !result.mangas.isEmpty
+            ImageStore.shared.prefetchCoversInBackground(result.mangas, source: source)
         } catch {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             errorMessage = error.localizedDescription
