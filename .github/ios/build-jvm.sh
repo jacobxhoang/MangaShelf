@@ -77,12 +77,14 @@ fi
 mobile=jdk/build/mobile-runtime
 mkdir -p "$mobile"
 if [ ! -d "$mobile/support" ]; then
-    curl -sSfL -o "$mobile/support.zip" "$SUPPORT_URL"
+    curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 30 --max-time 300 \
+        -o "$mobile/support.zip" "$SUPPORT_URL"
     verify "$mobile/support.zip" "$SUPPORT_SHA256" "Gluon support zip"
     unzip -q -o "$mobile/support.zip" -d "$mobile/support"
 fi
 if [ ! -d "$mobile/libffi-$LIBFFI_VERSION" ]; then
-    curl -sSfL -o "$mobile/libffi.tar.gz" "$LIBFFI_URL"
+    curl -sSfL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 30 --max-time 300 \
+        -o "$mobile/libffi.tar.gz" "$LIBFFI_URL"
     verify "$mobile/libffi.tar.gz" "$LIBFFI_SHA256" "libffi $LIBFFI_VERSION"
     tar xzf "$mobile/libffi.tar.gz" -C "$mobile"
 fi
