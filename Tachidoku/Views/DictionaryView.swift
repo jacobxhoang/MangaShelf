@@ -17,6 +17,7 @@ struct DictionaryView: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        @Bindable var store = store
         Form {
             Section {
                 Text("Import Yomitan-compatible term dictionaries (.zip) to look up words with the field below or from a page in the reader.")
@@ -67,9 +68,25 @@ struct DictionaryView: View {
                     .textInputAutocapitalization(.never)
                 lookupResults
             }
+
+            if store.settings.aidoku.dictionaryEnabled {
+                Section("Settings") {
+                    Picker("Lookup Gesture", selection: $store.settings.aidoku.lookupGesture) {
+                        ForEach(DictionaryLookupGesture.allCases) { gesture in
+                            Text(gesture.title).tag(gesture)
+                        }
+                    }
+                    Picker("Update Interval", selection: $store.settings.aidoku.dictionaryUpdateInterval) {
+                        ForEach(DictionaryUpdateInterval.allCases) { interval in
+                            Text(interval.title).tag(interval)
+                        }
+                    }
+                }
+            }
         }
         .navigationTitle("Dictionary")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: store.settings) { store.save() }
         .task(id: query) {
             await search()
         }
@@ -121,6 +138,11 @@ struct DictionaryView: View {
             } else {
                 ForEach(results, id: \.self) { entry in
                     DictionaryEntryRow(entry: entry)
+                        .contextMenu {
+                            Button("Save to Vocabulary", systemImage: "bookmark") {
+                                store.dictionary.addToVocabulary(entry)
+                            }
+                        }
                 }
             }
         }
@@ -233,6 +255,11 @@ struct PageLookupSheet: View {
                         } else {
                             ForEach(results, id: \.self) { entry in
                                 DictionaryEntryRow(entry: entry)
+                                    .contextMenu {
+                                        Button("Save to Vocabulary", systemImage: "bookmark") {
+                                            dictionary.addToVocabulary(entry)
+                                        }
+                                    }
                             }
                         }
                     }

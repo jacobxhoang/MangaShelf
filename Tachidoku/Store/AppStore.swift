@@ -701,7 +701,13 @@ final class AppStore {
 
     func addToLibrary(_ manga: Manga) {
         guard !isInLibrary(manga) else { return }
-        library.insert(LibraryEntry(manga: manga, dateAdded: Date()), at: 0)
+        var entry = LibraryEntry(manga: manga, dateAdded: Date())
+        let defaultCategory = settings.aidoku.defaultCategory
+        if !defaultCategory.isEmpty, defaultCategory != "none",
+           categories.contains(where: { $0.id == defaultCategory }) {
+            entry.categoryIDs = [defaultCategory]
+        }
+        library.insert(entry, at: 0)
         save()
     }
 
@@ -1205,7 +1211,60 @@ final class AppStore {
             adjustUnreadCount(for: manga.id, by: -1)
             syncTracker(mangaID: manga.id, chapterNumber: chapter.number)
         }
+        if settings.aidoku.deleteDownloadAfterReading {
+            downloads.remove(key: chapter.id)
+        }
         settleUpdate(for: chapter, mangaID: manga.id)
+        save()
+    }
+
+    // MARK: - Settings actions
+
+    /// Clears the tracker links kept for titles, as the settings page's Clear Tracked Manga does.
+    func clearTrackedManga() {
+        trackerLinks.removeAll()
+        save()
+    }
+
+    /// Clears the images kept on disk and the network cache.
+    @MainActor
+    func clearNetworkCache() async {
+        await Task.detached(priority: .userInitiated) {
+            ImageStore.shared.clear()
+        }.value
+        URLCache.shared.removeAllCachedResponses()
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+    }
+
+    /// Takes the history entries whose titles are no longer in the library.
+    func clearHistoryExcludingLibrary() {
+        let ids = Set(library.map(\.manga.id))
+        history.removeAll { !ids.contains($0.manga.id) }
+        save()
+    }
+
+    /// Returns every setting to its default, keeping the library and reading progress.
+    func resetSettings() {
+        settings = Settings()
+        downloads.parallelDownloads = settings.parallelDownloads
+        invalidateSourceCache()
+        save()
+    }
+
+    /// Clears the library, history and settings, as the settings page's reset does.
+    func resetAll() {
+        library.removeAll()
+        progress.removeAll()
+        readChapters.removeAll()
+        history.removeAll()
+        recentSearches.removeAll()
+        categories.removeAll()
+        updates.removeAll()
+        trackerLinks.removeAll()
+        readingTime.restore([:])
+        settings = Settings()
+        downloads.parallelDownloads = settings.parallelDownloads
+        invalidateSourceCache()
         save()
     }
 
@@ -1448,7 +1507,17 @@ final class AppStore {
     func runScheduledBackupIfNeeded(now: Date = Date()) async {
         guard isLoaded, let interval = settings.backupSchedule.interval else { return }
         if let last = lastAutomaticBackup, now.timeIntervalSince(last) < interval { return }
-        let snapshot = backupSnapshot(exported: now)
+        var snapshot = backupSnapshot(exported: now)
+        if !settings.aidoku.autoBackupLibraryEntries { snapshot.library = [] }
+        if !settings.aidoku.autoBackupChapters {
+            snapshot.progress = [:]
+            snapshot.readChapters = []
+        }
+        if !settings.aidoku.autoBackupTracking { snapshot.trackerLinks = nil }
+        if !settings.aidoku.autoBackupHistory { snapshot.history = [] }
+        if !settings.aidoku.autoBackupCategories { snapshot.categories = [] }
+        if !settings.aidoku.autoBackupReadingSessions { snapshot.readingTime = nil }
+        if !settings.aidoku.autoBackupSettings { snapshot.settings = Settings() }
 
         let directory = automaticBackupDirectory
         let url = directory.appendingPathComponent("Tachidoku auto \(Int(now.timeIntervalSince1970)).json")

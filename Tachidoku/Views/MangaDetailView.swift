@@ -754,7 +754,8 @@ struct MangaDetailView: View {
 
             Spacer(minLength: 0)
 
-            if !isAnime, let state = store.downloads.state(of: chapter) {
+            if !isAnime, store.settings.aidoku.downloadedChapterBadges,
+               let state = store.downloads.state(of: chapter) {
                 chapterDownloadMark(state)
             }
         }

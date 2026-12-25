@@ -7,6 +7,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var query = ""
     @State private var section: LibrarySection = .shelf
@@ -28,12 +29,15 @@ struct LibraryView: View {
         let order = store.settings.librarySort
         let library = store.library
         let progress = store.progress
+        let pinRule = store.settings.aidoku.pinTitles
         sortTask?.cancel()
         sortTask = Task {
             let sorted = await Task.detached(priority: .userInitiated) {
                 library.sorted { left, right in
-                    let leftPinned = left.pinned ?? false
-                    let rightPinned = right.pinned ?? false
+                    let leftPinned = left.pinned == true
+                        || (left.pinned == nil && Self.autoPinned(left, rule: pinRule, progress: progress))
+                    let rightPinned = right.pinned == true
+                        || (right.pinned == nil && Self.autoPinned(right, rule: pinRule, progress: progress))
                     if leftPinned != rightPinned { return leftPinned }
                     switch order {
                     case .title:
@@ -49,6 +53,20 @@ struct LibraryView: View {
             }.value
             guard !Task.isCancelled else { return }
             self.sorted = sorted
+        }
+    }
+
+    /// Whether the chosen pin rule lifts a title to the top of the shelf on its own.
+    private nonisolated static func autoPinned(
+        _ entry: LibraryEntry,
+        rule: PinTitlesOption,
+        progress: [String: ReadingProgress]
+    ) -> Bool {
+        switch rule {
+        case .none: return false
+        case .unread: return (entry.unreadCount ?? 0) > 0
+        case .started: return progress[entry.manga.id] != nil
+        case .completed: return entry.manga.status == .completed
         }
     }
 
@@ -352,11 +370,36 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
         } else {
-            MangaGrid {
+            MangaGrid(columns: gridColumns) {
                 ForEach(entries) { entry in
                     libraryGridCell(entry)
                 }
             }
+        }
+    }
+
+    /// The cover grid's columns, following the appearance layout in settings.
+    private var gridColumns: [GridItem] {
+        switch store.settings.aidoku.appearanceLayout {
+        case .standard:
+            return Grid.columns
+        case .compact:
+            return [
+                GridItem(
+                    .adaptive(minimum: 78, maximum: 150),
+                    spacing: Space.snug,
+                    alignment: .top
+                )
+            ]
+        case .custom:
+            let rows = verticalSizeClass == .compact
+                ? store.settings.aidoku.customLandscapeRows
+                : store.settings.aidoku.customPortraitRows
+            let count = max(1, min(rows, 15))
+            return Array(
+                repeating: GridItem(.flexible(), spacing: Space.snug, alignment: .top),
+                count: count
+            )
         }
     }
 
@@ -369,6 +412,17 @@ struct LibraryView: View {
                 LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
             }
             .buttonStyle(PressedButtonStyle())
+        } else if store.settings.aidoku.opensReaderView,
+                  let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
+            Button {
+                reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
+            } label: {
+                LibraryCell(entry: entry, isSelected: false)
+            }
+            .buttonStyle(PressedButtonStyle())
+            .contextMenu {
+                libraryActions(entry)
+            }
         } else {
             NavigationLink(value: entry.manga) {
                 LibraryCell(entry: entry, isSelected: false)
@@ -389,6 +443,17 @@ struct LibraryView: View {
                 LibraryListCell(entry: entry, isSelected: selection.contains(entry.manga.id))
             }
             .buttonStyle(PressedButtonStyle())
+        } else if store.settings.aidoku.opensReaderView,
+                  let last = store.history.first(where: { $0.manga.id == entry.manga.id }) {
+            Button {
+                reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
+            } label: {
+                LibraryListCell(entry: entry, isSelected: false)
+            }
+            .buttonStyle(PressedButtonStyle())
+            .contextMenu {
+                libraryActions(entry)
+            }
         } else {
             NavigationLink(value: entry.manga) {
                 LibraryListCell(entry: entry, isSelected: false)
@@ -654,7 +719,9 @@ private struct LibraryCell: View {
     }
 
     private var subtitle: String? {
-        let newChapters = store.newChapters(for: entry.manga).count
+        let newChapters = store.settings.aidoku.unreadChapterBadges
+            ? store.newChapters(for: entry.manga).count
+            : 0
         if let progress = store.readingProgress(for: entry.manga), progress.totalPages > 0 {
             let page = "Page \(progress.pageIndex + 1) of \(progress.totalPages)"
             return newChapters > 0 ? "\(newChapters) new · \(page)" : page
@@ -736,10 +803,12 @@ private struct LibraryListCell: View {
     }
 
     private var countsLine: String {
-        let unreadText: String? = unreadCount.map { unread in
-            if unread == 0 { return "All read" }
-            return unread == 1 ? "1 unread" : "\(unread) unread"
-        }
+        let unreadText: String? = store.settings.aidoku.unreadChapterBadges
+            ? unreadCount.map { unread in
+                if unread == 0 { return "All read" }
+                return unread == 1 ? "1 unread" : "\(unread) unread"
+            }
+            : nil
 
         if let count = chapterCount {
             let chapters = count == 1 ? "1 chapter" : "\(count) chapters"

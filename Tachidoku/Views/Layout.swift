@@ -43,15 +43,17 @@ enum Grid {
 /// The cover grid the library and every source share: covers at a steady
 /// size, a tight gap between them, and room under the last row.
 struct MangaGrid<Content: View>: View {
+    let columns: [GridItem]
     let content: () -> Content
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    init(columns: [GridItem] = Grid.columns, @ViewBuilder content: @escaping () -> Content) {
+        self.columns = columns
         self.content = content
     }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: Grid.columns, alignment: .leading, spacing: Grid.rowSpacing) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: Grid.rowSpacing) {
                 content()
             }
             .padding(.horizontal, Grid.inset)

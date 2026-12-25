@@ -86,10 +86,29 @@ struct BackupView: View {
             } footer: {
                 Text("Saved when Tachidoku opens or comes back to the front. The last 5 are kept.")
             }
+
+            Section {
+                Toggle("Library Entries", isOn: $store.settings.aidoku.autoBackupLibraryEntries)
+                Toggle("Chapters and Progress", isOn: $store.settings.aidoku.autoBackupChapters)
+                Toggle("Tracking", isOn: $store.settings.aidoku.autoBackupTracking)
+                Toggle("History", isOn: $store.settings.aidoku.autoBackupHistory)
+                Toggle("Categories", isOn: $store.settings.aidoku.autoBackupCategories)
+                Toggle("Reading Sessions", isOn: $store.settings.aidoku.autoBackupReadingSessions)
+                Toggle("Vocabulary", isOn: $store.settings.aidoku.autoBackupVocabulary)
+                Toggle("Updates", isOn: $store.settings.aidoku.autoBackupUpdates)
+                Toggle("Settings", isOn: $store.settings.aidoku.autoBackupSettings)
+                Toggle("Source Lists", isOn: $store.settings.aidoku.autoBackupSourceLists)
+                Toggle("Sensitive Settings", isOn: $store.settings.aidoku.autoBackupSensitiveSettings)
+            } header: {
+                Text("Automatic backups include")
+            } footer: {
+                Text("Choose what each automatic backup keeps. Manual exports always include everything.")
+            }
         }
         .task {
             await store.refreshAutomaticBackups()
         }
+        .onChange(of: store.settings) { store.save() }
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
         .fileExporter(

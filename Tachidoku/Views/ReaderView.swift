@@ -31,10 +31,12 @@ struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var pages: [PageRef] = []
     @State private var currentPageID: String?
     @State private var mode: ReadingMode = .pagedLTR
+    @State private var automaticMode = false
     @State private var doublePage = false
     /// In webtoon mode, carry on into the next chapter's pages below this one.
     @State private var webtoonNextChapter = true
@@ -169,6 +171,7 @@ struct ReaderView: View {
     /// The colour behind the page, as the reader settings ask for it.
     private var readerBackground: Color {
         switch store.settings.readerBackground {
+        case .system: return colorScheme == .dark ? .black : .white
         case .black: return .black
         case .dim: return Color(white: 0.16)
         case .white: return .white
@@ -178,10 +181,10 @@ struct ReaderView: View {
 
     /// What sits on the page rather than on a bar: it has to contrast with the background.
     private var ink: Color {
-        store.settings.readerBackground == .white
+        let lightBackground = store.settings.readerBackground == .white
+            || (store.settings.readerBackground == .system && colorScheme == .light)
             || (store.settings.readerBackground == .auto && autoBackgroundIsLight)
-            ? .black
-            : .white
+        return lightBackground ? .black : .white
     }
 
     private var autoBackgroundKey: String {
@@ -252,7 +255,7 @@ struct ReaderView: View {
                 chrome
             }
 
-            if showChrome && !isLoading && !pages.isEmpty {
+            if showChrome && !isLoading && !pages.isEmpty && store.settings.aidoku.dictionaryEnabled {
                 VStack {
                     Spacer()
                     HStack {
@@ -313,7 +316,7 @@ struct ReaderView: View {
         }
         .task(id: autoBackgroundKey) {
             guard store.settings.readerBackground == .auto else { return }
-            let list = mode == .webtoon ? webtoonSections.flatMap(\.pages) : pages
+            let list = mode.isWebtoonLike ? webtoonSections.flatMap(\.pages) : pages
             guard let page = list.first(where: { $0.id == currentPageID }) ?? list.first else { return }
             let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
             guard !Task.isCancelled else { return }
@@ -323,19 +326,24 @@ struct ReaderView: View {
             // Reading should not let the screen go dark mid-page.
             UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn
             readingSince = Date()
+            switch store.settings.aidoku.readerOrientation {
+            case .portrait: TachidokuAppDelegate.orientationLock = .portrait
+            case .landscape: TachidokuAppDelegate.orientationLock = .landscape
+            case .device: TachidokuAppDelegate.orientationLock = .all
+            }
         }
         .onChange(of: currentPageID) { _, _ in
             handlePageChange()
         }
         .onChange(of: mode) { _, newMode in
-            if newMode != .webtoon { stopAutoScroll() }
+            if !newMode.isWebtoonLike { stopAutoScroll() }
             normalizePosition()
-            if newMode == .webtoon { aspectsTask?.cancel() }
+            if newMode.isWebtoonLike { aspectsTask?.cancel() }
             resetWebtoonFeed()
             preloadUpcoming()
             ensureAspects()
             saveProgress()
-            if newMode == .webtoon {
+            if newMode.isWebtoonLike {
                 requestNextWebtoonIfNearEnd()
             }
         }
@@ -371,6 +379,7 @@ struct ReaderView: View {
         .onDisappear {
             recordReadingTime()
             UIApplication.shared.isIdleTimerDisabled = false
+            TachidokuAppDelegate.orientationLock = .all
             preload?.cancel()
             aspectsTask?.cancel()
             autoScrollTask?.cancel()
@@ -396,7 +405,7 @@ struct ReaderView: View {
     @ViewBuilder
     private var content: some View {
         switch mode {
-        case .webtoon:
+        case .webtoon, .vertical, .continuous:
             ScrollView(.vertical) {
                 // Pages meet with no gap in webtoon mode, the way a strip reads; only the
                 // chapter divider and the end card bring their own space.
@@ -437,7 +446,7 @@ struct ReaderView: View {
                 }
             }
 
-        case .pagedLTR, .pagedRTL:
+        case .pagedLTR, .pagedRTL, .automatic:
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 0) {
@@ -577,7 +586,7 @@ struct ReaderView: View {
 
                 HStack(spacing: 0) {
                     Menu {
-                        Picker("Reading mode", selection: $mode) {
+                        Picker("Reading mode", selection: modeSelection) {
                             ForEach(ReadingMode.allCases) { option in
                                 Label(option.title, systemImage: option.symbol).tag(option)
                             }
@@ -594,7 +603,7 @@ struct ReaderView: View {
                         if mode.isPaged {
                             Toggle("Double page", isOn: $doublePage)
                         }
-                        if mode == .webtoon {
+                        if mode.isWebtoonLike {
                             Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
                         }
                         Divider()
@@ -682,7 +691,7 @@ struct ReaderView: View {
                 Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
                     .accessibilityLabel("Page \(currentIndex + 1) of \(pages.count)")
 
-                if mode == .webtoon {
+                if mode.isWebtoonLike, store.settings.aidoku.autoScroll {
                     Button {
                         toggleAutoScroll()
                     } label: {
@@ -756,9 +765,25 @@ struct ReaderView: View {
         )
     }
 
+    /// The reading mode picker: Automatic stays selected while the reader uses the direction it
+    /// resolves to for the title's source language.
+    private var modeSelection: Binding<ReadingMode> {
+        Binding(
+            get: { automaticMode ? .automatic : mode },
+            set: { newValue in
+                automaticMode = newValue == .automatic
+                let resolved = ReadingMode.resolved(
+                    newValue,
+                    language: store.source(id: manga.sourceID)?.language
+                )
+                if resolved != mode { mode = resolved }
+            }
+        )
+    }
+
     /// Looks up the text on the page on screen in the imported dictionaries.
     private func openLookup() {
-        let list = mode == .webtoon ? webtoonSections.flatMap(\.pages) : pages
+        let list = mode.isWebtoonLike ? webtoonSections.flatMap(\.pages) : pages
         guard !list.isEmpty else { return }
         lookupPage = list.first { $0.id == currentPageID } ?? list.first
     }
@@ -771,11 +796,16 @@ struct ReaderView: View {
         guard autoScroll else { return }
         autoScrollTask = Task { @MainActor in
             while !Task.isCancelled, autoScroll {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(autoScrollInterval))
                 guard !Task.isCancelled, autoScroll else { return }
                 advanceAutoScroll()
             }
         }
+    }
+
+    private var autoScrollInterval: Double {
+        let speed = min(max(store.settings.aidoku.autoScrollSpeed, 1), 10)
+        return max(0.5, 6.5 - Double(speed) * 0.5)
     }
 
     private func advanceAutoScroll() {
@@ -863,7 +893,7 @@ struct ReaderView: View {
     }
 
     private var tapHint: String {
-        if mode == .webtoon { return "Tap the page for controls" }
+        if mode.isWebtoonLike { return "Tap the page for controls" }
         switch tapLayout {
         case .edgesAndCenter, .edgesOnly:
             return "Tap the edges to turn pages"
@@ -873,6 +903,7 @@ struct ReaderView: View {
     }
 
     private func handleTap(_ fraction: CGFloat) {
+        let fraction = store.settings.aidoku.invertTapZones ? 1 - fraction : fraction
         // In a paged chapter the left edge goes back and the right forward, or the other way
         // for right-to-left manga; the chosen layout decides which zones do that and which
         // open the menu.
@@ -956,7 +987,7 @@ struct ReaderView: View {
         webtoonFeedGeneration += 1
         loadingNextChapterID = nil
         failedNextChapterID = nil
-        if mode == .webtoon, !pages.isEmpty {
+        if mode.isWebtoonLike, !pages.isEmpty {
             webtoonFeed = [WebtoonSection(chapter: chapter, pages: pages)]
         } else {
             webtoonFeed = []
@@ -1016,7 +1047,7 @@ struct ReaderView: View {
     /// chapter's pages ready near its end, and mark a chapter read once the scroll has
     /// passed its last page into the next one.
     private func webtoonVisiblePagesChanged(_ ids: [String]) {
-        guard mode == .webtoon, !ids.isEmpty else { return }
+        guard mode.isWebtoonLike, !ids.isEmpty else { return }
 
         if let furthest = pages.lastIndex(where: { ids.contains($0.id) }) {
             preloadUpcoming(after: furthest)
@@ -1051,7 +1082,7 @@ struct ReaderView: View {
     /// Adds the next chapter's pages below the one being read, once the scroll is close to
     /// its end, when the menu's switch is on and a next chapter exists.
     private func loadNextWebtoonSectionIfNeeded(after target: Chapter? = nil) {
-        guard mode == .webtoon, webtoonNextChapter, !pages.isEmpty else { return }
+        guard mode.isWebtoonLike, webtoonNextChapter, !pages.isEmpty else { return }
         let from = target ?? chapter
         guard let next = nextChapter(after: from) else { return }
         guard !webtoonFeed.contains(where: { $0.chapter.id == next.id }) else { return }
@@ -1077,7 +1108,7 @@ struct ReaderView: View {
 
             if loadingNextChapterID == next.id { loadingNextChapterID = nil }
             guard generation == webtoonFeedGeneration,
-                  mode == .webtoon, webtoonNextChapter,
+                  mode.isWebtoonLike, webtoonNextChapter,
                   webtoonFeed.last?.chapter.id == from.id,
                   nextChapter(after: from)?.id == next.id,
                   !webtoonFeed.contains(where: { $0.chapter.id == next.id })
@@ -1097,7 +1128,7 @@ struct ReaderView: View {
     }
 
     private func requestNextWebtoonIfNearEnd() {
-        guard mode == .webtoon, webtoonNextChapter, !pages.isEmpty else { return }
+        guard mode.isWebtoonLike, webtoonNextChapter, !pages.isEmpty else { return }
         if currentIndex >= max(pages.count - 3, 0) {
             loadNextWebtoonSectionIfNeeded()
         }
@@ -1107,7 +1138,7 @@ struct ReaderView: View {
     /// being read and the chapter left behind is marked read. The feed itself is left as it
     /// is, so the pages on screen do not move.
     private func advanceWebtoonChapterIfNeeded() {
-        guard mode == .webtoon, !webtoonFeed.isEmpty, let id = currentPageID else { return }
+        guard mode.isWebtoonLike, !webtoonFeed.isEmpty, let id = currentPageID else { return }
         guard let index = webtoonFeed.firstIndex(where: { section in
             section.pages.contains { $0.id == id }
         }) else { return }
@@ -1127,26 +1158,30 @@ struct ReaderView: View {
     /// Pages kept in hand ahead of the one on screen in webtoon mode: enough to keep
     /// scrolling at a steady pace while the next ones come in. Paged mode counts
     /// spreads instead (three, or six pages in double page).
-    private static let pagesAhead = 6
-    private static let spreadsAhead = 3
+    private var pagesAhead: Int {
+        min(max(store.settings.aidoku.pagesToPreload, 1), 10)
+    }
+    private var spreadsAhead: Int {
+        max(1, pagesAhead / 2)
+    }
 
     /// Loads the pages the reader will show next — the pages or spreads after the one
     /// on screen — so scrolling or turning to them finds them already in hand. The
     /// pages asked for before are dropped from the queue; any still downloading carry on.
     private func preloadUpcoming(after spreadIndex: Int? = nil) {
         let upcoming: [PageRef]
-        if mode == .webtoon {
+        if mode.isWebtoonLike {
             // A webtoon shows one page per spread: the page index is the spread index, and the
             // spreads list does not need building for every scroll step.
             let start = (spreadIndex ?? currentIndex) + 1
             guard start < pages.count else { return }
-            let end = min(start + Self.pagesAhead, pages.count)
+            let end = min(start + pagesAhead, pages.count)
             upcoming = Array(pages[start..<end])
         } else {
             let ordered = spreads
             let start = (spreadIndex ?? currentSpreadIndex) + 1
             guard start < ordered.count else { return }
-            let end = min(start + Self.spreadsAhead, ordered.count)
+            let end = min(start + spreadsAhead, ordered.count)
             upcoming = ordered[start..<end].flatMap(\.pages)
         }
 
@@ -1190,7 +1225,7 @@ struct ReaderView: View {
     }
 
     private func rememberMode() {
-        store.settings.readingMode = mode
+        store.settings.readingMode = automaticMode ? .automatic : mode
         store.settings.doublePage = doublePage
         store.settings.webtoonNextChapter = webtoonNextChapter
         store.settings.readerTapLayout = tapLayout
@@ -1244,9 +1279,11 @@ struct ReaderView: View {
         // The mode is the reader's own from the chapter on: a change made while reading should
         // not be undone by turning to the next chapter.
         if !didLoadOnce {
-            mode = store.settings.readingMode
-            doublePage = store.settings.doublePage
-            webtoonNextChapter = store.settings.webtoonNextChapter
+            let stored = store.settings.readingMode
+            automaticMode = stored == .automatic
+            mode = ReadingMode.resolved(stored, language: store.source(id: manga.sourceID)?.language)
+            doublePage = store.settings.doublePage || store.settings.aidoku.pagedPageLayout == .double
+            webtoonNextChapter = store.settings.webtoonNextChapter && store.settings.aidoku.verticalInfiniteScroll
             tapLayout = store.settings.readerTapLayout
             didLoadOnce = true
         }

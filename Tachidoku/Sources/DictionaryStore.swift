@@ -18,10 +18,12 @@ final class DictionaryStore: @unchecked Sendable {
         var termCount: Int
     }
 
-    struct Entry: Codable, Hashable, Sendable {
+    struct Entry: Codable, Hashable, Sendable, Identifiable {
         let term: String
         let reading: String
         let gloss: String
+
+        var id: String { "\(term)|\(reading)" }
     }
 
     enum DictionaryError: LocalizedError {
@@ -41,6 +43,10 @@ final class DictionaryStore: @unchecked Sendable {
     @ObservationIgnored private let lock = NSLock()
     @ObservationIgnored private var storedBanks: [String: [Entry]] = [:]
     private(set) var dictionaries: [DictionaryInfo] = []
+    /// Words saved from a lookup, kept for review in the vocabulary page.
+    private(set) var vocabulary: [Entry] = []
+
+    private var vocabularyURL: URL { root.appendingPathComponent("vocabulary.json") }
 
     init(root: URL) {
         self.root = root
@@ -53,10 +59,12 @@ final class DictionaryStore: @unchecked Sendable {
     func load() async {
         let root = self.root
         let indexURL = self.indexURL
-        let loaded = await Task.detached(priority: .utility) { () -> ([DictionaryInfo], [String: [Entry]]) in
+        let loaded = await Task.detached(priority: .utility) { () -> ([DictionaryInfo], [String: [Entry]], [Entry]) in
+            let words = (try? Data(contentsOf: root.appendingPathComponent("vocabulary.json")))
+                .flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
             guard let data = try? Data(contentsOf: indexURL),
                   let info = try? JSONDecoder().decode([DictionaryInfo].self, from: data)
-            else { return ([], [:]) }
+            else { return ([], [:], words) }
             var banks: [String: [Entry]] = [:]
             for item in info {
                 let file = root.appendingPathComponent("\(item.id).json")
@@ -65,13 +73,33 @@ final class DictionaryStore: @unchecked Sendable {
                 else { continue }
                 banks[item.id] = entries
             }
-            return (info, banks)
+            return (info, banks, words)
         }.value
 
         lock.lock()
         storedBanks = loaded.1
         lock.unlock()
         dictionaries = loaded.0
+        vocabulary = loaded.2
+    }
+
+    @MainActor
+    func addToVocabulary(_ entry: Entry) {
+        guard !vocabulary.contains(entry) else { return }
+        vocabulary.insert(entry, at: 0)
+        saveVocabulary()
+    }
+
+    @MainActor
+    func removeFromVocabulary(_ entry: Entry) {
+        vocabulary.removeAll { $0 == entry }
+        saveVocabulary()
+    }
+
+    private func saveVocabulary() {
+        if let data = try? JSONEncoder().encode(vocabulary) {
+            try? data.write(to: vocabularyURL, options: .atomic)
+        }
     }
 
     /// Imports a Yomitan ZIP archive (`term_bank_*.json` files inside).

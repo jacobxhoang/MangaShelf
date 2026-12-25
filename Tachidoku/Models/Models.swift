@@ -330,29 +330,53 @@ struct ReadingProgress: Codable, Hashable {
 }
 
 enum ReadingMode: String, Codable, CaseIterable, Identifiable {
+    case automatic
     case pagedLTR
     case pagedRTL
+    case vertical
     case webtoon
+    case continuous
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .automatic: return "Automatic"
         case .pagedLTR: return "Left to right"
         case .pagedRTL: return "Right to left"
+        case .vertical: return "Vertical"
         case .webtoon: return "Webtoon"
+        case .continuous: return "Continuous with gaps"
         }
     }
 
     var symbol: String {
         switch self {
+        case .automatic: return "wand.and.stars"
         case .pagedLTR: return "book"
         case .pagedRTL: return "arrow.left.and.right"
+        case .vertical: return "arrow.up.and.down"
         case .webtoon: return "rectangle.stack"
+        case .continuous: return "square.stack.3d.down.right"
         }
     }
 
-    var isPaged: Bool { self != .webtoon }
+    var isPaged: Bool {
+        self == .pagedLTR || self == .pagedRTL
+    }
+
+    /// The modes shown in a vertical scroll: webtoon, vertical and continuous with gaps.
+    var isWebtoonLike: Bool {
+        self == .webtoon || self == .vertical || self == .continuous
+    }
+
+    /// Automatic picks a direction from the source's language, right to left for Japanese and
+    /// Chinese titles and left to right for the rest.
+    static func resolved(_ mode: ReadingMode, language: String?) -> ReadingMode {
+        guard mode == .automatic else { return mode }
+        let code = (language ?? "").lowercased()
+        return code.hasPrefix("ja") || code.hasPrefix("zh") ? .pagedRTL : .pagedLTR
+    }
 }
 
 // MARK: - Chapter list
@@ -420,6 +444,7 @@ enum BackupSchedule: String, Codable, CaseIterable, Identifiable {
     case off
     case daily
     case weekly
+    case monthly
 
     var id: String { rawValue }
 
@@ -428,6 +453,7 @@ enum BackupSchedule: String, Codable, CaseIterable, Identifiable {
         case .off: return "Off"
         case .daily: return "Daily"
         case .weekly: return "Weekly"
+        case .monthly: return "Monthly"
         }
     }
 
@@ -437,6 +463,7 @@ enum BackupSchedule: String, Codable, CaseIterable, Identifiable {
         case .off: return nil
         case .daily: return 24 * 60 * 60
         case .weekly: return 7 * 24 * 60 * 60
+        case .monthly: return 30 * 24 * 60 * 60
         }
     }
 
@@ -450,6 +477,7 @@ enum BackupSchedule: String, Codable, CaseIterable, Identifiable {
 
 /// The colour behind a page in the reader (Mihon's reader background).
 enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
+    case system
     case black
     case dim
     case white
@@ -459,6 +487,7 @@ enum ReaderBackground: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .system: return "System"
         case .black: return "Black"
         case .dim: return "Dim"
         case .white: return "White"
@@ -573,6 +602,8 @@ struct Settings: Codable, Hashable {
     var disabledSources: [String] = []
     /// Download two chapters at once when the source allows it.
     var parallelDownloads: Bool = true
+    /// The aidoku settings pages: appearance, library, reader, dictionary, downloads and more.
+    var aidoku = AidokuSettings()
 
     init() {}
 
@@ -595,6 +626,7 @@ struct Settings: Codable, Hashable {
         case servers
         case disabledSources
         case parallelDownloads
+        case aidoku
     }
 
     /// Decoded key by key so a settings file written by an older build still loads.
@@ -618,6 +650,7 @@ struct Settings: Codable, Hashable {
         servers = try container.decodeIfPresent([ServerAccount].self, forKey: .servers) ?? []
         disabledSources = try container.decodeIfPresent([String].self, forKey: .disabledSources) ?? []
         parallelDownloads = try container.decodeIfPresent(Bool.self, forKey: .parallelDownloads) ?? true
+        aidoku = try container.decodeIfPresent(AidokuSettings.self, forKey: .aidoku) ?? AidokuSettings()
     }
 }
 
