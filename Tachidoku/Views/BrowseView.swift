@@ -15,9 +15,18 @@ struct SourceRoute: Hashable {
 }
 
 /// Which list a source's catalogue shows first.
-enum BrowseMode: String, Hashable {
+enum BrowseMode: String, CaseIterable, Hashable, Identifiable {
     case popular
     case latest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .popular: return "Popular"
+        case .latest: return "Latest"
+        }
+    }
 }
 
 struct SubSourceRoute: Hashable {
@@ -489,11 +498,13 @@ struct SourceBrowserView: View {
     let sourceID: String
 
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mangas: [Manga] = []
     @State private var subSources: [SubSource] = []
     @State private var didLoadSubSources = false
     @State private var query = ""
+    @State private var showsSearch = false
     @State private var isLoading = true
     @State private var errorMessage: String?
 
@@ -534,19 +545,21 @@ struct SourceBrowserView: View {
                 }
             } else if subSources.isEmpty {
                 VStack(spacing: 0) {
-                    if source?.supportsLatest == true {
-                        Picker("List", selection: $mode) {
-                            Text("Popular").tag(BrowseMode.popular)
-                            Text("Latest").tag(BrowseMode.latest)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .padding(.horizontal, Space.edge)
-                        .padding(.top, Space.snug)
+                    if source?.supportsLatest == true || filters.hasEditableFilters {
+                        SourceListingBar(
+                            mode: $mode,
+                            showsListings: source?.supportsLatest == true,
+                            filterActive: didApplyFilters,
+                            onFilter: filters.hasEditableFilters ? {
+                                draftFilters = filters
+                                isShowingFilters = true
+                            } : nil
+                        )
                     }
 
                     mangaGrid
                         .refreshable { await load() }
+                        .scrollDismissesKeyboard(.immediately)
                 }
                 // A reload keeps the titles on screen and says it is working, instead of
                 // blanking the grid.
@@ -562,37 +575,20 @@ struct SourceBrowserView: View {
         }
         .navigationTitle(source?.name ?? "Source")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: subSources.isEmpty ? "Search source" : "Search extensions")
-        .searchSuggestions {
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForEach(store.recentSearches, id: \.self) { search in
-                    HStack(spacing: Space.snug) {
-                        Button {
-                            query = search
-                        } label: {
-                            Label(search, systemImage: "clock.arrow.circlepath")
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            store.removeRecentSearch(search)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(search)")
-                    }
-                }
-            }
-        }
         .navigationDestination(for: Manga.self) { manga in
             MangaDetailView(manga: manga)
+        }
+        .toolbar(showsSearch ? .hidden : .visible, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if showsSearch {
+                SourceSearchBar(
+                    text: $query,
+                    prompt: subSources.isEmpty ? "Search source" : "Search extensions",
+                    onSubmit: { Task { await load() } },
+                    onClose: closeSearch
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .toolbar {
             if let source, !source.packageName.isEmpty {
@@ -604,16 +600,13 @@ struct SourceBrowserView: View {
                     }
                 }
             }
-            if subSources.isEmpty, filters.hasEditableFilters {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        draftFilters = filters
-                        isShowingFilters = true
-                    } label: {
-                        Label("Filters", systemImage: didApplyFilters
-                              ? "line.3.horizontal.decrease.circle.fill"
-                              : "line.3.horizontal.decrease.circle")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+                        showsSearch = true
                     }
+                } label: {
+                    Label("Search", systemImage: "magnifyingglass")
                 }
             }
         }
@@ -650,6 +643,14 @@ struct SourceBrowserView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    /// Hides the search field and returns the catalogue to its popular list.
+    private func closeSearch() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+            query = ""
+            showsSearch = false
         }
     }
 
@@ -705,10 +706,10 @@ struct SourceBrowserView: View {
                 emptyState
             }
         } else {
-            MangaGrid {
+            MangaGrid(columns: Grid.sourceColumns, rowSpacing: Space.tight) {
                 ForEach(mangas) { manga in
                     NavigationLink(value: manga) {
-                        MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
+                        SourceCoverCell(manga: manga, source: source)
                     }
                     .buttonStyle(PressedButtonStyle())
                     .onAppear { requestMoreIfNeeded(after: manga) }

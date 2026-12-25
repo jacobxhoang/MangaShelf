@@ -16,9 +16,11 @@ struct SubSourceBrowserView: View {
     var supportsLatest = false
 
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mangas: [Manga] = []
     @State private var query = ""
+    @State private var showsSearch = false
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var mode: BrowseMode = .popular
@@ -42,14 +44,7 @@ struct SubSourceBrowserView: View {
             } else {
                 VStack(spacing: 0) {
                     if supportsLatest {
-                        Picker("List", selection: $mode) {
-                            Text("Popular").tag(BrowseMode.popular)
-                            Text("Latest").tag(BrowseMode.latest)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .padding(.horizontal, Space.edge)
-                        .padding(.top, Space.snug)
+                        SourceListingBar(mode: $mode)
                     }
 
                     content
@@ -58,32 +53,26 @@ struct SubSourceBrowserView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search \(title)")
-        .searchSuggestions {
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ForEach(store.recentSearches, id: \.self) { search in
-                    HStack(spacing: Space.snug) {
-                        Button {
-                            query = search
-                        } label: {
-                            Label(search, systemImage: "clock.arrow.circlepath")
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            store.removeRecentSearch(search)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(search)")
+        .toolbar(showsSearch ? .hidden : .visible, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if showsSearch {
+                SourceSearchBar(
+                    text: $query,
+                    prompt: "Search \(title)",
+                    onSubmit: { Task { await reload() } },
+                    onClose: closeSearch
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+                        showsSearch = true
                     }
+                } label: {
+                    Label("Search", systemImage: "magnifyingglass")
                 }
             }
         }
@@ -105,6 +94,14 @@ struct SubSourceBrowserView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    /// Hides the search field and returns the catalogue to its popular list.
+    private func closeSearch() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+            query = ""
+            showsSearch = false
         }
     }
 
@@ -139,10 +136,10 @@ struct SubSourceBrowserView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
-            MangaGrid {
+            MangaGrid(columns: Grid.sourceColumns, rowSpacing: Space.tight) {
                 ForEach(mangas) { manga in
                     NavigationLink(value: manga) {
-                        MangaGridCell(manga: manga, source: source, subtitle: manga.statusSubtitle)
+                        SourceCoverCell(manga: manga, source: source)
                     }
                     .buttonStyle(PressedButtonStyle())
                     .onAppear { requestMoreIfNeeded(after: manga) }
@@ -158,6 +155,7 @@ struct SubSourceBrowserView: View {
                 }
             }
             .refreshable { await reload() }
+            .scrollDismissesKeyboard(.immediately)
         }
     }
 

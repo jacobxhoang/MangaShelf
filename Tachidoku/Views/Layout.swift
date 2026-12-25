@@ -36,6 +36,16 @@ enum Grid {
         )
     ]
 
+    /// Columns for a source's listing, where the title sits on the cover instead of under it:
+    /// the same covers, spaced tighter the way Aidoku lays its listings out.
+    static let sourceColumns = [
+        GridItem(
+            .adaptive(minimum: cell, maximum: cellMax),
+            spacing: Space.tight,
+            alignment: .top
+        )
+    ]
+
     static let rowSpacing: CGFloat = Space.section
     static let inset: CGFloat = Space.edge
 }
@@ -44,22 +54,25 @@ enum Grid {
 /// size, a tight gap between them, and room under the last row.
 struct MangaGrid<Content: View, Footer: View>: View {
     let columns: [GridItem]
+    let rowSpacing: CGFloat
     let content: () -> Content
     let footer: () -> Footer
 
     init(
         columns: [GridItem] = Grid.columns,
+        rowSpacing: CGFloat = Grid.rowSpacing,
         @ViewBuilder content: @escaping () -> Content,
         @ViewBuilder footer: @escaping () -> Footer
     ) {
         self.columns = columns
+        self.rowSpacing = rowSpacing
         self.content = content
         self.footer = footer
     }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: Grid.rowSpacing) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: rowSpacing) {
                 content()
             }
             .padding(.horizontal, Grid.inset)
