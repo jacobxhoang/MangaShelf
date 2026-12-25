@@ -16,6 +16,7 @@ import CryptoKit
 
 final class NativeList {
     var items: [UInt32]
+    var namedGroups: [String: UInt32] = [:]
 
     init(_ items: [UInt32] = []) {
         self.items = items
@@ -73,18 +74,71 @@ final class NativeLazy {
 final class NativeRegex {
     let pattern: String
     let regex: NSRegularExpression?
+    let namedGroups: [String: Int]
 
-    init(_ pattern: String) {
+    init(_ pattern: String, options: NSRegularExpression.Options = []) {
         self.pattern = pattern
-        regex = try? NSRegularExpression(pattern: pattern, options: [])
+        regex = try? NSRegularExpression(pattern: pattern, options: options)
+        namedGroups = NativeRegex.captureNames(in: pattern)
+    }
+
+    /// The named capturing groups of a pattern, mapped to the group number ICU gives them.
+    private static func captureNames(in pattern: String) -> [String: Int] {
+        var names: [String: Int] = [:]
+        let characters = Array(pattern)
+        var capture = 0
+        var index = 0
+        var inClass = false
+        while index < characters.count {
+            let character = characters[index]
+            if character == "\\" {
+                index += 2
+                continue
+            }
+            if inClass {
+                if character == "]" { inClass = false }
+                index += 1
+                continue
+            }
+            if character == "[" {
+                inClass = true
+                index += 1
+                continue
+            }
+            if character == "(" {
+                if index + 1 < characters.count, characters[index + 1] == "?" {
+                    if index + 3 < characters.count, characters[index + 2] == "<",
+                       characters[index + 3] != "=", characters[index + 3] != "!" {
+                        var cursor = index + 3
+                        var name = ""
+                        while cursor < characters.count, characters[cursor] != ">" {
+                            name.append(characters[cursor])
+                            cursor += 1
+                        }
+                        if cursor < characters.count {
+                            capture += 1
+                            names[name] = capture
+                            index = cursor + 1
+                            continue
+                        }
+                    }
+                } else {
+                    capture += 1
+                }
+            }
+            index += 1
+        }
+        return names
     }
 }
 
 final class NativeMatchResult {
     let groups: [String]
+    let namedGroups: [String: Int]
 
-    init(_ groups: [String]) {
+    init(_ groups: [String], namedGroups: [String: Int] = [:]) {
         self.groups = groups
+        self.namedGroups = namedGroups
     }
 }
 
@@ -287,6 +341,7 @@ final class NativePreferences {
     var integers: [String: Int32] = [:]
     var longs: [String: Int64] = [:]
     var stringSets: [String: [String]] = [:]
+    var storageKey: String = ""
 }
 
 final class NativeLocale {
@@ -495,6 +550,7 @@ extension VirtualMachine {
         installRxStandIns()
         installKotlinExtraStandIns()
         installAndroidSurfaceStandIns()
+        installExtensionAPIs()
     }
 
     func handle(_ arguments: [UInt32], _ index: Int) -> UInt32 {
@@ -1230,7 +1286,24 @@ extension VirtualMachine {
         }
         register("kotlin.text.Regex.<init>(Ljava/lang/String;Lkotlin/text/RegexOption;)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Regex.<init>") }
-            vm.foreign[vm.handle(args, 0)] = NativeRegex(vm.text(args, 1))
+            let option = vm.payload(at: vm.handle(args, 2), as: NativeEnum.self)?.name ?? ""
+            let options: NSRegularExpression.Options = option == "DOT_MATCHES_ALL" || option == "COMMENTS"
+                ? (option == "DOT_MATCHES_ALL" ? [.dotMatchesLineSeparators] : [.allowCommentsAndWhitespace])
+                : []
+            vm.foreign[vm.handle(args, 0)] = NativeRegex(vm.text(args, 1), options: options)
+            return .void
+        }
+        register("kotlin.text.Regex.<init>(Ljava/lang/String;Ljava/util/Set;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Regex.<init>") }
+            let options = (vm.elements(of: vm.handle(args, 2)) ?? []).compactMap {
+                vm.payload(at: $0, as: NativeEnum.self)?.name
+            }
+            var flags: NSRegularExpression.Options = []
+            if options.contains("DOT_MATCHES_ALL") { flags.insert(.dotMatchesLineSeparators) }
+            if options.contains("COMMENTS") { flags.insert(.allowCommentsAndWhitespace) }
+            if options.contains("IGNORE_CASE") { flags.insert(.caseInsensitive) }
+            if options.contains("MULTILINE") { flags.insert(.anchorsMatchLines) }
+            vm.foreign[vm.handle(args, 0)] = NativeRegex(vm.text(args, 1), options: flags)
             return .void
         }
         register("kotlin.text.Regex.replace(Ljava/lang/CharSequence;Ljava/lang/String;)Ljava/lang/String;") { vm, args in
@@ -1263,7 +1336,10 @@ extension VirtualMachine {
                     guard let group = Range(match.range(at: index), in: input) else { return "" }
                     return String(input[group])
                 }
-                let matchResult = vm.allocateForeign("kotlin.text.MatchResult", NativeMatchResult(groups))
+                let matchResult = vm.allocateForeign(
+                    "kotlin.text.MatchResult",
+                    NativeMatchResult(groups, namedGroups: regex.namedGroups)
+                )
                 let outcome = try vm.call(
                     method: "invoke",
                     descriptor: "(Ljava/lang/Object;)Ljava/lang/Object;",
@@ -1301,7 +1377,10 @@ extension VirtualMachine {
                 guard let range = Range(match.range(at: index), in: input) else { return "" }
                 return String(input[range])
             }
-            return .object(vm.allocateForeign("kotlin.text.MatchResult", NativeMatchResult(groups)))
+            return .object(vm.allocateForeign(
+                "kotlin.text.MatchResult",
+                NativeMatchResult(groups, namedGroups: regex.namedGroups)
+            ))
         }
         register("kotlin.text.Regex.matches(Ljava/lang/CharSequence;)Z") { vm, args in
             guard let regex = vm.payload(at: vm.handle(args, 0), as: NativeRegex.self),
@@ -1324,7 +1403,10 @@ extension VirtualMachine {
                 guard let found = Range(match.range(at: index), in: input) else { return "" }
                 return String(input[found])
             }
-            return .object(vm.allocateForeign("kotlin.text.MatchResult", NativeMatchResult(groups)))
+            return .object(vm.allocateForeign(
+                "kotlin.text.MatchResult",
+                NativeMatchResult(groups, namedGroups: regex.namedGroups)
+            ))
         }
         register("kotlin.text.Regex.split(Ljava/lang/CharSequence;I)Ljava/util/List;") { vm, args in
             guard let regex = vm.payload(at: vm.handle(args, 0), as: NativeRegex.self),
@@ -1354,12 +1436,24 @@ extension VirtualMachine {
                     ? vm.allocateForeign("kotlin.text.MatchGroup", NativeMatchGroup(value))
                     : 0
             }
-            return .object(vm.listHandle(groups, className: "kotlin.text.MatchGroupCollection"))
+            let collection = vm.allocateForeign("kotlin.text.MatchNamedGroupCollection", NativeList(groups))
+            if let list = vm.payload(at: collection, as: NativeList.self) {
+                for (name, index) in result.namedGroups where groups.indices.contains(index) {
+                    list.namedGroups[name] = groups[index]
+                }
+            }
+            return .object(collection)
         }
         register("kotlin.text.MatchGroupCollection.get(I)Lkotlin/text/MatchGroup;") { vm, args in
             let list = try vm.list(args, 0, "MatchGroupCollection.get")
             let index = Int(vm.int(args, 1))
             return .object(list.items.indices.contains(index) ? list.items[index] : 0)
+        }
+        for owner in ["kotlin.text.MatchGroupCollection", "kotlin.text.MatchNamedGroupCollection"] {
+            register("\(owner).get(Ljava/lang/String;)Lkotlin/text/MatchGroup;") { vm, args in
+                guard let list = vm.payload(at: vm.handle(args, 0), as: NativeList.self) else { return .object(0) }
+                return .object(list.namedGroups[vm.text(args, 1)] ?? 0)
+            }
         }
         register("kotlin.text.MatchGroupCollection.size()I") { vm, args in
             .int(Int32(try vm.list(args, 0, "MatchGroupCollection.size").items.count))
@@ -3464,6 +3558,23 @@ extension VirtualMachine {
 
             return outcome.value
         }
+        register("kotlinx.coroutines.SupervisorKt.supervisorScope(Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;") { vm, args in
+            let block = vm.handle(args, 0)
+            let continuation = vm.handle(args, 1)
+            let outcome = try vm.call(
+                method: "invoke",
+                descriptor: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                on: block,
+                arguments: [.object(vm.runtimeInstance("kotlinx.coroutines.CoroutineScope")), .object(continuation)]
+            )
+            if case .object(let value) = outcome.value, vm.suspendedHandle != 0, value == vm.suspendedHandle,
+               let resumed = vm.payload(at: continuation, as: NativeContinuation.self),
+               let result = resumed.result {
+                resumed.result = nil
+                return .object(result)
+            }
+            return outcome.value
+        }
         // withContext(Dispatchers.IO) { … }: the block runs here and now, the way
         // coroutineScope's does, so its result is what it answered.
         for (name, descriptor, blockIndex, continuationIndex) in [
@@ -3996,7 +4107,10 @@ extension VirtualMachine {
                     guard let found = Range(match.range(at: group), in: input) else { return "" }
                     return String(input[found])
                 }
-                return vm.allocateForeign("kotlin.text.MatchResult", NativeMatchResult(groups))
+                return vm.allocateForeign(
+                    "kotlin.text.MatchResult",
+                    NativeMatchResult(groups, namedGroups: regex.namedGroups)
+                )
             }
             return .object(vm.allocateForeign("kotlin.sequences.Sequence", NativeSequence(matches)))
         }
@@ -4672,7 +4786,16 @@ extension VirtualMachine {
             vm.foreign[vm.handle(args, 0)] = NativeThrowable(nil)
             return .void
         }
-        for owner in ["java.lang.Exception", "java.lang.IllegalStateException", "java.lang.IllegalArgumentException", "java.io.IOException", "kotlin.NoWhenBranchMatchedException", "java.lang.RuntimeException"] {
+        for owner in [
+            "java.lang.Exception", "java.lang.IllegalStateException", "java.lang.IllegalArgumentException",
+            "java.io.IOException", "kotlin.NoWhenBranchMatchedException", "java.lang.RuntimeException",
+            "java.lang.UnsupportedOperationException", "java.lang.ClassCastException",
+            "java.lang.NullPointerException", "java.lang.ArithmeticException",
+            "java.lang.IndexOutOfBoundsException", "java.lang.ArrayIndexOutOfBoundsException",
+            "java.lang.NumberFormatException", "java.lang.NoSuchElementException",
+            "okhttp3.ProtocolException", "java.net.SocketTimeoutException", "java.net.UnknownHostException",
+            "javax.net.ssl.SSLException", "kotlin.NotImplementedError", "java.lang.Error",
+        ] {
             register("\(owner).<init>()V") { vm, args in
                 guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("\(owner).<init>") }
                 vm.foreign[vm.handle(args, 0)] = NativeThrowable(nil)
@@ -4683,7 +4806,19 @@ extension VirtualMachine {
                 vm.foreign[vm.handle(args, 0)] = NativeThrowable(vm.string(at: vm.handle(args, 1)))
                 return .void
             }
+            register("\(owner).<init>(Ljava/lang/Throwable;)V") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("\(owner).<init>") }
+                vm.foreign[vm.handle(args, 0)] = NativeThrowable(nil)
+                return .void
+            }
+            register("\(owner).<init>(Ljava/lang/String;Ljava/lang/Throwable;)V") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("\(owner).<init>") }
+                vm.foreign[vm.handle(args, 0)] = NativeThrowable(vm.string(at: vm.handle(args, 1)))
+                return .void
+            }
         }
+        register("java.lang.Throwable.printStackTrace()V") { _, _ in .void }
+        register("java.lang.Throwable.printStackTrace(Ljava/io/PrintStream;)V") { _, _ in .void }
         register("java.io.IOException.<init>(Ljava/lang/String;Ljava/lang/Throwable;)V") { vm, args in
             guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("IOException.<init>") }
             vm.foreign[vm.handle(args, 0)] = NativeThrowable(vm.string(at: vm.handle(args, 1)))

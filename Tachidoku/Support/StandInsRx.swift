@@ -106,6 +106,7 @@ extension VirtualMachine {
             candidates = [
                 ("invoke", "()Ljava/lang/Object;"),
                 ("run", "()V"),
+                ("call", "()V"),
                 ("call", "()Ljava/lang/Object;"),
                 ("onComplete", "()V"),
                 ("onSuccess", "()V"),
@@ -113,9 +114,13 @@ extension VirtualMachine {
         case 1:
             candidates = [
                 ("invoke", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+                ("invoke", "(Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"),
+                ("invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;"),
                 ("apply", "(Ljava/lang/Object;)Ljava/lang/Object;"),
                 ("call", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+                ("call", "(Ljava/lang/Object;)V"),
                 ("accept", "(Ljava/lang/Object;)V"),
+                ("apply", "(Ljava/lang/Object;)V"),
                 ("test", "(Ljava/lang/Object;)Z"),
                 ("onNext", "(Ljava/lang/Object;)V"),
                 ("onSuccess", "(Ljava/lang/Object;)V"),
@@ -128,6 +133,8 @@ extension VirtualMachine {
                 ("apply", "(\(objectArguments))Ljava/lang/Object;"),
                 ("call", "(\(objectArguments))Ljava/lang/Object;"),
                 ("accept", "(\(objectArguments))V"),
+                ("invoke", "(\(objectArguments))V"),
+                ("call", "(\(objectArguments))V"),
             ]
         }
         for (method, descriptor) in candidates

@@ -500,12 +500,9 @@ enum Dalvik {
     /// reports itself as unsupported instead of guessing.
     static func isImplemented(_ opcode: UInt16) -> Bool {
         switch opcode {
-        case 0x00...0x0C,
-             0x0E...0x26,
-             0x28...0x3D,
-             0x44...0x72,
-             0x74...0x78,
-             0x7B...0xE2:
+        case 0x00...0x6D,
+             0x6E...0x8F,
+             0x90...0xE2:
             return true
         default:
             return false

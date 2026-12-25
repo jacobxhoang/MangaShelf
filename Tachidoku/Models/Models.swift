@@ -200,6 +200,28 @@ struct VideoStream: Codable, Hashable, Sendable, Identifiable {
 
     var id: String { "\(url)|\(quality)" }
 
+    init(
+        url: String,
+        quality: String,
+        resolution: Int?,
+        headers: [String: String],
+        subtitles: [VideoTrack],
+        audio: [VideoTrack],
+        preferred: Bool,
+        timestamps: [VideoTimestamp],
+        playerOptions: [String: String]
+    ) {
+        self.url = url
+        self.quality = quality
+        self.resolution = resolution
+        self.headers = headers
+        self.subtitles = subtitles
+        self.audio = audio
+        self.preferred = preferred
+        self.timestamps = timestamps
+        self.playerOptions = playerOptions
+    }
+
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         url = try container.decode(String.self, forKey: .url)
@@ -232,6 +254,14 @@ struct VideoHoster: Codable, Hashable, Sendable, Identifiable {
     let lazyKey: String?
 
     var id: String { "\(name)|\(url)" }
+
+    init(name: String, url: String, videos: [VideoStream], error: String?, lazyKey: String?) {
+        self.name = name
+        self.url = url
+        self.videos = videos
+        self.error = error
+        self.lazyKey = lazyKey
+    }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)

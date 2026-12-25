@@ -521,6 +521,20 @@ extension VirtualMachine {
             headers.entries.removeAll { $0.0.caseInsensitiveCompare(name) == .orderedSame }
             return .object(vm.handle(args, 0))
         }
+        register("okhttp3.Headers$Builder.removeAll()Lokhttp3/Headers$Builder;") { vm, args in
+            let headers = try vm.headers(args, 0, "Headers.Builder.removeAll")
+            headers.entries.removeAll()
+            return .object(vm.handle(args, 0))
+        }
+        for type in ["Lokhttp3/Headers;", "Lokhttp3/Headers$Builder;"] {
+            register("okhttp3.Headers$Builder.addAll(\(type))Lokhttp3/Headers$Builder;") { vm, args in
+                let headers = try vm.headers(args, 0, "Headers.Builder.addAll")
+                if let other = vm.payload(at: vm.handle(args, 1), as: NativeHeaders.self) {
+                    headers.entries.append(contentsOf: other.entries)
+                }
+                return .object(vm.handle(args, 0))
+            }
+        }
         register("okhttp3.Headers$Builder.get(Ljava/lang/String;)Ljava/lang/String;") { vm, args in
             let headers = try vm.headers(args, 0, "Headers.Builder.get")
             guard let value = headers.value(vm.text(args, 1)) else { return .object(0) }
@@ -1097,6 +1111,22 @@ extension VirtualMachine {
             "readTimeout-LRDsOJo(J)",
             "writeTimeout-LRDsOJo(J)",
             "callTimeout-LRDsOJo(J)",
+            "pingInterval(JLjava/util/concurrent/TimeUnit;)",
+            "pingInterval-LRDsOJo(J)",
+            "protocols(Ljava/util/List;)",
+            "connectionSpecs(Ljava/util/List;)",
+            "socketFactory(Ljavax/net/SocketFactory;)",
+            "sslSocketFactory(Ljavax/net/ssl/SSLSocketFactory;Ljavax/net/ssl/X509TrustManager;)",
+            "sslSocketFactory(Ljavax/net/ssl/SSLSocketFactory;Ljavax/net/ssl/X509TrustManager;Lorg/conscrypt/ConscryptEngineSocket;)",
+            "hostnameVerifier(Ljavax/net/ssl/HostnameVerifier;)",
+            "certificatePinner(Lokhttp3/CertificatePinner;)",
+            "authenticator(Lokhttp3/Authenticator;)",
+            "proxyAuthenticator(Lokhttp3/Authenticator;)",
+            "eventListener(Lokhttp3/EventListener;)",
+            "eventListenerFactory(Lokhttp3/EventListener$Factory;)",
+            "cache(Lokhttp3/Cache;)",
+            "connectionPool(Lokhttp3/ConnectionPool;)",
+            "minWebSocketMessageSize(J)",
         ] {
             register("okhttp3.OkHttpClient$Builder.\(method)Lokhttp3/OkHttpClient$Builder;") { vm, args in
                 _ = try vm.client(args, 0, "OkHttpClient.Builder.\(method)")
@@ -1311,6 +1341,61 @@ extension VirtualMachine {
             let text = vm.string(at: vm.handle(args, 1)) ?? ""
             let type = vm.payload(at: vm.handle(args, 2), as: String.self)
             return .object(vm.allocateForeign("okhttp3.RequestBody", NativeRequestBody(Data(text.utf8), contentType: type)))
+        }
+        for suffix in ["", "$default"] {
+            let extra = suffix.isEmpty ? "" : "ILjava/lang/Object;"
+            register("okhttp3.RequestBody$Companion.toRequestBody\(suffix)(Lokhttp3/RequestBody$Companion;Ljava/lang/String;Lokhttp3/MediaType;\(extra))Lokhttp3/RequestBody;") { vm, args in
+                let text = vm.string(at: vm.handle(args, 1)) ?? ""
+                let type = vm.payload(at: vm.handle(args, 2), as: String.self)
+                return .object(vm.allocateForeign("okhttp3.RequestBody", NativeRequestBody(Data(text.utf8), contentType: type)))
+            }
+            register("okhttp3.RequestBody$Companion.toRequestBody\(suffix)(Lokhttp3/RequestBody$Companion;[BLokhttp3/MediaType;\(extra))Lokhttp3/RequestBody;") { vm, args in
+                var data = Data()
+                if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                    data = Data(array.words.map { UInt8(truncatingIfNeeded: $0) })
+                }
+                let type = vm.payload(at: vm.handle(args, 2), as: String.self)
+                return .object(vm.allocateForeign("okhttp3.RequestBody", NativeRequestBody(data, contentType: type)))
+            }
+            register("okhttp3.RequestBody$Companion.toRequestBody\(suffix)(Lokhttp3/RequestBody$Companion;Lokio/ByteString;Lokhttp3/MediaType;\(extra))Lokhttp3/RequestBody;") { vm, args in
+                let data = vm.payload(at: vm.handle(args, 1), as: NativeSource.self)?.data ?? Data()
+                let type = vm.payload(at: vm.handle(args, 2), as: String.self)
+                return .object(vm.allocateForeign("okhttp3.RequestBody", NativeRequestBody(data, contentType: type)))
+            }
+            register("okhttp3.RequestBody$Companion.toRequestBody\(suffix)(Lokhttp3/RequestBody$Companion;[BLokhttp3/MediaType;II\(extra))Lokhttp3/RequestBody;") { vm, args in
+                var data = Data()
+                if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                    let offset = Int(vm.int(args, 3))
+                    let count = Int(vm.int(args, 4))
+                    let words = array.words
+                    if offset >= 0, count >= 0, offset + count <= words.count {
+                        data = Data(words[offset..<(offset + count)].map { UInt8(truncatingIfNeeded: $0) })
+                    } else {
+                        data = Data(words.map { UInt8(truncatingIfNeeded: $0) })
+                    }
+                }
+                let type = vm.payload(at: vm.handle(args, 2), as: String.self)
+                return .object(vm.allocateForeign("okhttp3.RequestBody", NativeRequestBody(data, contentType: type)))
+            }
+        }
+        for owner in ["okhttp3.internal._UtilJvmKt", "okhttp3.internal.UtilKt", "okhttp3.internal.InternalKt", "okhttp3.internal.Util"] {
+            register("\(owner).getCommonEmptyRequestBody()Lokhttp3/RequestBody;") { vm, _ in
+                .object(vm.allocateForeign(
+                    "okhttp3.RequestBody",
+                    NativeRequestBody(Data(), contentType: nil)
+                ))
+            }
+        }
+        register("okhttp3.Headers$Companion.headersOf([Ljava/lang/String;)Lokhttp3/Headers;") { vm, args in
+            let headers = NativeHeaders()
+            if case .array(let array)? = vm.object(at: vm.handle(args, 1)) {
+                var index = 0
+                while index + 1 < array.words.count {
+                    headers.entries.append((vm.text(array.words, index), vm.text(array.words, index + 1)))
+                    index += 2
+                }
+            }
+            return .object(vm.allocateForeign("okhttp3.Headers", headers))
         }
         register("okhttp3.ResponseBody$Companion.create(Lokio/BufferedSource;Lokhttp3/MediaType;J)Lokhttp3/ResponseBody;") { vm, args in
             var data = Data()

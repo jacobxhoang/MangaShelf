@@ -28,6 +28,30 @@ struct SourcePreference: Codable, Hashable, Sendable, Identifiable {
         case type, key, title, summary, enabled, entries, entryValues, value, checked, values
     }
 
+    init(
+        type: String,
+        key: String,
+        title: String,
+        summary: String? = nil,
+        enabled: Bool? = nil,
+        entries: [String] = [],
+        entryValues: [String] = [],
+        value: String? = nil,
+        checked: Bool? = nil,
+        values: [String] = []
+    ) {
+        self.type = type
+        self.key = key
+        self.title = title
+        self.summary = summary
+        self.enabled = enabled
+        self.entries = entries
+        self.entryValues = entryValues
+        self.value = value
+        self.checked = checked
+        self.values = values
+    }
+
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         key = try container.decode(String.self, forKey: .key)

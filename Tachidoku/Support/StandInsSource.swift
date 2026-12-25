@@ -21,6 +21,13 @@ final class NativeManga {
     var author: UInt32 = 0
     var description: UInt32 = 0
     var genres: UInt32 = 0
+    var altTitles: UInt32 = 0
+    var language: UInt32 = 0
+    var originalLanguage: UInt32 = 0
+    var rating: UInt32 = 0
+    var externalLinks: UInt32 = 0
+    var extraInfo: UInt32 = 0
+    var stats: UInt32 = 0
     var status: Int32 = 0
     var contentRating: UInt32 = 0
     var initialized = false
@@ -34,9 +41,15 @@ final class NativeChapter {
     var url: UInt32 = 0
     var name: UInt32 = 0
     var chapterNumber: Float = -1
+    var number: UInt32 = 0
     var dateUpload: Int64 = 0
     var scanlator: UInt32 = 0
     var scanlators: UInt32 = 0
+    var volume: UInt32 = 0
+    var language: UInt32 = 0
+    var contentAccess: UInt32 = 0
+    var note: UInt32 = 0
+    var stats: UInt32 = 0
     var hasMusic = false
     var memo: UInt32 = 0
     var thumbnail: UInt32 = 0
@@ -65,10 +78,68 @@ final class NativeMangasPage {
 final class NativeMangaUpdate {
     let manga: UInt32
     let chapters: UInt32
+    var mangaThunk: UInt32 = 0
+    var chaptersThunk: UInt32 = 0
 
-    init(manga: UInt32, chapters: UInt32) {
+    init(manga: UInt32, chapters: UInt32, mangaThunk: UInt32 = 0, chaptersThunk: UInt32 = 0) {
         self.manga = manga
         self.chapters = chapters
+        self.mangaThunk = mangaThunk
+        self.chaptersThunk = chaptersThunk
+    }
+}
+
+final class NativeMangaRating {
+    let score: Int32
+    let votes: UInt32
+
+    init(score: Int32, votes: UInt32) {
+        self.score = score
+        self.votes = votes
+    }
+}
+
+final class NativeMangaExternalLink {
+    let label: UInt32
+    let url: UInt32
+    let language: UInt32
+
+    init(label: UInt32, url: UInt32, language: UInt32) {
+        self.label = label
+        self.url = url
+        self.language = language
+    }
+}
+
+final class NativeMangaExtraInfo {
+    let label: UInt32
+    let value: UInt32
+
+    init(label: UInt32, value: UInt32) {
+        self.label = label
+        self.value = value
+    }
+}
+
+final class NativeMangaStats {
+    let views: UInt32
+    let likes: UInt32
+    let followers: UInt32
+
+    init(views: UInt32, likes: UInt32, followers: UInt32) {
+        self.views = views
+        self.likes = likes
+        self.followers = followers
+    }
+}
+
+final class NativeChapterStats {
+    let views: UInt32
+    let likes: UInt32
+
+    init(views: UInt32, likes: UInt32) {
+        self.views = views
+        self.likes = likes
     }
 }
 
@@ -107,6 +178,8 @@ final class NativeFilter {
 
     let name: String
     let kind: Kind
+    /// The selection class a sort filter's state is made of: the manga or anime one.
+    var sortSelectionClass = "eu.kanade.tachiyomi.source.model.Filter$Sort$Selection"
     /// The filter's value as a JVM handle: a String, boxed Integer/Boolean, Sort.Selection
     /// or, for a group, the list of its children.
     var state: UInt32 = 0
@@ -142,6 +215,16 @@ extension VirtualMachine {
     }
 
     private func installSMangaStandIns() {
+        seedEnum("eu.kanade.tachiyomi.source.model.SManga$ContentRating", ["Everyone", "Teen", "Mature", "Adults"])
+        seedEnum("eu.kanade.tachiyomi.source.model.SManga$ReadingMode", ["RightToLeft", "LeftToRight", "LongStrip"])
+        seedEnum(
+            "eu.kanade.tachiyomi.source.model.SManga$Tracker",
+            [
+                "AniList", "Bangumi", "Comick", "Hikka", "Kitsu", "MangaBaka",
+                "MangaUpdates", "MyAnimeList", "Shikimori", "AnimePlanet", "NovelUpdates",
+            ]
+        )
+        seedEnum("eu.kanade.tachiyomi.source.model.UpdateStrategy", ["ALWAYS_UPDATE", "ONLY_FETCH_ONCE"])
         register("eu.kanade.tachiyomi.source.model.SManga$Companion.create()Leu/kanade/tachiyomi/source/model/SManga;") { vm, _ in
             .object(vm.allocateForeign("eu.kanade.tachiyomi.source.model.SManga", NativeManga()))
         }
@@ -231,6 +314,212 @@ extension VirtualMachine {
                 return .object(vm.get(key, in: manga))
             }
         }
+
+        // The modern (tachiyomix 1.7) members the app's SManga carries alongside the old ones.
+        let listMembers: [(String, String)] = [
+            ("AltTitles", "altTitles"), ("ExternalLinks", "externalLinks"), ("ExtraInfo", "extraInfo"),
+        ]
+        for (name, key) in listMembers {
+            register("\(owner).set\(name)(Ljava/util/List;)V") { vm, args in
+                let manga = try vm.manga(args, 0, "SManga.set\(name)")
+                vm.set(key, in: manga, to: vm.handle(args, 1))
+                return .void
+            }
+            register("\(owner).get\(name)()Ljava/util/List;") { vm, args in
+                let manga = try vm.manga(args, 0, "SManga.get\(name)")
+                if vm.get(key, in: manga) == 0 {
+                    vm.set(key, in: manga, to: vm.listHandle([]))
+                }
+                return .object(vm.get(key, in: manga))
+            }
+        }
+        for (name, key) in [("Language", "language"), ("OriginalLanguage", "originalLanguage")] {
+            register("\(owner).set\(name)(Ljava/lang/String;)V") { vm, args in
+                let manga = try vm.manga(args, 0, "SManga.set\(name)")
+                vm.set(key, in: manga, to: vm.handle(args, 1))
+                return .void
+            }
+            register("\(owner).get\(name)()Ljava/lang/String;") { vm, args in
+                .object(vm.get(key, in: try vm.manga(args, 0, "SManga.get\(name)")))
+            }
+        }
+        register("\(owner).setRating(L\(owner.replacingOccurrences(of: ".", with: "/"))$Rating;)V") { vm, args in
+            let manga = try vm.manga(args, 0, "SManga.setRating")
+            manga.rating = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getRating()L\(owner.replacingOccurrences(of: ".", with: "/"))$Rating;") { vm, args in
+            .object(try vm.manga(args, 0, "SManga.getRating").rating)
+        }
+        register("\(owner).setStats(L\(owner.replacingOccurrences(of: ".", with: "/"))$Stats;)V") { vm, args in
+            let manga = try vm.manga(args, 0, "SManga.setStats")
+            manga.stats = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getStats()L\(owner.replacingOccurrences(of: ".", with: "/"))$Stats;") { vm, args in
+            let manga = try vm.manga(args, 0, "SManga.getStats")
+            if manga.stats == 0 {
+                manga.stats = vm.allocateForeign(
+                    "\(owner)$Stats",
+                    NativeMangaStats(views: 0, likes: 0, followers: 0)
+                )
+            }
+            return .object(manga.stats)
+        }
+        let rating = "\(owner)$Rating"
+        for (name, values) in [
+            ("ContentRating", ["Everyone", "Teen", "Mature", "Adults"]),
+            ("ReadingMode", ["RightToLeft", "LeftToRight", "LongStrip"]),
+            (
+                "Tracker",
+                [
+                    "AniList", "Bangumi", "Comick", "Hikka", "Kitsu", "MangaBaka",
+                    "MangaUpdates", "MyAnimeList", "Shikimori", "AnimePlanet", "NovelUpdates",
+                ]
+            ),
+        ] {
+            let enumOwner = "\(owner)$\(name)"
+            let descriptor = "L" + enumOwner.replacingOccurrences(of: ".", with: "/") + ";"
+            register("\(enumOwner).values()[\(descriptor)") { vm, _ in
+                .object(vm.allocate(.array(HeapArray(
+                    typeDescriptor: "[\(descriptor)",
+                    words: values.map { vm.enumConstant(owner: enumOwner, names: values, wanted: $0) }
+                ))))
+            }
+            register("\(enumOwner).valueOf(Ljava/lang/String;)\(descriptor)") { vm, args in
+                let wanted = vm.text(args, 0)
+                return .object(vm.enumConstant(owner: enumOwner, names: values, wanted: wanted))
+            }
+            register("\(enumOwner).getEntries()Lkotlin/enums/EnumEntries;") { vm, _ in
+                .object(vm.listHandle(values.map { vm.enumConstant(owner: enumOwner, names: values, wanted: $0) }))
+            }
+        }
+        register("\(rating).<init>(ILjava/lang/Integer;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Rating.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaRating(score: vm.int(args, 1), votes: vm.handle(args, 2))
+            return .void
+        }
+        register("\(rating).<init>(ILjava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Rating.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaRating(
+                score: vm.int(args, 1),
+                votes: (vm.int(args, 3) & 2) != 0 ? 0 : vm.handle(args, 2)
+            )
+            return .void
+        }
+        register("\(rating).getScore()I") { vm, args in
+            .int(vm.payload(at: vm.handle(args, 0), as: NativeMangaRating.self)?.score ?? 0)
+        }
+        register("\(rating).getVotes()Ljava/lang/Integer;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeMangaRating.self)?.votes ?? 0)
+        }
+
+        let link = "\(owner)$ExternalLink"
+        for constructor in [
+            "<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        ] {
+            register("\(link).\(constructor)") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("ExternalLink.<init>") }
+                vm.foreign[vm.handle(args, 0)] = NativeMangaExternalLink(
+                    label: vm.handle(args, 1),
+                    url: vm.handle(args, 2),
+                    language: constructor.contains("DefaultConstructorMarker")
+                        ? ((vm.int(args, 4) & 4) != 0 ? 0 : vm.handle(args, 3))
+                        : vm.handle(args, 3)
+                )
+                return .void
+            }
+        }
+        for (name, getter) in [("getLabel", "label"), ("getUrl", "url"), ("getLanguage", "language")] {
+            register("\(link).\(name)()Ljava/lang/String;") { vm, args in
+                guard let payload = vm.payload(at: vm.handle(args, 0), as: NativeMangaExternalLink.self) else {
+                    return .object(0)
+                }
+                switch getter {
+                case "label": return .object(payload.label)
+                case "url": return .object(payload.url)
+                default: return .object(payload.language)
+                }
+            }
+        }
+
+        let extra = "\(owner)$ExtraInfo"
+        register("\(extra).<init>(Ljava/lang/String;Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("ExtraInfo.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaExtraInfo(
+                label: vm.handle(args, 1),
+                value: vm.handle(args, 2)
+            )
+            return .void
+        }
+        register("\(extra).getLabel()Ljava/lang/String;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeMangaExtraInfo.self)?.label ?? 0)
+        }
+        register("\(extra).getValue()Ljava/lang/String;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeMangaExtraInfo.self)?.value ?? 0)
+        }
+
+        let statsType = "\(owner)$Stats"
+        register("\(statsType).<init>(Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Stats.<init>") }
+            let mask = vm.int(args, 4)
+            vm.foreign[vm.handle(args, 0)] = NativeMangaStats(
+                views: mask & 1 != 0 ? 0 : vm.handle(args, 1),
+                likes: mask & 2 != 0 ? 0 : vm.handle(args, 2),
+                followers: mask & 4 != 0 ? 0 : vm.handle(args, 3)
+            )
+            return .void
+        }
+        register("\(statsType).<init>(Ljava/lang/Long;Ljava/lang/Long;Ljava/lang/Long;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Stats.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaStats(
+                views: vm.handle(args, 1),
+                likes: vm.handle(args, 2),
+                followers: vm.handle(args, 3)
+            )
+            return .void
+        }
+        register("\(statsType).<init>()V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Stats.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaStats(views: 0, likes: 0, followers: 0)
+            return .void
+        }
+        for (name, getter) in [("getViews", "views"), ("getLikes", "likes"), ("getFollowers", "followers")] {
+            register("\(statsType).\(name)()Ljava/lang/Long;") { vm, args in
+                guard let payload = vm.payload(at: vm.handle(args, 0), as: NativeMangaStats.self) else {
+                    return .object(0)
+                }
+                switch getter {
+                case "views": return .object(payload.views)
+                case "likes": return .object(payload.likes)
+                default: return .object(payload.followers)
+                }
+            }
+        }
+
+        for tracker in [
+            "AniList", "Bangumi", "Comick", "Hikka", "Kitsu", "MangaBaka",
+            "MangaUpdates", "MyAnimeList", "Shikimori", "AnimePlanet", "NovelUpdates",
+        ] {
+            _ = tracker
+        }
+        register("\(owner)$Tracker.values()[L\(owner.replacingOccurrences(of: ".", with: "/"))$Tracker;") { vm, _ in
+            let names = [
+                "AniList", "Bangumi", "Comick", "Hikka", "Kitsu", "MangaBaka",
+                "MangaUpdates", "MyAnimeList", "Shikimori", "AnimePlanet", "NovelUpdates",
+            ]
+            var handles: [UInt32] = []
+            for (index, name) in names.enumerated() {
+                handles.append(vm.enumConstant(owner: "\(owner)$Tracker", names: names, wanted: name))
+            }
+            return .object(vm.allocate(.array(HeapArray(
+                typeDescriptor: "[L\(owner.replacingOccurrences(of: ".", with: "/"))$Tracker;",
+                words: handles
+            ))))
+        }
+
+
         register("\(owner).setUpdate_strategy(Leu/kanade/tachiyomi/source/model/UpdateStrategy;)V") { vm, args in
             let manga = try vm.manga(args, 0, "SManga.setUpdate_strategy")
             manga.updateStrategy = vm.handle(args, 1)
@@ -294,6 +583,35 @@ extension VirtualMachine {
         }
         register("\(owner).equals(Ljava/lang/Object;)Z") { vm, args in
             .int(vm.handle(args, 0) == vm.handle(args, 1) ? 1 : 0)
+        }
+        register("\(owner).copy()Leu/kanade/tachiyomi/source/model/SManga;") { vm, args in
+            guard let source = vm.payload(at: vm.handle(args, 0), as: NativeManga.self) else {
+                return .object(vm.allocateForeign("eu.kanade.tachiyomi.source.model.SManga", NativeManga()))
+            }
+            let copy = NativeManga()
+            copy.url = source.url
+            copy.title = source.title
+            copy.thumbnailURL = source.thumbnailURL
+            copy.banner = source.banner
+            copy.artist = source.artist
+            copy.author = source.author
+            copy.description = source.description
+            copy.genres = source.genres
+            copy.altTitles = source.altTitles
+            copy.language = source.language
+            copy.originalLanguage = source.originalLanguage
+            copy.rating = source.rating
+            copy.externalLinks = source.externalLinks
+            copy.extraInfo = source.extraInfo
+            copy.stats = source.stats
+            copy.status = source.status
+            copy.contentRating = source.contentRating
+            copy.initialized = source.initialized
+            copy.updateStrategy = source.updateStrategy
+            copy.trackers = source.trackers
+            copy.readingMode = source.readingMode
+            copy.memo = source.memo
+            return .object(vm.allocateForeign("eu.kanade.tachiyomi.source.model.SManga", copy))
         }
 
         for name in ["ContentRating", "ReadingMode"] {
@@ -450,6 +768,181 @@ extension VirtualMachine {
             let chapter = try vm.chapter(args, 0, "SChapter.toString")
             return .object(vm.stringHandle(vm.string(at: chapter.name) ?? ""))
         }
+
+        // tachiyomix 1.7 members
+        for (name, key) in [
+            ("Number", "number"), ("Volume", "volume"), ("Language", "language"),
+            ("Note", "note"),
+        ] {
+            register("\(owner).set\(name)(Ljava/lang/String;)V") { vm, args in
+                let chapter = try vm.chapter(args, 0, "SChapter.set\(name)")
+                vm.set(key, in: chapter, to: vm.handle(args, 1))
+                return .void
+            }
+            register("\(owner).get\(name)()Ljava/lang/String;") { vm, args in
+                let chapter = try vm.chapter(args, 0, "SChapter.get\(name)")
+                return .object(vm.get(key, in: chapter))
+            }
+        }
+        register("\(owner).getNumber()Ljava/lang/String;") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.getNumber")
+            if chapter.number != 0 { return .object(chapter.number) }
+            guard chapter.chapterNumber.isFinite, chapter.chapterNumber >= 0 else { return .object(0) }
+            let text = chapter.chapterNumber == chapter.chapterNumber.rounded()
+                ? String(Int(chapter.chapterNumber))
+                : String(chapter.chapterNumber)
+            return .object(vm.stringHandle(text))
+        }
+        register("\(owner).setNumber(Ljava/lang/String;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setNumber")
+            let value = vm.handle(args, 1)
+            chapter.number = value
+            if let text = vm.string(at: value),
+               let number = Double(text.trimmingCharacters(in: CharacterSet.letters)) {
+                chapter.chapterNumber = Float(number)
+            }
+            return .void
+        }
+        register("\(owner).setContentAccess(Leu/kanade/tachiyomi/source/model/SChapter$ContentAccess;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setContentAccess")
+            chapter.contentAccess = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getContentAccess()Leu/kanade/tachiyomi/source/model/SChapter$ContentAccess;") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.getContentAccess")
+            if chapter.contentAccess == 0 {
+                chapter.contentAccess = vm.singleton(
+                    of: "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess$Open"
+                )
+            }
+            return .object(chapter.contentAccess)
+        }
+        register("\(owner).setStats(Leu/kanade/tachiyomi/source/model/SChapter$Stats;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setStats")
+            chapter.stats = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getStats()Leu/kanade/tachiyomi/source/model/SChapter$Stats;") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.getStats")
+            if chapter.stats == 0 {
+                chapter.stats = vm.allocateForeign(
+                    "eu.kanade.tachiyomi.source.model.SChapter$Stats",
+                    NativeChapterStats(views: 0, likes: 0)
+                )
+            }
+            return .object(chapter.stats)
+        }
+        register("\(owner).setThumbnail(Leu/kanade/tachiyomi/source/model/SChapter$Thumbnail;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setThumbnail")
+            chapter.thumbnail = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getThumbnail()Leu/kanade/tachiyomi/source/model/SChapter$Thumbnail;") { vm, args in
+            .object(try vm.chapter(args, 0, "SChapter.getThumbnail").thumbnail)
+        }
+        register("\(owner).setMemo(Lkotlinx/serialization/json/JsonObject;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setMemo")
+            chapter.memo = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getMemo()Lkotlinx/serialization/json/JsonObject;") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.getMemo")
+            if chapter.memo == 0 { chapter.memo = vm.emptyJSONObject() }
+            return .object(chapter.memo)
+        }
+        register("\(owner).setScanlators(Ljava/util/List;)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setScanlators")
+            chapter.scanlators = vm.handle(args, 1)
+            return .void
+        }
+        register("\(owner).getScanlators()Ljava/util/List;") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.getScanlators")
+            if chapter.scanlators == 0 { chapter.scanlators = vm.listHandle([]) }
+            return .object(chapter.scanlators)
+        }
+        register("\(owner).copyFrom(Leu/kanade/tachiyomi/source/model/SChapter;)V") { vm, args in
+            let target = try vm.chapter(args, 0, "SChapter.copyFrom")
+            guard let source = vm.payload(at: vm.handle(args, 1), as: NativeChapter.self) else { return .void }
+            target.url = source.url
+            target.name = source.name
+            target.chapterNumber = source.chapterNumber
+            target.number = source.number
+            target.dateUpload = source.dateUpload
+            target.scanlator = source.scanlator
+            target.scanlators = source.scanlators
+            target.volume = source.volume
+            target.language = source.language
+            target.contentAccess = source.contentAccess
+            target.note = source.note
+            target.stats = source.stats
+            target.hasMusic = source.hasMusic
+            target.memo = source.memo
+            target.thumbnail = source.thumbnail
+            return .void
+        }
+
+        let thumbnail = "\(owner)$Thumbnail"
+        register("\(thumbnail).<init>(Ljava/lang/String;D)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Thumbnail.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeThumbnail(url: vm.handle(args, 1), aspectRatio: vm.double(args, 2))
+            return .void
+        }
+        register("\(thumbnail).<init>(Ljava/lang/String;DILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Thumbnail.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeThumbnail(
+                url: vm.handle(args, 1),
+                aspectRatio: (vm.int(args, 4) & 2) != 0 ? 1.0 : vm.double(args, 2)
+            )
+            return .void
+        }
+        register("\(thumbnail).getUrl()Ljava/lang/String;") { vm, args in
+            guard let value = vm.payload(at: vm.handle(args, 0), as: NativeThumbnail.self) else { return .object(0) }
+            return .object(value.url)
+        }
+        register("\(thumbnail).getAspectRatio()D") { vm, args in
+            .double(vm.payload(at: vm.handle(args, 0), as: NativeThumbnail.self)?.aspectRatio ?? 1)
+        }
+
+        let stats = "\(owner)$Stats"
+        for constructor in [
+            "<init>(Ljava/lang/Long;Ljava/lang/Long;)V",
+            "<init>(Ljava/lang/Long;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        ] {
+            register("\(stats).\(constructor)") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Stats.<init>") }
+                let masked = constructor.contains("DefaultConstructorMarker")
+                vm.foreign[vm.handle(args, 0)] = NativeChapterStats(
+                    views: masked ? ((vm.int(args, 3) & 1) != 0 ? 0 : vm.handle(args, 1)) : vm.handle(args, 1),
+                    likes: masked ? ((vm.int(args, 3) & 2) != 0 ? 0 : vm.handle(args, 2)) : vm.handle(args, 2)
+                )
+                return .void
+            }
+        }
+        register("\(stats).getViews()Ljava/lang/Long;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeChapterStats.self)?.views ?? 0)
+        }
+        register("\(stats).getLikes()Ljava/lang/Long;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeChapterStats.self)?.likes ?? 0)
+        }
+
+        let access = "\(owner)$ContentAccess"
+        let scheduled = "\(access)$Scheduled"
+        register("\(scheduled).<init>(Lkotlin/time/Instant;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Scheduled.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeBox(vm.handle(args, 1))
+            return .void
+        }
+        register("\(scheduled).getUnlockAt()Lkotlin/time/Instant;") { vm, args in
+            .object(vm.payload(at: vm.handle(args, 0), as: NativeBox.self)?.bits ?? 0)
+        }
+        register("\(owner).setDate_upload(J)V") { vm, args in
+            let chapter = try vm.chapter(args, 0, "SChapter.setDate_upload")
+            chapter.dateUpload = vm.long(args, 1)
+            return .void
+        }
+        register("\(owner).getDate_upload()J") { vm, args in
+            .long(try vm.chapter(args, 0, "SChapter.getDate_upload").dateUpload)
+        }
     }
 
     private func installPageStandIns() {
@@ -478,6 +971,50 @@ extension VirtualMachine {
             )
             return .void
         }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.<init>(Leu/kanade/tachiyomi/source/model/SManga;Ljava/util/List;Ljava/util/List;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("SMangaUpdate.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaUpdate(
+                manga: vm.handle(args, 1),
+                chapters: vm.handle(args, 2)
+            )
+            return .void
+        }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.<init>(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("SMangaUpdate.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaUpdate(
+                manga: 0,
+                chapters: 0,
+                mangaThunk: vm.handle(args, 1),
+                chaptersThunk: vm.handle(args, 2)
+            )
+            return .void
+        }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.<init>(Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("SMangaUpdate.<init>") }
+            vm.foreign[vm.handle(args, 0)] = NativeMangaUpdate(
+                manga: 0,
+                chapters: 0,
+                mangaThunk: vm.handle(args, 1),
+                chaptersThunk: vm.handle(args, 2)
+            )
+            return .void
+        }
+        for signature in [
+            "Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;",
+            "Leu/kanade/tachiyomi/source/model/SManga;Lkotlin/jvm/functions/Function1;",
+        ] {
+            register("eu.kanade.tachiyomi.source.model.SMangaUpdate.<init>(\(signature))V") { vm, args in
+                guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("SMangaUpdate.<init>") }
+                let manga = signature.hasPrefix("Lkotlin") ? 0 : vm.handle(args, 1)
+                vm.foreign[vm.handle(args, 0)] = NativeMangaUpdate(
+                    manga: manga,
+                    chapters: 0,
+                    mangaThunk: signature.hasPrefix("Lkotlin") ? vm.handle(args, 1) : 0,
+                    chaptersThunk: vm.handle(args, 2)
+                )
+                return .void
+            }
+        }
         register("eu.kanade.tachiyomi.source.model.SMangaUpdate.getManga()Leu/kanade/tachiyomi/source/model/SManga;") { vm, args in
             guard let update = vm.payload(at: vm.handle(args, 0), as: NativeMangaUpdate.self) else { return .object(0) }
             return .object(update.manga)
@@ -485,6 +1022,22 @@ extension VirtualMachine {
         register("eu.kanade.tachiyomi.source.model.SMangaUpdate.getChapters()Ljava/util/List;") { vm, args in
             guard let update = vm.payload(at: vm.handle(args, 0), as: NativeMangaUpdate.self) else { return .object(0) }
             return .object(update.chapters)
+        }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.getManga()Lkotlin/jvm/functions/Function1;") { vm, args in
+            guard let update = vm.payload(at: vm.handle(args, 0), as: NativeMangaUpdate.self) else { return .object(0) }
+            if update.mangaThunk != 0 { return .object(update.mangaThunk) }
+            guard update.manga != 0 else { return .object(0) }
+            // A direct constructor: hand back a callable that answers the title.
+            return .object(vm.allocateForeign("kotlin.jvm.functions.Function1", DirectFunction(result: update.manga)))
+        }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.getChapters()Lkotlin/jvm/functions/Function1;") { vm, args in
+            guard let update = vm.payload(at: vm.handle(args, 0), as: NativeMangaUpdate.self) else { return .object(0) }
+            if update.chaptersThunk != 0 { return .object(update.chaptersThunk) }
+            guard update.chapters != 0 else { return .object(0) }
+            return .object(vm.allocateForeign("kotlin.jvm.functions.Function1", DirectFunction(result: update.chapters)))
+        }
+        register("eu.kanade.tachiyomi.source.model.SMangaUpdate.getRelated()Lkotlin/jvm/functions/Function1;") { vm, _ in
+            .object(0)
         }
 
         register("eu.kanade.tachiyomi.source.model.Page.<init>(ILjava/lang/String;Ljava/lang/String;Landroid/net/Uri;)V") { vm, args in
@@ -496,6 +1049,44 @@ extension VirtualMachine {
             )
             return .void
         }
+        register("eu.kanade.tachiyomi.source.model.Page.<init>(ILjava/lang/String;Ljava/lang/String;Landroid/net/Uri;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Page.<init>") }
+            let mask = vm.int(args, 5)
+            vm.foreign[vm.handle(args, 0)] = NativePage(
+                index: vm.int(args, 1),
+                url: mask & 2 != 0 ? vm.stringHandle("") : vm.handle(args, 2),
+                imageUrl: mask & 4 != 0 ? 0 : vm.handle(args, 3)
+            )
+            return .void
+        }
+        register("eu.kanade.tachiyomi.source.model.Page.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Page.<init>") }
+            let page = NativePage(
+                index: 0,
+                url: vm.handle(args, 1),
+                imageUrl: vm.handle(args, 2)
+            )
+            page.musicKey = vm.handle(args, 3)
+            vm.foreign[vm.handle(args, 0)] = page
+            return .void
+        }
+        register("eu.kanade.tachiyomi.source.model.Page.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V") { vm, args in
+            guard vm.handle(args, 0) != 0 else { throw InterpreterError.nullReference("Page.<init>") }
+            let mask = vm.int(args, 4)
+            let page = NativePage(
+                index: 0,
+                url: vm.handle(args, 1),
+                imageUrl: (mask & 2) != 0 ? 0 : vm.handle(args, 2)
+            )
+            page.musicKey = (mask & 4) != 0 ? 0 : vm.handle(args, 3)
+            vm.foreign[vm.handle(args, 0)] = page
+            return .void
+        }
+        register("eu.kanade.tachiyomi.source.model.Page.update(JJF)V") { _, _ in .void }
+        register("eu.kanade.tachiyomi.source.model.Page.getUri()Landroid/net/Uri;") { vm, _ in
+            .object(vm.runtimeInstance("android.net.Uri"))
+        }
+        register("eu.kanade.tachiyomi.source.model.Page.setUri(Landroid/net/Uri;)V") { _, _ in .void }
         register("eu.kanade.tachiyomi.source.model.Page.getIndex()I") { vm, args in
             guard let page = vm.payload(at: vm.handle(args, 0), as: NativePage.self) else { return .int(0) }
             return .int(page.index)
@@ -778,7 +1369,7 @@ extension VirtualMachine {
             let filter = NativeFilter(name: vm.text(args, 1), kind: .sort)
             filter.items = vm.handle(args, 2)
             let flags = vm.int(args, 4)
-            filter.state = (flags & 2) != 0 ? 0 : vm.handle(args, 3)
+            filter.state = (flags & 4) != 0 ? 0 : vm.handle(args, 3)
             vm.foreign[vm.handle(args, 0)] = filter
             return .void
         }
@@ -900,7 +1491,7 @@ extension VirtualMachine {
                 let count = filterItemHandles(filter.items).count
                 if let index = row.index, index >= 0, index < count {
                     filter.state = allocateForeign(
-                        "eu.kanade.tachiyomi.source.model.Filter$Sort$Selection",
+                        filter.sortSelectionClass,
                         NativeSortSelection(index: Int32(index), ascending: row.checked ?? false)
                     )
                 }
@@ -935,6 +1526,13 @@ extension VirtualMachine {
         case "artist": manga.artist = value
         case "author": manga.author = value
         case "description": manga.description = value
+        case "altTitles": manga.altTitles = value
+        case "language": manga.language = value
+        case "originalLanguage": manga.originalLanguage = value
+        case "rating": manga.rating = value
+        case "externalLinks": manga.externalLinks = value
+        case "extraInfo": manga.extraInfo = value
+        case "stats": manga.stats = value
         case "updateStrategy": manga.updateStrategy = value
         case "trackers": manga.trackers = value
         case "readingMode": manga.readingMode = value
@@ -952,6 +1550,13 @@ extension VirtualMachine {
         case "artist": return manga.artist
         case "author": return manga.author
         case "description": return manga.description
+        case "altTitles": return manga.altTitles
+        case "language": return manga.language
+        case "originalLanguage": return manga.originalLanguage
+        case "rating": return manga.rating
+        case "externalLinks": return manga.externalLinks
+        case "extraInfo": return manga.extraInfo
+        case "stats": return manga.stats
         case "updateStrategy": return manga.updateStrategy
         case "trackers": return manga.trackers
         case "readingMode": return manga.readingMode
@@ -964,8 +1569,14 @@ extension VirtualMachine {
         switch key {
         case "url": chapter.url = value
         case "name": chapter.name = value
+        case "number": chapter.number = value
         case "scanlator": chapter.scanlator = value
         case "scanlators": chapter.scanlators = value
+        case "volume": chapter.volume = value
+        case "language": chapter.language = value
+        case "contentAccess": chapter.contentAccess = value
+        case "note": chapter.note = value
+        case "stats": chapter.stats = value
         case "thumbnail": chapter.thumbnail = value
         case "memo": chapter.memo = value
         default: break
@@ -976,8 +1587,14 @@ extension VirtualMachine {
         switch key {
         case "url": return chapter.url
         case "name": return chapter.name
+        case "number": return chapter.number
         case "scanlator": return chapter.scanlator
         case "scanlators": return chapter.scanlators
+        case "volume": return chapter.volume
+        case "language": return chapter.language
+        case "contentAccess": return chapter.contentAccess
+        case "note": return chapter.note
+        case "stats": return chapter.stats
         case "thumbnail": return chapter.thumbnail
         case "memo": return chapter.memo
         default: return 0

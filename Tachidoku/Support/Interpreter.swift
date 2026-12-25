@@ -87,6 +87,7 @@ extension InterpreterError {
                 case "IOException", "FileNotFoundException": return "java.io.\(token)"
                 case "SerializationException", "MissingFieldException": return "kotlinx.serialization.\(token)"
                 case "HttpException": return "eu.kanade.tachiyomi.network.HttpException"
+                case "ProtocolException", "StreamResetException": return "okhttp3.\(token)"
                 default: return "java.lang.\(token)"
                 }
             }
@@ -286,6 +287,9 @@ final class VirtualMachine {
     private var classHandles: [String: UInt32] = [:]
     private var staticFields: [Int: UInt64] = [:]
     private var natives: [String: Native] = [:]
+    /// Stand-ins that take any descriptor under one class and method name, for constructors
+    /// whose Kotlin default arguments produce several shapes (Video, Hoster and their peers).
+    var wildcardNatives: [String: (VirtualMachine, [UInt32], String) throws -> RuntimeValue] = [:]
     /// One method's decoded instructions: a slot per code unit pointing at its operation
     /// in `operationStore`, so fetching one is an array index instead of a dictionary lookup.
     private final class OperationTable {
@@ -309,6 +313,15 @@ final class VirtualMachine {
     /// Swift objects behind handles the interpreter holds but does not model —
     /// a URL, a list, an HTML element — for the library stand-ins.
     var foreign: [UInt32: Any] = [:]
+    /// Per-source data the stand-ins keep for a source object (a client, headers, a preference
+    /// screen), keyed by the source handle so two sources never share one.
+    var hostState: [UInt32: Any] = [:]
+    /// SharedPreferences an extension keeps, one store per preference file name.
+    var preferencesStore: [String: NativePreferences] = [:]
+    /// The package an extension comes from, used to keep its preferences apart on disk.
+    var preferencesNamespace: String = ""
+    /// The app's application context handle, made once per machine.
+    var applicationContextHandle: UInt32 = 0
     private var initializedClasses: Set<String> = []
     var lazyInitializers: [UInt32: UInt32] = [:]
     var suspendedHandle: UInt32 = 0
@@ -468,7 +481,7 @@ final class VirtualMachine {
                 calls: callCount
             )
         }
-        if let native = natives["\(className).\(name)\(descriptor)"] {
+        if let native = nativeFor(owner: className, name: name, descriptor: descriptor) {
             let value = try native(self, words)
             return Outcome(
                 value: value,
@@ -477,35 +490,43 @@ final class VirtualMachine {
                 calls: callCount
             )
         }
-        // A class in the package can inherit the method from a library class the
-        // runtime models — an extension's serializer under JsonTransformingSerializer,
-        // say: walk out of the file to the stand-in that answers it.
-        var superName = dex.classNamed(className)?.superName
-        var checked = Set<String>()
-        while let current = superName, checked.insert(current).inserted {
-            if let native = natives["\(current).\(name)\(descriptor)"] {
-                let value = try native(self, words)
-                return Outcome(
-                    value: value,
-                    machine: self,
-                    instructions: instructionCount - before,
-                    calls: callCount
-                )
-            }
-            for supertype in Self.librarySupertypes[current] ?? [] {
-                if let native = natives["\(supertype).\(name)\(descriptor)"] {
-                    let value = try native(self, words)
-                    return Outcome(
-                        value: value,
-                        machine: self,
-                        instructions: instructionCount - before,
-                        calls: callCount
-                    )
-                }
-            }
-            superName = dex.classNamed(current)?.superName
-        }
         throw InterpreterError.missingMethod("\(className).\(name)\(descriptor)")
+    }
+
+    /// The first stand-in along a class's own classes, its packages' classes, the interfaces it
+    /// implements and the library classes those extend. A class in the package answers with its
+    /// own method first; a library class answers from the stand-ins registered for it or for any
+    /// of its supertypes.
+    private func nativeFor(owner: String, name: String, descriptor: String) -> Native? {
+        let member = "\(name)\(descriptor)"
+        for current in supertypeChain(of: owner) {
+            if let native = natives["\(current).\(member)"] { return native }
+            if let wildcard = wildcardNatives["\(current).\(name)"] {
+                let shape = descriptor
+                return { vm, args in try wildcard(vm, args, shape) }
+            }
+        }
+        return nil
+    }
+
+    /// A class and every class, interface and library supertype it inherits from, breadth first.
+    func supertypeChain(of owner: String) -> [String] {
+        var result: [String] = []
+        var queue: [String] = [owner]
+        var seen = Set<String>()
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            guard seen.insert(current).inserted else { continue }
+            result.append(current)
+            if let classInfo = dex.classNamed(current) {
+                if let superName = classInfo.superName, !superName.isEmpty { queue.append(superName) }
+                queue.append(contentsOf: classInfo.interfaces)
+            }
+            if let library = Self.librarySupertypes[current] {
+                queue.append(contentsOf: library)
+            }
+        }
+        return result
     }
 
     /// Whether an instance has a method, in the package's code or a stand-in.
@@ -513,7 +534,13 @@ final class VirtualMachine {
         guard let object = object(at: receiver) else { return false }
         let className = runtimeClassName(of: object)
         if resolve(owner: className, name: name, descriptor: descriptor) != nil { return true }
-        return natives["\(className).\(name)\(descriptor)"] != nil
+        return nativeFor(owner: className, name: name, descriptor: descriptor) != nil
+    }
+
+    /// Whether the package's own classes implement a method, as opposed to a library stand-in.
+    func definesOwnMethod(_ name: String, descriptor: String, on receiver: UInt32) -> Bool {
+        guard let object = object(at: receiver) else { return false }
+        return resolve(owner: runtimeClassName(of: object), name: name, descriptor: descriptor) != nil
     }
 
     /// Whether objects of a class have a method with these parameter types: in the
@@ -528,18 +555,16 @@ final class VirtualMachine {
         if Self.objectMethods.contains(where: { $0.name == name && $0.parameters == parameters }) {
             return parameters + "V"
         }
-        var currentName: String? = DexFile.className(from: descriptor)
-        var seen = Set<String>()
-        while let current = currentName, seen.insert(current).inserted {
+        let owner = DexFile.className(from: descriptor)
+        for current in supertypeChain(of: owner) {
             if let key = natives.keys.first(where: { $0.hasPrefix("\(current).\(name)\(parameters)") }) {
                 let prefix = "\(current).\(name)"
                 return String(key.dropFirst(prefix.count))
             }
-            guard let classInfo = dex.classNamed(current) else { return nil }
-            if let method = classInfo.methods.first(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) {
+            if let classInfo = dex.classNamed(current),
+               let method = classInfo.methods.first(where: { $0.name == name && $0.descriptor.hasPrefix(parameters) }) {
                 return method.descriptor
             }
-            currentName = classInfo.superName
         }
         return nil
     }
@@ -646,6 +671,10 @@ final class VirtualMachine {
         natives[key] = native
     }
 
+    func registerWildcard(_ key: String, _ native: @escaping (VirtualMachine, [UInt32], String) throws -> RuntimeValue) {
+        wildcardNatives[key] = native
+    }
+
     /// An instance that carries a Swift object, for a library stand-in.
     func allocateForeign(_ className: String, _ payload: Any) -> UInt32 {
         let handle = allocate(.instance(HeapInstance(className: className)))
@@ -733,6 +762,10 @@ final class VirtualMachine {
         name.hasPrefix("[") ? name : "L" + name.replacingOccurrences(of: ".", with: "/") + ";"
     }
 
+    func hasDexClass(_ name: String) -> Bool {
+        dex.classNamed(name) != nil
+    }
+
     /// A library enum constant, cached so the same object is handed out each time.
     func enumConstant(owner: String, names: [String], wanted: String) -> UInt32 {
         let key = "\(owner)|\(wanted)"
@@ -742,6 +775,15 @@ final class VirtualMachine {
         let handle = allocateForeign(owner, NativeEnum(wanted, Int32(index)))
         enumCache[key] = handle
         return handle
+    }
+
+    /// Makes a library enum's constants available by name at the ordinals its declaration gives,
+    /// so `values()`, `ordinal()` and Kotlin's `when` switch maps all agree.
+    func seedEnum(_ owner: String, _ names: [String]) {
+        for name in names {
+            let handle = enumConstant(owner: owner, names: names, wanted: name)
+            libraryStaticFields["\(owner).\(name)"] = UInt64(handle)
+        }
     }
 
     /// An empty kotlinx.serialization JsonObject, for models that must not see null.
@@ -947,19 +989,13 @@ final class VirtualMachine {
         name: String,
         descriptor: String
     ) -> (DexClassInfo, DexMethodInfo)? {
-        var currentName: String? = owner
-        var seen = Set<String>()
-
-        while let current = currentName, seen.insert(current).inserted {
-            guard let classInfo = dex.classNamed(current) else {
-                return nil
-            }
+        for current in supertypeChain(of: owner) {
+            guard let classInfo = dex.classNamed(current) else { continue }
             if let method = classInfo.methods.first(where: {
                 $0.name == name && $0.descriptor == descriptor
             }) {
                 return (classInfo, method)
             }
-            currentName = classInfo.superName
         }
 
         return nil
@@ -971,6 +1007,36 @@ final class VirtualMachine {
     /// `is` and `as` answer for them the way the library's own classes do.
     static var librarySupertypes: [String: [String]] = [
         "java.lang.Object": [],
+        "java.lang.Enum": [],
+        "eu.kanade.tachiyomi.source.model.SManga": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$ContentRating": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$ReadingMode": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$Tracker": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$Rating": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$Stats": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$ExternalLink": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SManga$ExtraInfo": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SChapter": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SChapter$Stats": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SChapter$Thumbnail": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess$Open": ["eu.kanade.tachiyomi.source.model.SChapter$ContentAccess"],
+        "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess$Unlocked": ["eu.kanade.tachiyomi.source.model.SChapter$ContentAccess"],
+        "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess$Locked": ["eu.kanade.tachiyomi.source.model.SChapter$ContentAccess"],
+        "eu.kanade.tachiyomi.source.model.SChapter$ContentAccess$Scheduled": ["eu.kanade.tachiyomi.source.model.SChapter$ContentAccess"],
+        "eu.kanade.tachiyomi.source.model.UpdateStrategy": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.source.model.MangasPage": [],
+        "eu.kanade.tachiyomi.source.model.Page": ["androidx.annotation.Keep"],
+        "eu.kanade.tachiyomi.source.model.SMangaUpdate": [],
+        "eu.kanade.tachiyomi.animesource.model.SAnime": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.SEpisode": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.FetchType": ["java.lang.Enum", "java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.Video": [],
+        "eu.kanade.tachiyomi.animesource.model.Hoster": [],
+        "eu.kanade.tachiyomi.animesource.model.Track": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.TimeStamp": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.ChapterType": ["java.lang.Enum", "java.io.Serializable"],
         "eu.kanade.tachiyomi.source.model.Filter": [],
         "eu.kanade.tachiyomi.source.model.Filter$Header": ["eu.kanade.tachiyomi.source.model.Filter"],
         "eu.kanade.tachiyomi.source.model.Filter$Separator": ["eu.kanade.tachiyomi.source.model.Filter"],
@@ -985,6 +1051,10 @@ final class VirtualMachine {
         "eu.kanade.tachiyomi.source.CatalogueSource": ["eu.kanade.tachiyomi.source.Source"],
         "eu.kanade.tachiyomi.source.online.HttpSource": ["eu.kanade.tachiyomi.source.CatalogueSource"],
         "eu.kanade.tachiyomi.source.online.ParsedHttpSource": ["eu.kanade.tachiyomi.source.online.HttpSource"],
+        "eu.kanade.tachiyomi.animesource.AnimeSource": [],
+        "eu.kanade.tachiyomi.animesource.AnimeCatalogueSource": ["eu.kanade.tachiyomi.animesource.AnimeSource"],
+        "eu.kanade.tachiyomi.animesource.online.AnimeHttpSource": ["eu.kanade.tachiyomi.animesource.AnimeCatalogueSource"],
+        "eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource": ["eu.kanade.tachiyomi.animesource.online.AnimeHttpSource"],
         "okhttp3.Interceptor": [],
         "eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor": ["okhttp3.Interceptor"],
         "eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor": ["okhttp3.Interceptor"],
@@ -1027,6 +1097,8 @@ final class VirtualMachine {
         "java.util.Map": [],
         "java.util.Map$Entry": [],
         "java.lang.Throwable": [],
+        "java.lang.Error": ["java.lang.Throwable"],
+        "kotlin.NotImplementedError": ["java.lang.Error"],
         "java.lang.Exception": ["java.lang.Throwable"],
         "java.lang.RuntimeException": ["java.lang.Exception"],
         "java.lang.IllegalArgumentException": ["java.lang.RuntimeException"],
@@ -1041,6 +1113,13 @@ final class VirtualMachine {
         "java.lang.UnsupportedOperationException": ["java.lang.RuntimeException"],
         "java.io.IOException": ["java.lang.Exception"],
         "java.io.FileNotFoundException": ["java.io.IOException"],
+        "java.net.SocketTimeoutException": ["java.io.IOException"],
+        "java.net.UnknownHostException": ["java.io.IOException"],
+        "javax.net.ssl.SSLException": ["java.io.IOException"],
+        "okhttp3.ProtocolException": ["java.io.IOException"],
+        "okhttp3.internal.http2.StreamResetException": ["java.io.IOException"],
+        "kotlin.text.MatchNamedGroupCollection": ["kotlin.text.MatchGroupCollection", "java.util.Collection"],
+        "kotlin.text.MatchGroupCollection": ["java.util.Collection"],
         "eu.kanade.tachiyomi.network.HttpException": ["java.lang.RuntimeException"],
         "kotlin.NoWhenBranchMatchedException": ["java.lang.RuntimeException"],
         "kotlinx.serialization.SerializationException": ["java.lang.IllegalArgumentException"],
@@ -1052,8 +1131,36 @@ final class VirtualMachine {
         "java.lang.Double": ["java.lang.Number", "java.lang.Comparable", "java.io.Serializable"],
         "java.lang.Float": ["java.lang.Number", "java.lang.Comparable", "java.io.Serializable"],
         "java.lang.Boolean": ["java.lang.Comparable", "java.io.Serializable"],
-        "okhttp3.HttpUrl": ["java.io.Serializable"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter": [],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilterList": ["java.util.List", "java.util.Collection", "java.lang.Iterable"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Header": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Separator": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Select": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Text": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$CheckBox": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$TriState": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Group": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Sort": ["eu.kanade.tachiyomi.animesource.model.AnimeFilter"],
+        "eu.kanade.tachiyomi.animesource.model.AnimeFilter$Sort$Selection": [],
+        "eu.kanade.tachiyomi.animesource.model.AnimeRelation": [],
+        "eu.kanade.tachiyomi.animesource.model.AnimesPage": [],
+        "eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate": [],
+        "eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate": [],
         "okhttp3.Headers": [],
+        "androidx.preference.Preference": [],
+        "androidx.preference.PreferenceGroup": ["androidx.preference.Preference"],
+        "androidx.preference.PreferenceScreen": ["androidx.preference.PreferenceGroup"],
+        "androidx.preference.PreferenceCategory": ["androidx.preference.PreferenceGroup"],
+        "androidx.preference.DialogPreference": ["androidx.preference.Preference"],
+        "androidx.preference.TwoStatePreference": ["androidx.preference.Preference"],
+        "androidx.preference.SwitchPreference": ["androidx.preference.TwoStatePreference"],
+        "androidx.preference.SwitchPreferenceCompat": ["androidx.preference.TwoStatePreference"],
+        "androidx.preference.CheckBoxPreference": ["androidx.preference.TwoStatePreference"],
+        "androidx.preference.ListPreference": ["androidx.preference.DialogPreference"],
+        "androidx.preference.MultiSelectListPreference": ["androidx.preference.DialogPreference"],
+        "androidx.preference.EditTextPreference": ["androidx.preference.DialogPreference"],
+        "androidx.preference.PreferenceManager": [],
+        "okhttp3.HttpUrl": ["java.io.Serializable"],
         "okhttp3.Response": ["java.io.Closeable"],
         "okhttp3.ResponseBody": ["java.io.Closeable"],
         "okio.Buffer": ["okio.BufferedSource", "okio.Source", "java.io.Closeable"],
@@ -1130,13 +1237,17 @@ final class VirtualMachine {
         switch opcode {
         case 0x6F, 0x75:
             // invoke-super: the superclass's method, not the receiver's own.
-            if let superName = caller.superName,
-               let (classInfo, method) = resolve(
-                   owner: superName,
-                   name: reference.name,
-                   descriptor: reference.descriptor
-               ) {
-                return try execute(method: method, of: classInfo, arguments: argumentWords)
+            if let superName = caller.superName {
+                if let (classInfo, method) = resolve(
+                    owner: superName,
+                    name: reference.name,
+                    descriptor: reference.descriptor
+                ) {
+                    return try execute(method: method, of: classInfo, arguments: argumentWords)
+                }
+                if let native = nativeFor(owner: superName, name: reference.name, descriptor: reference.descriptor) {
+                    return try native(self, argumentWords)
+                }
             }
             if let native = natives[key] {
                 return try native(self, argumentWords)
@@ -1172,9 +1283,6 @@ final class VirtualMachine {
             }
 
             let target = callable(reference, owner: actualClass, nativesFirst: false)
-            if case .missing = target, actualClass != reference.owner, let native = natives[key] {
-                return try native(self, argumentWords)
-            }
             return try perform(target, argumentWords: argumentWords, key: key)
         }
     }
@@ -1202,7 +1310,7 @@ final class VirtualMachine {
             descriptor: reference.descriptor
         ) {
             found = .method(classInfo, method)
-        } else if let native = natives[member] {
+        } else if let native = nativeFor(owner: owner, name: reference.name, descriptor: reference.descriptor) {
             found = .native(native)
         } else {
             found = .missing
@@ -1825,6 +1933,12 @@ final class VirtualMachine {
     private static func superclass(of name: String) -> String? {
         switch name {
         case "java.io.FileNotFoundException": return "java.io.IOException"
+        case "okhttp3.ProtocolException",
+             "java.net.SocketTimeoutException",
+             "java.net.UnknownHostException",
+             "javax.net.ssl.SSLException",
+             "okhttp3.internal.http2.StreamResetException":
+            return "java.io.IOException"
         case "java.io.IOException": return "java.lang.Exception"
         case "java.lang.NumberFormatException": return "java.lang.IllegalArgumentException"
         case "java.lang.ArrayIndexOutOfBoundsException": return "java.lang.IndexOutOfBoundsException"
@@ -1840,7 +1954,9 @@ final class VirtualMachine {
             return "java.lang.RuntimeException"
         case "kotlinx.serialization.MissingFieldException": return "kotlinx.serialization.SerializationException"
         case "kotlinx.serialization.SerializationException": return "java.lang.IllegalArgumentException"
+        case "kotlin.NotImplementedError": return "java.lang.Error"
         case "java.lang.RuntimeException": return "java.lang.Exception"
+        case "java.lang.Error": return "java.lang.Throwable"
         case "java.lang.Exception": return "java.lang.Throwable"
         default: return nil
         }

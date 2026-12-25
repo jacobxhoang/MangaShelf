@@ -113,18 +113,40 @@ final class FallbackSource: MangaSource {
     }
 
     func hosters(for episode: Chapter, in manga: Manga) async throws -> [VideoHoster] {
-        try await first(
-            { try await primary.hosters(for: episode, in: manga) },
-            { try await fallback.hosters(for: episode, in: manga) }
-        )
+        var primaryList: [VideoHoster] = []
+        var primaryError: Error?
+        do {
+            primaryList = try await primary.hosters(for: episode, in: manga)
+        } catch {
+            primaryError = error
+        }
+        if !primaryList.isEmpty {
+            let needsHost = primaryList.contains { hoster in
+                hoster.videos.isEmpty || hoster.videos.contains { video in
+                    video.url.contains("localhost:1")
+                }
+            }
+            if !needsHost { return primaryList }
+            if let hostList = try? await fallback.hosters(for: episode, in: manga), !hostList.isEmpty {
+                return hostList
+            }
+            return primaryList
+        }
+        if let hostList = try? await fallback.hosters(for: episode, in: manga), !hostList.isEmpty {
+            return hostList
+        }
+        if let primaryError { throw primaryError }
+        return primaryList
     }
 
     func resolve(hoster: VideoHoster, in manga: Manga) async throws -> VideoHoster {
-        do {
-            let resolved = try await primary.resolve(hoster: hoster, in: manga)
-            if resolved != hoster || hoster.lazyKey?.isEmpty != true { return resolved }
-        } catch {
-            // The host works it out below.
+        if hoster.lazyKey == nil {
+            do {
+                let resolved = try await primary.resolve(hoster: hoster, in: manga)
+                if resolved != hoster { return resolved }
+            } catch {
+                // The host works it out below.
+            }
         }
         return try await fallback.resolve(hoster: hoster, in: manga)
     }
@@ -195,16 +217,23 @@ final class FallbackSource: MangaSource {
         return result
     }
 
-    /// The extension's preference screen lives on the host: the interpreter does not keep it.
+    /// The extension's preference screen: the interpreter builds it first when it can, and the
+    /// host's copy answers when the extension built none.
     func preferences() async throws -> [SourcePreference] {
-        try await first(
-            { try await primary.preferences() },
-            { try await fallback.preferences() }
-        )
+        do {
+            let rows = try await primary.preferences()
+            if !rows.isEmpty { return rows }
+        } catch {
+            // The host's copy below may still build the screen.
+        }
+        return try await fallback.preferences()
     }
 
     func setPreference(_ key: String, value: String) async throws -> [SourcePreference] {
-        try await fallback.setPreference(key, value: value)
+        if let rows = try? await primary.preferences(), !rows.isEmpty {
+            return try await primary.setPreference(key, value: value)
+        }
+        return try await fallback.setPreference(key, value: value)
     }
 
     func coverURL(for manga: Manga) -> URL? {

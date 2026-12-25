@@ -86,8 +86,9 @@ enum ExtensionPackage {
         // An extension declares the tachiyomi.extension feature and a class name.
         let features = manifest.children(named: "uses-feature")
             .compactMap { $0.value(named: "name", resourceID: BinaryXML.androidName) }
-        let isExtension = features.contains { $0 == "tachiyomi.extension" }
+        let isExtension = features.contains { $0 == "tachiyomi.extension" || $0 == "tachiyomi.animeextension" }
             || packageName.hasPrefix("eu.kanade.tachiyomi.extension")
+            || packageName.hasPrefix("eu.kanade.tachiyomi.animeextension")
             || application?.firstChild(named: "meta-data") != nil
 
         guard isExtension else {
@@ -104,11 +105,11 @@ enum ExtensionPackage {
             let value = item.value(named: "value", resourceID: BinaryXML.androidValue) ?? ""
 
             switch key {
-            case "tachiyomix.name", "tachiyomi.extension.name":
+            case "tachiyomix.name", "tachiyomi.extension.name", "tachiyomi.animeextension.name":
                 if !value.isEmpty { displayName = value }
             case "tachiyomix.extensionLib":
                 extensionLib = value
-            case "tachiyomix.class", "tachiyomi.extension.class":
+            case "tachiyomix.class", "tachiyomi.extension.class", "tachiyomi.animeextension.class":
                 sourceClasses = value
                     .split(separator: ";")
                     .map { $0.trimmingCharacters(in: .whitespaces) }

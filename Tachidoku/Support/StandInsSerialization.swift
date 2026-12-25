@@ -650,6 +650,91 @@ extension VirtualMachine {
         return ""
     }
 
+    /// A serializer for a KType or a class: a primitive's own, a list or map of its elements',
+    /// or a class's generated `$$serializer` object from the package.
+    func serializerHandle(forType handle: UInt32) -> UInt32? {
+        guard let ktype = payload(at: handle, as: NativeKType.self) else { return nil }
+        return serializerHandle(named: ktype.className, arguments: ktype.arguments)
+    }
+
+    func serializerHandle(named name: String, arguments: [UInt32]) -> UInt32? {
+        let primitives: [String: String] = [
+            "kotlin.String": "kotlinx.serialization.internal.StringSerializer",
+            "java.lang.String": "kotlinx.serialization.internal.StringSerializer",
+            "kotlin.jvm.internal.StringCompanionObject": "kotlinx.serialization.internal.StringSerializer",
+            "kotlin.Int": "kotlinx.serialization.internal.IntSerializer",
+            "java.lang.Integer": "kotlinx.serialization.internal.IntSerializer",
+            "kotlin.jvm.internal.IntCompanionObject": "kotlinx.serialization.internal.IntSerializer",
+            "kotlin.Long": "kotlinx.serialization.internal.LongSerializer",
+            "java.lang.Long": "kotlinx.serialization.internal.LongSerializer",
+            "kotlin.jvm.internal.LongCompanionObject": "kotlinx.serialization.internal.LongSerializer",
+            "kotlin.Double": "kotlinx.serialization.internal.DoubleSerializer",
+            "java.lang.Double": "kotlinx.serialization.internal.DoubleSerializer",
+            "kotlin.jvm.internal.DoubleCompanionObject": "kotlinx.serialization.internal.DoubleSerializer",
+            "kotlin.Float": "kotlinx.serialization.internal.FloatSerializer",
+            "java.lang.Float": "kotlinx.serialization.internal.FloatSerializer",
+            "kotlin.jvm.internal.FloatCompanionObject": "kotlinx.serialization.internal.FloatSerializer",
+            "kotlin.Boolean": "kotlinx.serialization.internal.BooleanSerializer",
+            "java.lang.Boolean": "kotlinx.serialization.internal.BooleanSerializer",
+            "kotlin.jvm.internal.BooleanCompanionObject": "kotlinx.serialization.internal.BooleanSerializer",
+            "kotlin.Short": "kotlinx.serialization.internal.ShortSerializer",
+            "java.lang.Short": "kotlinx.serialization.internal.ShortSerializer",
+            "kotlin.jvm.internal.ShortCompanionObject": "kotlinx.serialization.internal.ShortSerializer",
+            "kotlin.Byte": "kotlinx.serialization.internal.ByteSerializer",
+            "java.lang.Byte": "kotlinx.serialization.internal.ByteSerializer",
+            "kotlin.jvm.internal.ByteCompanionObject": "kotlinx.serialization.internal.ByteSerializer",
+            "kotlin.Char": "kotlinx.serialization.internal.CharSerializer",
+            "java.lang.Character": "kotlinx.serialization.internal.CharSerializer",
+            "kotlin.jvm.internal.CharCompanionObject": "kotlinx.serialization.internal.CharSerializer",
+            "kotlin.Unit": "kotlinx.serialization.internal.UnitSerializer",
+            "kotlin.jvm.internal.UnitCompanionObject": "kotlinx.serialization.internal.UnitSerializer",
+        ]
+        if let primitive = primitives[name] {
+            return allocateForeign(primitive, NSNull())
+        }
+        var nested: [UInt32] = []
+        for projectionHandle in arguments {
+            guard let projection = payload(at: projectionHandle, as: NativeKTypeProjection.self) else { continue }
+            if let inner = serializerHandle(forType: projection.ktype) {
+                nested.append(inner)
+            } else {
+                nested.append(allocateForeign("kotlinx.serialization.internal.UnitSerializer", NSNull()))
+            }
+        }
+        let generated = name + "$$serializer"
+        switch name {
+        case "kotlin.collections.List", "kotlin.collections.MutableList", "java.util.ArrayList", "java.util.List":
+            if let element = nested.first {
+                return allocateForeign(
+                    "kotlinx.serialization.internal.ArrayListSerializer",
+                    NativeSerializerBox(first: element)
+                )
+            }
+        case "kotlin.collections.Set", "kotlin.collections.MutableSet", "java.util.LinkedHashSet", "java.util.HashSet":
+            if let element = nested.first {
+                return allocateForeign(
+                    "kotlinx.serialization.internal.LinkedHashSetSerializer",
+                    NativeSerializerBox(first: element)
+                )
+            }
+        case "kotlin.collections.Map", "kotlin.collections.MutableMap", "java.util.LinkedHashMap":
+            if nested.count >= 2 {
+                return allocateForeign(
+                    "kotlinx.serialization.internal.LinkedHashMapSerializer",
+                    NativeSerializerBox(first: nested[0], second: nested[1])
+                )
+            }
+        default:
+            if hasDexClass(generated) {
+                return singleton(of: generated)
+            }
+        }
+        if hasDexClass(generated) {
+            return singleton(of: generated)
+        }
+        return nil
+    }
+
     // MARK: JsonElement
 
     private func installJsonElementStandIns() {
@@ -1155,6 +1240,7 @@ extension VirtualMachine {
             "kotlinx.serialization.json.Json",
             "kotlinx.serialization.json.Json$Default",
             "kotlinx.serialization.json.JsonImpl",
+            "android.app.Application",
         ] {
             register("\(owner).parseToJsonElement(Ljava/lang/String;)Lkotlinx/serialization/json/JsonElement;") { vm, args in
                 .object(try vm.jsonHandle(fromText: vm.text(args, 1)))
@@ -1883,8 +1969,54 @@ extension VirtualMachine {
         register("\(builtins).NullableSerializer(Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;") { vm, args in
             .object(vm.allocateForeign(nullable, NativeSerializerBox(first: vm.handle(args, 0))))
         }
-        register("\(builtins).serializer(Lkotlin/reflect/KType;)Lkotlinx/serialization/KSerializer;") { vm, _ in
-            .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
+        for lookupOwner in [
+            "kotlinx.serialization.builtins.BuiltinSerializersKt",
+            "kotlinx.serialization.SerializersKt",
+            "kotlinx.serialization.SerializersKt__SerializersKt",
+        ] {
+            register("\(lookupOwner).serializer(Lkotlin/reflect/KType;)Lkotlinx/serialization/KSerializer;") { vm, args in
+                if let serializer = vm.serializerHandle(forType: vm.handle(args, 0)) {
+                    return .object(serializer)
+                }
+                return .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
+            }
+            register("\(lookupOwner).serializer(Lkotlin/reflect/KClass;)Lkotlinx/serialization/KSerializer;") { vm, args in
+                let name = vm.className(ofClassHandle: vm.handle(args, 0))
+                if let serializer = vm.serializerHandle(named: name, arguments: []) {
+                    return .object(serializer)
+                }
+                return .object(vm.allocateForeign(unitType, NSNull()))
+            }
+            let module = "Lkotlinx/serialization/modules/SerializersModule;"
+            register("\(lookupOwner).serializer(\(module)Lkotlin/reflect/KType;)Lkotlinx/serialization/KSerializer;") { vm, args in
+                if let serializer = vm.serializerHandle(forType: vm.handle(args, 1)) {
+                    return .object(serializer)
+                }
+                return .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
+            }
+            register("\(lookupOwner).serializer(\(module)Lkotlin/reflect/KClass;)Lkotlinx/serialization/KSerializer;") { vm, args in
+                let name = vm.className(ofClassHandle: vm.handle(args, 1))
+                if let serializer = vm.serializerHandle(named: name, arguments: []) {
+                    return .object(serializer)
+                }
+                return .object(vm.allocateForeign(unitType, NSNull()))
+            }
+        }
+        for owner in [
+            "kotlinx.serialization.json.Json",
+            "kotlinx.serialization.json.Json$Default",
+            "kotlinx.serialization.json.JsonImpl",
+            "android.app.Application",
+        ] {
+            register("\(owner).getSerializersModule()Lkotlinx/serialization/modules/SerializersModule;") { vm, _ in
+                .object(vm.allocateForeign("kotlinx.serialization.modules.SerializersModule", NSNull()))
+            }
+        }
+        register("\(builtins).serializer(Lkotlin/reflect/KType;)Lkotlinx/serialization/KSerializer;") { vm, args in
+            if let serializer = vm.serializerHandle(forType: vm.handle(args, 0)) {
+                return .object(serializer)
+            }
+            return .object(vm.allocateForeign(nullable, NativeSerializerBox(first: 0)))
         }
 
         // `serializer<String>()` and the rest: a reified lookup hands its class (or that class's
@@ -1919,8 +2051,18 @@ extension VirtualMachine {
             // A class object handed over instead of the companion.
             register("\(builtins).serializer(Lkotlin/reflect/KClass;)Lkotlinx/serialization/KSerializer;") { vm, args in
                 let name = vm.className(ofClassHandle: vm.handle(args, 0))
+                if let serializer = vm.serializerHandle(named: name, arguments: []) {
+                    return .object(serializer)
+                }
                 return .object(vm.allocateForeign(byClass[name] ?? serializer, NSNull()))
             }
+        }
+        register("\(builtins).serializer(Lkotlin/reflect/KClass;)Lkotlinx/serialization/KSerializer;") { vm, args in
+            let name = vm.className(ofClassHandle: vm.handle(args, 0))
+            if let serializer = vm.serializerHandle(named: name, arguments: []) {
+                return .object(serializer)
+            }
+            return .object(vm.allocateForeign(unitType, NSNull()))
         }
 
         // JsonTransformingSerializer: a serializer an extension writes to reshape the

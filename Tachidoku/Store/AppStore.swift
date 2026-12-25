@@ -64,7 +64,11 @@ final class AppStore {
     private let directory: URL
     private let stateURL: URL
     private let hostCacheURL: URL
+    private let discoveryURL: URL
     @ObservationIgnored private var stateLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var discoveredSources: [String: [RuntimeSourceDescriptor]] = [:]
+    @ObservationIgnored private var discoveryAttempted = Set<String>()
+    private(set) var discoveryRevision = 0
     private var removedSampleBooks = false
     private var removedLocalBooks = false
 
@@ -78,6 +82,7 @@ final class AppStore {
         Self.adoptLegacyDirectory(in: base)
         stateURL = directory.appendingPathComponent("state.json")
         hostCacheURL = directory.appendingPathComponent("host-cache.json")
+        discoveryURL = directory.appendingPathComponent("extension-sources.json")
         scriptLibrary = ScriptLibrary(
             root: directory.appendingPathComponent("Scripts", isDirectory: true)
         )
@@ -156,6 +161,10 @@ final class AppStore {
         // state, and the extensions and their sources come from the cache until the VM answers.
         let stateTask = Task.detached(priority: .userInitiated) {
             Self.readState(at: stateURL)
+        }
+        let discoveryURL = self.discoveryURL
+        let discoveryTask = Task.detached(priority: .utility) {
+            Self.readDiscoveredSources(at: discoveryURL)
         }
         var hostCacheTask: Task<HostCache?, Never>?
         if readsHostCache {
@@ -241,12 +250,18 @@ final class AppStore {
             backupsLoaded,
             dictionaryLoaded
         )
+        if let loaded = await discoveryTask.value, !loaded.isEmpty {
+            discoveredSources = loaded
+            invalidateSourceCache()
+        }
         warmRuntimeExtensions()
         await runScheduledBackupIfNeeded()
     }
 
     /// Builds each on-device extension's machine after the first screen, so the first time
-    /// one of its sources is opened it does not wait for the machine to be made.
+    /// one of its sources is opened it does not wait for the machine to be made. Packages whose
+    /// sources have not been listed yet are asked what sources they build, so a factory that
+    /// hands out several (or a source with its own name and language) shows up as it is.
     @MainActor
     private func warmRuntimeExtensions() {
         let sources = runtimeSources.compactMap { source -> RuntimeSource? in
@@ -254,10 +269,49 @@ final class AppStore {
             if let combined = source as? FallbackSource { return combined.primary as? RuntimeSource }
             return nil
         }
-        guard !sources.isEmpty else { return }
-        Task {
+        let pending = extensionStore.extensions.filter { item in
+            guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { return false }
+            let key = Self.discoveryKey(for: item)
+            return discoveredSources[key] == nil && !discoveryAttempted.contains(key)
+        }
+        for item in pending { discoveryAttempted.insert(Self.discoveryKey(for: item)) }
+        guard !sources.isEmpty || !pending.isEmpty else { return }
+        Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1200))
             for source in sources { source.warmUp() }
+            for item in pending {
+                guard let self else { return }
+                let url = self.extensionStore.packageURL(for: item)
+                let found = await Task.detached(priority: .utility) {
+                    RuntimeSource.discoverSources(item: item, packageURL: url)
+                }.value
+                let key = Self.discoveryKey(for: item)
+                guard !found.isEmpty else { continue }
+                self.discoveredSources[key] = found
+                self.invalidateSourceCache()
+                self.discoveryRevision += 1
+                self.saveDiscoveredSources()
+            }
+        }
+    }
+
+    private static func discoveryKey(for item: InstalledExtension) -> String {
+        "\(item.packageName)|\(item.versionName)|\(item.fileName)"
+    }
+
+    private static func readDiscoveredSources(
+        at url: URL
+    ) -> [String: [RuntimeSourceDescriptor]]? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([String: [RuntimeSourceDescriptor]].self, from: data)
+    }
+
+    private func saveDiscoveredSources() {
+        let snapshot = discoveredSources
+        let url = discoveryURL
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        Task.detached(priority: .utility) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 
@@ -532,7 +586,7 @@ final class AppStore {
         in repository: ExtensionRepositories.Repository
     ) async throws {
         let params = hostInstallParams(for: entry, in: repository)
-        let apkURL = entry.isAnime ? nil : entry.apkURL
+        let apkURL = entry.apkURL
         let download = apkURL.map { url in
             Task.detached(priority: .utility) {
                 try? await Self.downloadPackage(url)
@@ -569,9 +623,7 @@ final class AppStore {
         await extensionStore.loadIfNeeded()
         let installed = Set(extensionStore.extensions.map(\.packageName))
         for item in hostInstalled {
-            guard item.kind == .manga,
-                  !item.packageName.contains(".animeextension."),
-                  !installed.contains(item.packageName),
+            guard !installed.contains(item.packageName),
                   let url = interpreterPackageURL(for: item),
                   attemptedInterpreterPackages[item.packageName] != url.absoluteString
             else { continue }
@@ -644,6 +696,7 @@ final class AppStore {
     }
 
     private func rebuildSourceCacheIfNeeded() {
+        _ = discoveryRevision
         let revision = extensionStore.revision
         guard sourceCacheDirty || sourceCacheRevision != revision else { return }
         sourceCacheDirty = false
@@ -656,53 +709,101 @@ final class AppStore {
             + settings.servers.map { KomgaSource(account: $0) as any MangaSource }
         for source in builtIn { lookup[source.id] = source }
 
-        // The interpreter runs each imported manga package first. Where the host also has a
-        // source for that package, the two become one source: the interpreter answers, and the
-        // host's JVM takes over for whatever the interpreter cannot get.
-        var interpreterByPackage: [String: RuntimeSource] = [:]
-        var interpreterOrder: [String] = []
-        for item in extensionStore.extensions where !item.packageName.contains(".animeextension.") {
-            // The interpreter is a manga runtime: anime extensions run on the Yomu host.
+        // The interpreter runs each imported extension first, manga and anime alike. Where the
+        // host also has a source for that package, the two become one source: the interpreter
+        // answers, and the host's JVM takes over for whatever the interpreter cannot get.
+        var interpreterByPackageKind: [String: [RuntimeSource]] = [:]
+        var interpreterEntries: [(package: String, source: RuntimeSource)] = []
+        for item in extensionStore.extensions {
             guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { continue }
-            let source = RuntimeSource(item: item, packageURL: extensionStore.packageURL(for: item))
-            interpreterByPackage[item.packageName] = source
-            interpreterOrder.append(item.packageName)
-        }
-        var hostFallbackByPackage: [String: YomuRuntimeSource] = [:]
-        for host in hostSources where host.kind == .manga {
-            if hostFallbackByPackage[host.packageName] == nil,
-               interpreterByPackage[host.packageName] != nil {
-                hostFallbackByPackage[host.packageName] = host
+            let descriptors: [RuntimeSourceDescriptor]
+            if let found = discoveredSources[Self.discoveryKey(for: item)], !found.isEmpty {
+                descriptors = found
+            } else {
+                descriptors = item.sourceClasses.enumerated().map { index, className in
+                    RuntimeSourceDescriptor(sourceClass: className, index: 0, name: nil, language: nil)
+                }
+            }
+            let packageURL = extensionStore.packageURL(for: item)
+            for (position, descriptor) in descriptors.enumerated() {
+                let source = RuntimeSource(
+                    item: item,
+                    packageURL: packageURL,
+                    sourceClass: descriptor.sourceClass,
+                    idSuffix: position == 0 ? "" : ":\(position)",
+                    sourceIndex: descriptor.index,
+                    nameOverride: descriptor.name,
+                    languageOverride: descriptor.language
+                )
+                interpreterByPackageKind["\(item.packageName)|\(source.kind.rawValue)", default: []]
+                    .append(source)
+                interpreterEntries.append((item.packageName, source))
             }
         }
 
         var runtime: [any MangaSource] = []
-        runtime.reserveCapacity(builtIn.count + hostSources.count + interpreterByPackage.count)
+        runtime.reserveCapacity(builtIn.count + hostSources.count + interpreterEntries.count)
         runtime.append(contentsOf: builtIn)
-        var pairedPackages = Set<String>()
+        var usedInterpreters = Set<String>()
+        var pairingCursor: [String: Int] = [:]
         for host in hostSources {
-            if let fallback = hostFallbackByPackage[host.packageName],
-               fallback.id == host.id,
-               let interpreter = interpreterByPackage[host.packageName] {
-                let combined = FallbackSource(primary: interpreter, fallback: fallback)
+            let key = "\(host.packageName)|\(host.kind.rawValue)"
+            let interpreters = interpreterByPackageKind[key] ?? []
+            let cursor = pairingCursor[key] ?? 0
+            if cursor < interpreters.count {
+                let interpreter = interpreters[cursor]
+                pairingCursor[key] = cursor + 1
+                usedInterpreters.insert(interpreter.id)
+                let combined = FallbackSource(primary: interpreter, fallback: host)
                 runtime.append(combined)
                 lookup[combined.id] = combined
                 // Titles saved under the host source's older id still open this source.
                 lookup[host.id] = combined
-                pairedPackages.insert(host.packageName)
             } else {
                 runtime.append(host)
                 lookup[host.id] = host
             }
         }
-        for package in interpreterOrder where !pairedPackages.contains(package) {
-            guard let source = interpreterByPackage[package] else { continue }
-            runtime.append(source)
-            lookup[source.id] = source
+        for entry in interpreterEntries where !usedInterpreters.contains(entry.source.id) {
+            runtime.append(entry.source)
+            lookup[entry.source.id] = entry.source
         }
         cachedRuntimeSources = runtime
         sourceLookup = lookup
         cachedSummaries = []
+        scheduleDiscoveryIfNeeded()
+    }
+
+    /// Lists a newly seen extension's sources in the background, so a package installed after
+    /// launch still shows every source its factory builds.
+    private func scheduleDiscoveryIfNeeded() {
+        let pending = extensionStore.extensions.filter { item in
+            guard item.hasDex, item.sourceClasses.contains(where: { !$0.isEmpty }) else { return false }
+            let key = Self.discoveryKey(for: item)
+            return discoveredSources[key] == nil && !discoveryAttempted.contains(key)
+        }
+        guard !pending.isEmpty else { return }
+        for item in pending { discoveryAttempted.insert(Self.discoveryKey(for: item)) }
+        let packageURLs = Dictionary(
+            pending.map { ($0.id, extensionStore.packageURL(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var updates: [String: [RuntimeSourceDescriptor]] = [:]
+            for item in pending {
+                guard let url = packageURLs[item.id] else { continue }
+                let found = await Task.detached(priority: .utility) {
+                    RuntimeSource.discoverSources(item: item, packageURL: url)
+                }.value
+                if !found.isEmpty { updates[Self.discoveryKey(for: item)] = found }
+            }
+            guard !updates.isEmpty else { return }
+            for (key, found) in updates { self.discoveredSources[key] = found }
+            self.invalidateSourceCache()
+            self.discoveryRevision += 1
+            self.saveDiscoveredSources()
+        }
     }
 
     /// Imported extensions that run on this device: the sources the Yomu host runs (the
