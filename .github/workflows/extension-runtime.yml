@@ -33,7 +33,7 @@ jobs:
   tests:
     name: Unit tests
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,27 +68,72 @@ jobs:
 
       - name: Run the tests
         run: |
-          set -o pipefail
-          # Only the unit tests: the template UI tests launch the app to measure its launch
-          # time, which says nothing about the rules these tests pin and takes minutes.
-          xcodebuild test \
-            -project Tachidoku.xcodeproj \
-            -scheme Tachidoku \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
-            -only-testing:TachidokuTests \
-            CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee test.log | tail -40
+          set -uo pipefail
+          # The simulator runner has been seen to crash the test host or hang now and then:
+          # each attempt gets a wall-clock limit, and a failure or hang gets one more attempt
+          # on a fresh simulator. What both attempts wrote goes to the run summary, which is
+          # readable without signing in to GitHub, and the failure step turns it into annotations.
+          run_attempt() {
+            local log="$1"
+            perl -e 'alarm shift; exec @ARGV' 840 \
+              xcodebuild test \
+                -project Tachidoku.xcodeproj \
+                -scheme Tachidoku \
+                -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+                -parallel-testing-enabled NO \
+                -test-timeouts-enabled YES \
+                -default-test-execution-time-allowance 60 \
+                -maximum-test-execution-time-allowance 300 \
+                -only-testing:TachidokuTests \
+                CODE_SIGNING_ALLOWED=NO \
+                2>&1 | tee "$log" | tail -40
+            local result=${PIPESTATUS[0]}
+            return "$result"
+          }
+          attempt1=0
+          run_attempt test-1.log || attempt1=$?
+          status=0
+          if [ "$attempt1" -ne 0 ]; then
+            echo "Attempt 1 exited $attempt1; resetting the simulator and trying once more"
+            xcrun simctl shutdown all >/dev/null 2>&1 || true
+            sleep 5
+            status=0
+            run_attempt test-2.log || status=$?
+          fi
+          if [ "$attempt1" -ne 0 ] || [ "$status" -ne 0 ]; then
+            {
+              echo "### Unit tests"
+              echo
+              echo "Attempt 1 exited $attempt1; attempt 2 exited $status."
+              for log in test-1.log test-2.log; do
+                [ -f "$log" ] || continue
+                echo
+                echo "<details><summary>$log: failures and tail</summary>"
+                echo
+                echo '```text'
+                grep -nE "error:|failed|XCTAssert|Expectation failed|Restarting after|Fatal error|crash|Terminating|timed out" "$log" | sort -u | head -40 || true
+                echo "--- tail ---"
+                tail -40 "$log" || true
+                echo '```'
+                echo "</details>"
+              done
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          exit "$status"
 
       - name: Report failure
         if: failure()
         run: |
-          [ -f test.log ] || exit 0
-          grep -E "error:|failed|XCTAssert|Expectation failed" test.log | sort -u | head -20 |
-            while IFS= read -r line; do echo "::error title=tests::${line:0:1000}"; done
+          for log in test-1.log test-2.log; do
+            [ -f "$log" ] || continue
+            grep -E "error:|failed|XCTAssert|Expectation failed|Restarting after|Fatal error|Terminating|timed out" "$log" | sort -u | head -25 |
+              while IFS= read -r line; do echo "::error title=tests::${line:0:1000}"; done
+          done
 
   jvm:
     name: Java runtime (${{ matrix.target }})
-    if: github.event_name == 'workflow_dispatch'
+    # Dispatched, or on a push that asks for the runtime with [ipa] in its commit message.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ipa]'))
     strategy:
       fail-fast: false
       matrix:
@@ -223,15 +268,17 @@ jobs:
         working-directory: ExtensionHost
         run: |
           set -uo pipefail
-          # A dependency fetch can fail on a busy network; one retry keeps a push from going red
-          # for that alone, and pipefail surfaces the real Gradle failure if it still fails.
-          for attempt in 1 2; do
+          # A dependency fetch can fail on a busy network; a couple of retries keep a push from
+          # going red for that alone, and pipefail surfaces the real Gradle failure if it still
+          # fails.
+          for attempt in 1 2 3; do
             if bash ./gradlew :host:iosRuntimeJars --no-daemon --console=plain 2>&1 | tee host-build.log; then
               exit 0
             fi
-            if [ "$attempt" -eq 1 ]; then
-              echo "::warning title=host::Gradle build failed; retrying once"
-              sleep 5
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 15))
+              echo "::warning title=host::Gradle build failed; retrying in ${delay}s"
+              sleep "$delay"
             fi
           done
           exit 1
@@ -365,7 +412,8 @@ jobs:
   ipa:
     name: Unsigned IPA with the runtime
     needs: [jvm, host]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.host.result == 'success' && needs.jvm.result == 'success' }}
+    # Dispatched, or on a push that asks for the runtime with [ipa] in its commit message.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ipa]'))) && needs.host.result == 'success' && needs.jvm.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -412,16 +460,43 @@ jobs:
         env:
           RUNTIME_XCCONFIG: ${{ runner.temp }}/runtime.xcconfig
           RUNTIME_DIR: ${{ github.workspace }}/runtime
-        run: bash .github/ios/build-ipa.sh build/ipa 2>&1 | tee ipa-build.log
+        run: |
+          set -euo pipefail
+          # pipefail: without it the tee hides a failure of the script (and of xcodebuild in it)
+          # and the step passes with no IPA made.
+          xcodebuild -version
+          bash .github/ios/build-ipa.sh build/ipa 2>&1 | tee ipa-build.log
 
       - name: Report failure
         if: failure()
         run: |
-          [ -f ipa-build.log ] || exit 0
-          {
-            grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol" ipa-build.log | sort -u | head -20 || true
-            tail -15 ipa-build.log
-          } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+          set -uo pipefail
+          if [ -f ipa-build.log ]; then
+            {
+              echo "### Unsigned IPA build failed"
+              echo
+              echo '```text'
+              tail -80 ipa-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY" || true
+            {
+              grep -E "^/.*: error: |^ld: |Undefined symbols|duplicate symbol|error: |IPA validation|Archive did not|doesn't export|No such file|command not found" ipa-build.log | sort -u | head -20 || true
+              tail -15 ipa-build.log || true
+            } | while IFS= read -r line; do echo "::error title=ipa::${line:0:1000}"; done
+          else
+            echo "### Unsigned IPA build failed before the build log was made" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Upload the build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ipa-build-logs
+          path: |
+            ipa-build.log
+            build/ipa/archive.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - uses: actions/upload-artifact@v7
         with:

@@ -81,7 +81,9 @@ done < <(find "$PACKAGED_APP" \
   /usr/bin/ditto -c -k --sequesterRsrc --keepParent Payload "../${APP_NAME}-unsigned.ipa"
 )
 
-if ! /usr/bin/unzip -Z1 "$IPA_PATH" | grep -q "^Payload/${APP_NAME}.app/Info.plist$"; then
+# Read the archive's listing whole: `unzip | grep -q` fails under pipefail when grep stops early.
+contents=$(/usr/bin/unzip -Z1 "$IPA_PATH")
+if ! grep -q "^Payload/${APP_NAME}.app/Info.plist$" <<<"$contents"; then
   echo "IPA validation failed: Payload/${APP_NAME}.app/Info.plist is missing." >&2
   exit 1
 fi
