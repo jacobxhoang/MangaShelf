@@ -1950,7 +1950,7 @@ final class AppStore {
                 downsample: settings.aidoku.downsampleImages,
                 upscale: settings.aidoku.upscaleImages,
                 upscaleMaxHeight: CGFloat(settings.aidoku.upscaleMaxHeight),
-                upscaleBest: settings.aidoku.upscaleQuality == .best
+                upscaleQuality: settings.aidoku.upscaleQuality
             )
         )
     }

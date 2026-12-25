@@ -409,7 +409,7 @@ struct ReaderSettingsView: View {
             } header: {
                 Text("Upscaling")
             } footer: {
-                Text("Pages shorter than the max height are enlarged on device, up to 4×; downsampling still shrinks large pages.")
+                Text("Pages shorter than the max height are enlarged on device, up to 4×. Fast and Best use interpolation; Waifu2x and WaifuXL run bundled Core ML models on device, one page at a time. Downsampling still shrinks large pages.")
             }
 
             Section("Paged") {
@@ -517,7 +517,7 @@ private struct UpscalingModelsView: View {
     var body: some View {
         Form {
             Section {
-                Text("Pages shorter than the max height are enlarged on device: Fast uses smooth interpolation, Best uses Lanczos resampling through Core Image, and both cap the enlargement at 4×.")
+                Text("Pages shorter than the max height are enlarged on device. Fast uses smooth interpolation and Best uses Lanczos resampling through Core Image. Waifu2x is the 2× anime upscaler and WaifuXL is the 2× Real-ESRGAN upscaler; both run as Core ML models on device, one page at a time, and take a moment on the first page while the model loads.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } header: {

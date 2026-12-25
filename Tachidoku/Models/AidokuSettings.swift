@@ -127,9 +127,19 @@ enum ReaderTapZoneOption: String, Codable, CaseIterable, Identifiable {
 enum UpscaleQualityOption: String, Codable, CaseIterable, Identifiable {
     case fast
     case best
+    case waifu2x
+    case waifuXL = "waifuxl"
 
     var id: String { rawValue }
-    var title: String { self == .fast ? "Fast" : "Best" }
+
+    var title: String {
+        switch self {
+        case .fast: return "Fast"
+        case .best: return "Best"
+        case .waifu2x: return "Waifu2x"
+        case .waifuXL: return "WaifuXL"
+        }
+    }
 }
 
 enum PagedLayoutOption: String, Codable, CaseIterable, Identifiable {

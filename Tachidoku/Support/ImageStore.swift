@@ -19,10 +19,10 @@ final class ImageStore: @unchecked Sendable {
         var downsample = true
         var upscale = false
         var upscaleMaxHeight: CGFloat = 1000
-        var upscaleBest = false
+        var upscaleQuality: UpscaleQualityOption = .fast
 
         var variant: String {
-            "\(downsample ? 1 : 0)\(upscale ? 1 : 0)\(Int(upscaleMaxHeight))\(upscaleBest ? 1 : 0)"
+            "\(downsample ? 1 : 0)\(upscale ? 1 : 0)\(Int(upscaleMaxHeight))\(upscaleQuality.rawValue)"
         }
 
         var decodeWidth: CGFloat {
@@ -717,8 +717,9 @@ final class ImageStore: @unchecked Sendable {
         return fallback()
     }
 
-    /// Pages shorter than the chosen height can be enlarged on device: `best` uses Lanczos
-    /// filtering through Core Image, `fast` uses the graphics context's interpolation.
+    /// Pages shorter than the chosen height can be enlarged on device: Fast uses smooth
+    /// interpolation, Best uses Lanczos resampling through Core Image, and Waifu2x and WaifuXL
+    /// run bundled Core ML models over the page.
     private func processPage(_ image: UIImage, options: PageProcessing) -> UIImage {
         guard options.upscale else { return image }
         let pixelWidth = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
@@ -729,7 +730,18 @@ final class ImageStore: @unchecked Sendable {
         let targetWidth = max(Int((pixelWidth * scale).rounded()), 1)
         let targetHeight = max(Int((pixelHeight * scale).rounded()), 1)
 
-        if options.upscaleBest, let cgImage = image.cgImage,
+        if PageUpscaler.handles(options.upscaleQuality),
+           let upscaled = PageUpscaler.shared.upscale(image, quality: options.upscaleQuality) {
+            if let cgImage = upscaled.cgImage,
+               cgImage.width == targetWidth,
+               cgImage.height == targetHeight {
+                return upscaled
+            }
+            return Self.resized(upscaled, width: targetWidth, height: targetHeight) ?? upscaled
+        }
+
+        let useLanczos = options.upscaleQuality != .fast
+        if useLanczos, let cgImage = image.cgImage,
            let filter = CIFilter(name: "CILanczosScaleTransform") {
             filter.setValue(CIImage(cgImage: cgImage), forKey: kCIInputImageKey)
             filter.setValue(scale, forKey: kCIInputScaleKey)
@@ -746,8 +758,22 @@ final class ImageStore: @unchecked Sendable {
             size: CGSize(width: targetWidth, height: targetHeight),
             format: format
         ).image { context in
-            context.cgContext.interpolationQuality = options.upscaleBest ? .high : .medium
+            context.cgContext.interpolationQuality = useLanczos ? .high : .medium
             image.draw(in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        }
+    }
+
+    /// Resamples an upscaled page to the size the height setting asks for.
+    private static func resized(_ image: UIImage, width: Int, height: Int) -> UIImage? {
+        guard let cgImage = image.cgImage else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(
+            size: CGSize(width: width, height: height),
+            format: format
+        ).image { context in
+            context.cgContext.interpolationQuality = .high
+            UIImage(cgImage: cgImage).draw(in: CGRect(x: 0, y: 0, width: width, height: height))
         }
     }
 
