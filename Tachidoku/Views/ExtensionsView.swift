@@ -154,7 +154,7 @@ struct ExtensionsView: View {
                         ForEach(store.hostInstalled) { item in
                             HostExtensionRow(
                                 item: item,
-                                iconURL: store.extensionRepositories.iconURL(for: item.packageName),
+                                iconURL: store.iconURL(forPackage: item.packageName, repoBaseURL: item.repoBaseUrl),
                                 update: store.update(for: item),
                                 isUpdating: updatingPackage == item.packageName
                             ) {

@@ -181,7 +181,13 @@ struct BrowseView: View {
             .task {
                 // The catalogue's icons and languages come with the bundled index: read it off
                 // the main thread when Browse first opens, so each source shows its own image.
+                await store.waitUntilLoaded()
                 await store.extensionRepositories.loadBuiltIn()
+                // Repositories added by the user keep their icons on disk; when a source's
+                // package has no icon remembered yet, read the repository indices for it.
+                if !store.sourcePackagesMissingIcon.isEmpty {
+                    await store.extensionRepositories.refreshAllIfStale()
+                }
             }
             .fileImporter(
                 isPresented: $isImportingScript,
@@ -320,7 +326,9 @@ private struct SourceIcon: View {
 
     private var remoteIconURL: URL? {
         guard !item.packageName.isEmpty else { return nil }
-        return store.extensionRepositories.iconURL(for: item.packageName)
+        // Reading the revision makes the row observe catalogues and remembered icons arriving.
+        _ = store.extensionRepositories.revision
+        return store.iconURL(for: item)
     }
 
     var body: some View {

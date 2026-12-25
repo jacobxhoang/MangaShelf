@@ -6,6 +6,7 @@
 //  extension and cached.
 //
 
+import CoreImage
 import CryptoKit
 import ImageIO
 import UIKit
@@ -13,8 +14,27 @@ import UIKit
 final class ImageStore: @unchecked Sendable {
     static let shared = ImageStore()
 
+    /// How pages are decoded and enlarged: the reader's downsample and upscale settings.
+    struct PageProcessing: Equatable, Sendable {
+        var downsample = true
+        var upscale = false
+        var upscaleMaxHeight: CGFloat = 1000
+        var upscaleBest = false
+
+        var variant: String {
+            "\(downsample ? 1 : 0)\(upscale ? 1 : 0)\(Int(upscaleMaxHeight))\(upscaleBest ? 1 : 0)"
+        }
+
+        var decodeWidth: CGFloat {
+            downsample ? ImageStore.pageWidth : ImageStore.fullPageWidth
+        }
+    }
+
     private let cache = NSCache<NSString, UIImage>()
     private let remoteDirectory: URL
+    private let processingLock = NSLock()
+    private var processing = PageProcessing()
+    private static let ciContext = CIContext(options: nil)
 
     /// The session covers and pages download on: more connections per host than the shared
     /// session gives, so a grid of covers from one site loads together.
@@ -30,7 +50,25 @@ final class ImageStore: @unchecked Sendable {
     private static let parallelLoads = ExtensionRuntime.workerCount
     /// The width pages and covers are kept at: enough to zoom a page, and small enough to hold many.
     static let pageWidth: CGFloat = 2000
+    /// The width pages are decoded at when downsampling is turned off.
+    private static let fullPageWidth: CGFloat = 20_000
     private static let coverWidth: CGFloat = 512
+
+    func configurePages(_ options: PageProcessing) {
+        processingLock.lock()
+        processing = options
+        processingLock.unlock()
+    }
+
+    private var pageProcessing: PageProcessing {
+        processingLock.lock()
+        defer { processingLock.unlock() }
+        return processing
+    }
+
+    private func pageKey(_ base: String) -> NSString {
+        "\(base)|p\(pageProcessing.variant)" as NSString
+    }
 
     private init() {
         cache.countLimit = 400
@@ -93,74 +131,94 @@ final class ImageStore: @unchecked Sendable {
     // MARK: - Pages
 
     func pageImage(for page: PageRef, manga: Manga, chapter: Chapter) async -> UIImage {
+        let options = pageProcessing
         switch page.kind {
         case .generated(let seed):
-            let key = "page|\(seed)|\(page.index)|\(manga.id)|\(chapter.url)" as NSString
+            let key = pageKey("page|\(seed)|\(page.index)|\(manga.id)|\(chapter.url)")
             if let cached = cache.object(forKey: key) {
                 return cached
             }
-            let image = PageArt.make(
-                seed: seed,
-                pageIndex: page.index,
-                title: manga.title,
-                chapterName: chapter.name
+            let image = processPage(
+                PageArt.make(
+                    seed: seed,
+                    pageIndex: page.index,
+                    title: manga.title,
+                    chapterName: chapter.name
+                ),
+                options: options
             )
             store(image, forKey: key)
             return image
 
         case .file(let url):
-            let key = "file|\(url.path)" as NSString
+            let key = pageKey("file|\(url.path)")
             if let cached = cache.object(forKey: key) {
                 return cached
             }
             let image = await Task.detached(priority: .userInitiated) { [self] in
-                if let shrunk = self.prepared(contentsOf: url, maxWidth: Self.pageWidth) {
-                    return shrunk
+                if let shrunk = self.prepared(contentsOf: url, maxWidth: options.decodeWidth) {
+                    return self.processPage(shrunk, options: options)
                 }
                 let fallback = UIImage(contentsOfFile: url.path)
-                return fallback?.preparingForDisplay() ?? fallback ?? CoverArt.make(seed: page.index, title: manga.title)
+                let usable = fallback?.preparingForDisplay() ?? fallback
+                return self.processPage(
+                    usable ?? CoverArt.make(seed: page.index, title: manga.title),
+                    options: options
+                )
             }.value
             store(image, forKey: key)
             return image
 
         case .remote(let url):
-            let key = "remote|\(url.absoluteString)" as NSString
+            let key = pageKey("remote|\(url.absoluteString)")
             if let cached = cache.object(forKey: key) {
                 return cached
             }
 
-            if let image = await remoteImage(url, maxWidth: Self.pageWidth) {
+            if let downloaded = await remoteImage(url, maxWidth: options.decodeWidth) {
+                let image = processPage(downloaded, options: options)
                 store(image, forKey: key)
                 return image
             }
 
-            return PageArt.make(
-                seed: page.index,
-                pageIndex: page.index,
-                title: manga.title,
-                chapterName: chapter.name
+            return processPage(
+                PageArt.make(
+                    seed: page.index,
+                    pageIndex: page.index,
+                    title: manga.title,
+                    chapterName: chapter.name
+                ),
+                options: options
             )
 
         case .remoteAuth(let url, let headers):
-            let key = "remote|\(url.absoluteString)" as NSString
+            let key = pageKey("remote|\(url.absoluteString)")
             if let cached = cache.object(forKey: key) {
                 return cached
             }
 
-            if let image = await remoteImage(url, maxWidth: Self.pageWidth, headers: headers) {
+            if let downloaded = await remoteImage(
+                url,
+                maxWidth: options.decodeWidth,
+                headers: headers
+            ) {
+                let image = processPage(downloaded, options: options)
                 store(image, forKey: key)
                 return image
             }
 
-            return PageArt.make(
-                seed: page.index,
-                pageIndex: page.index,
-                title: manga.title,
-                chapterName: chapter.name
+            return processPage(
+                PageArt.make(
+                    seed: page.index,
+                    pageIndex: page.index,
+                    title: manga.title,
+                    chapterName: chapter.name
+                ),
+                options: options
             )
 
         case .hosted(let sourceID, let packageName, let index, let url, let imageUrl):
-            let key = "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString
+            let key = pageKey("hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")")
             if let cached = cache.object(forKey: key) {
                 return cached
             }
@@ -172,17 +230,22 @@ final class ImageStore: @unchecked Sendable {
                 index: index,
                 url: url,
                 imageUrl: imageUrl,
-                key: key as String
+                key: key as String,
+                maxWidth: options.decodeWidth
             ) {
-                store(image, forKey: key)
-                return image
+                let result = processPage(image, options: options)
+                store(result, forKey: key)
+                return result
             }
 
-            return PageArt.make(
-                seed: index,
-                pageIndex: index,
-                title: manga.title,
-                chapterName: chapter.name
+            return processPage(
+                PageArt.make(
+                    seed: index,
+                    pageIndex: index,
+                    title: manga.title,
+                    chapterName: chapter.name
+                ),
+                options: options
             )
         }
     }
@@ -192,15 +255,15 @@ final class ImageStore: @unchecked Sendable {
     func cachedPageImage(for page: PageRef, manga: Manga, chapter: Chapter) -> UIImage? {
         switch page.kind {
         case .generated(let seed):
-            return cache.object(forKey: "page|\(seed)|\(page.index)|\(manga.id)|\(chapter.url)" as NSString)
+            return cache.object(forKey: pageKey("page|\(seed)|\(page.index)|\(manga.id)|\(chapter.url)"))
         case .file(let url):
-            return cache.object(forKey: "file|\(url.path)" as NSString)
+            return cache.object(forKey: pageKey("file|\(url.path)"))
         case .remote(let url):
-            return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
+            return cache.object(forKey: pageKey("remote|\(url.absoluteString)"))
         case .remoteAuth(let url, _):
-            return cache.object(forKey: "remote|\(url.absoluteString)" as NSString)
+            return cache.object(forKey: pageKey("remote|\(url.absoluteString)"))
         case .hosted(let sourceID, _, let index, let url, let imageUrl):
-            return cache.object(forKey: "hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")" as NSString)
+            return cache.object(forKey: pageKey("hosted|\(sourceID)|\(index)|\(url)|\(imageUrl ?? "")"))
         }
     }
 
@@ -385,11 +448,12 @@ final class ImageStore: @unchecked Sendable {
         index: Int,
         url: String,
         imageUrl: String?,
-        key: String
+        key: String,
+        maxWidth: CGFloat
     ) async -> UIImage? {
         let file = remoteDirectory.appendingPathComponent(Self.fileName(for: key))
         return await image(for: key) { [self] in
-            if let image = self.prepared(contentsOf: file, maxWidth: Self.pageWidth) {
+            if let image = self.prepared(contentsOf: file, maxWidth: maxWidth) {
                 return image
             }
             do {
@@ -402,7 +466,7 @@ final class ImageStore: @unchecked Sendable {
                     destination: file
                 )
                 let source = downloaded.standardizedFileURL == file.standardizedFileURL ? file : downloaded
-                guard let image = self.prepared(contentsOf: source, maxWidth: Self.pageWidth) else {
+                guard let image = self.prepared(contentsOf: source, maxWidth: maxWidth) else {
                     if source == file { try? FileManager.default.removeItem(at: file) }
                     return nil
                 }
@@ -507,6 +571,40 @@ final class ImageStore: @unchecked Sendable {
         }
 
         return fallback()
+    }
+
+    /// Pages shorter than the chosen height can be enlarged on device: `best` uses Lanczos
+    /// filtering through Core Image, `fast` uses the graphics context's interpolation.
+    private func processPage(_ image: UIImage, options: PageProcessing) -> UIImage {
+        guard options.upscale else { return image }
+        let pixelWidth = CGFloat(image.cgImage?.width ?? Int(image.size.width * image.scale))
+        let pixelHeight = CGFloat(image.cgImage?.height ?? Int(image.size.height * image.scale))
+        guard pixelWidth > 0, pixelHeight > 0, pixelHeight < options.upscaleMaxHeight else { return image }
+        let scale = min(options.upscaleMaxHeight / pixelHeight, 4)
+        guard scale > 1.01 else { return image }
+        let targetWidth = max(Int((pixelWidth * scale).rounded()), 1)
+        let targetHeight = max(Int((pixelHeight * scale).rounded()), 1)
+
+        if options.upscaleBest, let cgImage = image.cgImage,
+           let filter = CIFilter(name: "CILanczosScaleTransform") {
+            filter.setValue(CIImage(cgImage: cgImage), forKey: kCIInputImageKey)
+            filter.setValue(scale, forKey: kCIInputScaleKey)
+            filter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            if let output = filter.outputImage,
+               let scaledImage = Self.ciContext.createCGImage(output, from: output.extent) {
+                return UIImage(cgImage: scaledImage)
+            }
+        }
+
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(
+            size: CGSize(width: targetWidth, height: targetHeight),
+            format: format
+        ).image { context in
+            context.cgContext.interpolationQuality = options.upscaleBest ? .high : .medium
+            image.draw(in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        }
     }
 
     /// Whether a page is light enough to want dark text and a light background around it.

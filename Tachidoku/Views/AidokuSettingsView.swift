@@ -388,13 +388,11 @@ struct ReaderSettingsView: View {
 
             Section {
                 Toggle("Upscale Images (Experimental)", isOn: $store.settings.aidoku.upscaleImages)
-                    .disabled(store.settings.aidoku.downsampleImages)
                 NavigationLink {
                     UpscalingModelsView()
                 } label: {
-                    Label("Upscaling Models", systemImage: "sparkles")
+                    Label("Upscaling Details", systemImage: "sparkles")
                 }
-                .disabled(!store.settings.aidoku.upscaleImages)
                 Stepper(
                     "Upscale Max Image Height: \(store.settings.aidoku.upscaleMaxHeight)",
                     value: $store.settings.aidoku.upscaleMaxHeight,
@@ -411,7 +409,7 @@ struct ReaderSettingsView: View {
             } header: {
                 Text("Upscaling")
             } footer: {
-                Text("Pages shorter than the max height are upscaled with a downloaded model; upscaling is off when downsample images is on.")
+                Text("Pages shorter than the max height are enlarged on device, up to 4×; downsampling still shrinks large pages.")
             }
 
             Section("Paged") {
@@ -514,15 +512,26 @@ struct ReaderSettingsView: View {
 }
 
 private struct UpscalingModelsView: View {
+    @Environment(AppStore.self) private var store
+
     var body: some View {
-        List {
-            ContentUnavailableView {
-                Label("No Upscaling Models", systemImage: "sparkles")
-            } description: {
-                Text("Upscaling models are not supported in this build yet.")
+        Form {
+            Section {
+                Text("Pages shorter than the max height are enlarged on device: Fast uses smooth interpolation, Best uses Lanczos resampling through Core Image, and both cap the enlargement at 4×.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Built-in upscaling")
+            }
+
+            Section("Current") {
+                LabeledContent("Upscaling", value: store.settings.aidoku.upscaleImages ? "On" : "Off")
+                LabeledContent("Quality", value: store.settings.aidoku.upscaleQuality.title)
+                LabeledContent("Max Image Height", value: "\(store.settings.aidoku.upscaleMaxHeight) px")
+                LabeledContent("Downsample Images", value: store.settings.aidoku.downsampleImages ? "On" : "Off")
             }
         }
-        .navigationTitle("Upscaling Models")
+        .navigationTitle("Upscaling")
         .settingsForm()
     }
 }

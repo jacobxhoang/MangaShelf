@@ -64,6 +64,7 @@ final class AppStore {
     private let directory: URL
     private let stateURL: URL
     private let hostCacheURL: URL
+    @ObservationIgnored private var stateLoadTask: Task<Void, Never>?
     private var removedSampleBooks = false
     private var removedLocalBooks = false
 
@@ -109,7 +110,7 @@ final class AppStore {
 
         // Nothing is read on the launch thread: the first frame draws from the defaults and
         // fills in as the files are read on threads of their own.
-        Task { @MainActor [weak self] in
+        stateLoadTask = Task { @MainActor [weak self] in
             await self?.loadPersistedState()
         }
 
@@ -134,6 +135,12 @@ final class AppStore {
                 self?.isStartingHostRuntime = false
             }
         }
+    }
+
+    /// Waits for the state and the saved lists to be read: screens that look up a stored record
+    /// (the repository icon addresses, for one) ask before they read.
+    func waitUntilLoaded() async {
+        await stateLoadTask?.value
     }
 
     /// Reads the state file, the imported packages and the other lists off the main thread,
@@ -200,6 +207,7 @@ final class AppStore {
         }
 
         downloads.parallelDownloads = settings.parallelDownloads
+        applyImageSettings()
         invalidateSourceCache()
 
         isLoaded = true
@@ -609,6 +617,42 @@ final class AppStore {
             language = entry.language
         }
         return SourceSummary(source: source, itemCount: 0, language: language)
+    }
+
+    // MARK: - Source icons
+
+    /// The icon for an extension's source or row: the repository catalogue's icon (remembered
+    /// across launches), or the classic icon path beside the repository it was installed from.
+    func iconURL(for source: SourceSummary) -> URL? {
+        iconURL(forPackage: source.packageName)
+    }
+
+    func iconURL(forPackage packageName: String, repoBaseURL: String? = nil) -> URL? {
+        guard !packageName.isEmpty else { return nil }
+        if let url = extensionRepositories.iconURL(for: packageName) { return url }
+        let base = (repoBaseURL?.isEmpty == false ? repoBaseURL : nil)
+            ?? hostInstalled.first { $0.packageName == packageName }?.repoBaseUrl
+        guard let base, !base.isEmpty else { return nil }
+        var root = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !root.hasSuffix("/") { root += "/" }
+        guard let rootURL = URL(string: root) else { return nil }
+        let encoded = packageName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? packageName
+        return URL(string: "icon/\(encoded).png", relativeTo: rootURL)?.absoluteURL
+    }
+
+    /// The packages of the sources Browse lists that still have no icon address, so Browse can
+    /// read the repository indices for them.
+    var sourcePackagesMissingIcon: [String] {
+        var missing: [String] = []
+        for source in runtimeSources {
+            let packageName = source.packageName
+            guard !packageName.isEmpty,
+                  extensionRepositories.iconURL(for: packageName) == nil,
+                  !missing.contains(packageName)
+            else { continue }
+            missing.append(packageName)
+        }
+        return missing
     }
 
     // MARK: - On-device sources
@@ -1661,8 +1705,21 @@ final class AppStore {
     /// Writes the state to disk off the main thread. Saves come in bursts — every page turn
     /// saves progress, and a mode change saves the settings — so only the newest state is
     /// written, at most a few times a second: the reader never waits on the disk.
+    /// Passes the reader's image processing choices to the store that decodes pages.
+    private func applyImageSettings() {
+        ImageStore.shared.configurePages(
+            ImageStore.PageProcessing(
+                downsample: settings.aidoku.downsampleImages,
+                upscale: settings.aidoku.upscaleImages,
+                upscaleMaxHeight: CGFloat(settings.aidoku.upscaleMaxHeight),
+                upscaleBest: settings.aidoku.upscaleQuality == .best
+            )
+        )
+    }
+
     func save() {
         downloads.parallelDownloads = settings.parallelDownloads
+        applyImageSettings()
         let state = PersistedState(
             library: library,
             progress: progress,

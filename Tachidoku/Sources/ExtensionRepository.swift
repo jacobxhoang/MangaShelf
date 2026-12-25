@@ -146,6 +146,11 @@ final class ExtensionRepositories {
     /// for the whole list instead of scanning every entry for each row.
     private var packageIndex: [String: (repository: Repository, entry: RepositoryExtension)]?
 
+    /// Icons remembered by package name across launches: a repository's index is not kept on
+    /// disk, so without them Browse could show only the bundled catalogue's icons after a restart.
+    private var savedIcons: [String: String] = [:]
+    @ObservationIgnored private let iconsQueue = DispatchQueue(label: "yomu.extension-icons", qos: .utility)
+
     private let storeURL: URL
     private var didLoad = false
 
@@ -168,15 +173,28 @@ final class ExtensionRepositories {
         didLoad = true
 
         let storeURL = self.storeURL
-        let saved = await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: storeURL),
-                  let payload = try? JSONDecoder().decode(Payload.self, from: data)
-            else { return [Repository]() }
-            return payload.repositories
+        let loaded = await Task.detached(priority: .utility) {
+            () -> ([Repository], [String: String]) in
+            let repositories = (try? Data(contentsOf: storeURL)).flatMap {
+                try? JSONDecoder().decode(Payload.self, from: $0)
+            }?.repositories ?? []
+            let iconsURL = storeURL.deletingLastPathComponent().appendingPathComponent("extension-icons.json")
+            let icons = (try? Data(contentsOf: iconsURL)).flatMap {
+                try? JSONDecoder().decode([String: String].self, from: $0)
+            } ?? [:]
+            return (repositories, icons)
         }.value
 
+        if savedIcons.isEmpty {
+            savedIcons = loaded.1
+        } else {
+            for (packageName, icon) in loaded.1 where savedIcons[packageName] == nil {
+                savedIcons[packageName] = icon
+            }
+        }
+
         let known = Set(repositories.map(\.id))
-        let additions = saved.filter { !known.contains($0.id) }
+        let additions = loaded.0.filter { !known.contains($0.id) }
         guard !additions.isEmpty else { return }
         repositories.append(contentsOf: additions)
         packageIndex = nil
@@ -234,6 +252,7 @@ final class ExtensionRepositories {
                repositories[index].signingKey != signingKey {
                 repositories[index].signingKey = signingKey
             }
+            rememberIcons(from: bundled.entries)
             packageIndex = nil
             revision += 1
         }
@@ -257,7 +276,29 @@ final class ExtensionRepositories {
 
     /// The icon a repository shows for an extension, for the lists that show what is installed.
     func iconURL(for packageName: String) -> URL? {
-        entry(for: packageName)?.entry.iconURL
+        if let url = entry(for: packageName)?.entry.iconURL { return url }
+        if let text = savedIcons[packageName] { return URL(string: text) }
+        return nil
+    }
+
+    /// Keeps the icon addresses of a catalogue on disk, so the sources of extensions installed
+    /// from it still show their pictures after a restart, before the index is fetched again.
+    private func rememberIcons(from list: [RepositoryExtension]) {
+        var changed = false
+        for entry in list {
+            guard let icon = entry.iconURL?.absoluteString else { continue }
+            if savedIcons[entry.packageName] != icon {
+                savedIcons[entry.packageName] = icon
+                changed = true
+            }
+        }
+        guard changed else { return }
+        let snapshot = savedIcons
+        let url = storeURL.deletingLastPathComponent().appendingPathComponent("extension-icons.json")
+        iconsQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     /// The repository that lists a package and its entry, in repository order.
@@ -313,6 +354,7 @@ final class ExtensionRepositories {
         }
 
         entries[repository.id] = fetched.entries
+        rememberIcons(from: fetched.entries)
         errors[repository.id] = nil
         refreshedAt[repository.id] = Date()
         packageIndex = nil
@@ -395,6 +437,7 @@ final class ExtensionRepositories {
         switch result {
         case .success(let fetched):
             entries[repository.id] = fetched.entries
+            rememberIcons(from: fetched.entries)
             var changed = false
             if let index = repositories.firstIndex(where: { $0.id == repository.id }) {
                 if let name = fetched.name, repositories[index].name != name {
