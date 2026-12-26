@@ -13,6 +13,7 @@ struct ExtensionsView: View {
     @Environment(AppStore.self) private var store
 
     @State private var isImporting = false
+    @State private var isImportingLocal = false
     @State private var errorMessage: String?
     @State private var selected: InstalledExtension?
 
@@ -27,6 +28,14 @@ struct ExtensionsView: View {
             if let type = UTType(filenameExtension: identifier) {
                 types.insert(type, at: 0)
             }
+        }
+        return types
+    }
+
+    private var archiveTypes: [UTType] {
+        var types: [UTType] = [.zip]
+        if let cbz = UTType(filenameExtension: "cbz") {
+            types.insert(cbz, at: 0)
         }
         return types
     }
@@ -136,8 +145,6 @@ struct ExtensionsView: View {
                 }
             } header: {
                 Text("Repositories")
-            } footer: {
-                Text("The Keiyoushi repository is built in, so its catalogue is there on first launch. Add another Mihon or Aniyomi extension repository by the address of its index.")
             }
 
             Section {
@@ -146,8 +153,6 @@ struct ExtensionsView: View {
                 }
             } header: {
                 Text("Suggested repositories")
-            } footer: {
-                Text("Manga extension repositories for Komikku and Mihon forks. Add one to browse and install its extensions.")
             }
 
             Section {
@@ -156,8 +161,6 @@ struct ExtensionsView: View {
                 }
             } header: {
                 Text("Aniyomi repositories")
-            } footer: {
-                Text("Extension repositories for Aniyomi anime extensions. Add one to browse and install its extensions; their sources appear under Anime sources in Browse.")
             }
 
             if ExtensionRuntime.shared.isBundled {
@@ -213,8 +216,6 @@ struct ExtensionsView: View {
                             .accessibilityLabel("Update all extensions")
                         }
                     }
-                } footer: {
-                    Text("Manga extensions run on the app’s own interpreter first, with the Java runtime embedded in the app as their fallback; anime extensions run on that runtime. Getting an extension from a repository downloads it, checks its signature and prepares it for both.")
                 }
             }
 
@@ -242,10 +243,37 @@ struct ExtensionsView: View {
                 }
             } header: {
                 Text("Imported packages")
-            } footer: {
-                Text(ExtensionRuntime.shared.isBundled
-                     ? "The app reads a package’s manifest, icon and declared sources. Its own code runs on the app’s interpreter; extensions installed from a repository also use the embedded Java runtime as a fallback."
-                     : "The app reads a package’s manifest, icon and declared sources. Its own code runs on the interpreter inside the app.")
+            }
+
+            Section {
+                NavigationLink {
+                    SourceBrowserView(sourceID: LocalLibrarySource.sourceID)
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "folder")
+                            .font(.title3)
+                            .foregroundStyle(.tint)
+                            .frame(width: 38, height: 38)
+                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Local files")
+                                .font(.body.weight(.medium))
+                            Text("CBZ archives imported from Files.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+
+                Button("Import local files", systemImage: "folder.badge.plus") {
+                    isImportingLocal = true
+                }
+            } header: {
+                Text("Local files")
             }
 
             if !ExtensionRuntime.shared.isBundled {
@@ -288,6 +316,13 @@ struct ExtensionsView: View {
             allowsMultipleSelection: true
         ) { result in
             handleImport(result)
+        }
+        .fileImporter(
+            isPresented: $isImportingLocal,
+            allowedContentTypes: archiveTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            handleLocalImport(result)
         }
         .sheet(item: $selected) { item in
             ExtensionDetailView(item: item)
@@ -406,6 +441,34 @@ struct ExtensionsView: View {
             errorMessage = UserFacingError.message(
                 for: error,
                 fallback: "Couldn't open that package. Try again."
+            )
+        }
+    }
+
+    private func handleLocalImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard !urls.isEmpty else { return }
+            Task {
+                var failures: [String] = []
+                for url in urls {
+                    do {
+                        _ = try await store.importLocalFile(url: url)
+                    } catch {
+                        failures.append(
+                            "\(url.lastPathComponent): "
+                                + UserFacingError.message(for: error, fallback: "Couldn't import that archive. Check the file and try again.")
+                        )
+                    }
+                }
+                if !failures.isEmpty {
+                    errorMessage = failures.sorted().joined(separator: "\n")
+                }
+            }
+        case .failure(let error):
+            errorMessage = UserFacingError.message(
+                for: error,
+                fallback: "Couldn't open that file. Try again."
             )
         }
     }

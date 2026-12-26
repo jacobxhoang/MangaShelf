@@ -44,7 +44,6 @@ struct BrowseView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var isImportingScript = false
-    @State private var isImportingLocal = false
     @State private var importError: String?
     @State private var languageFilter: ExtensionLanguage.Filter = .preferred
 
@@ -52,14 +51,6 @@ struct BrowseView: View {
         var types: [UTType] = [.plainText, .sourceCode, .text]
         if let javaScript = UTType(filenameExtension: "js") {
             types.insert(javaScript, at: 0)
-        }
-        return types
-    }
-
-    private var archiveTypes: [UTType] {
-        var types: [UTType] = [.zip]
-        if let cbz = UTType(filenameExtension: "cbz") {
-            types.insert(cbz, at: 0)
         }
         return types
     }
@@ -126,53 +117,6 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    NavigationLink {
-                        GlobalSearchView()
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.title3)
-                                .foregroundStyle(.tint)
-                                .frame(width: 36, height: 36)
-                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Search all sources")
-                                    .font(.body.weight(.medium))
-                                Text("One query for every source.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                    }
-                } header: {
-                    Text("Search")
-                }
-
-                if languageFilter != .all {
-                    Section {
-                        HStack(spacing: Space.snug) {
-                            Image(systemName: "globe")
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                            Text("Showing \(languageFilterTitle)")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Button("Show all") {
-                                languageFilter = .all
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .frame(minHeight: 44)
-                            .accessibilityLabel("Show sources in all languages")
-                        }
-                    }
-                }
-
                 if store.scriptedSources.isEmpty && otherSources.isEmpty && allOtherSources.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
@@ -257,8 +201,6 @@ struct BrowseView: View {
                         }
                     } header: {
                         Text(animeSources.isEmpty ? "Sources" : "Manga sources")
-                    } footer: {
-                        Text("Extensions you install run on the app's own runtime.")
                     }
                 }
             }
@@ -270,15 +212,19 @@ struct BrowseView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        GlobalSearchView()
+                    } label: {
+                        Label("Search all sources", systemImage: "magnifyingglass")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     languageMenu
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Import a JS source", systemImage: "doc.badge.plus") {
                             isImportingScript = true
-                        }
-                        Button("Import local files", systemImage: "folder.badge.plus") {
-                            isImportingLocal = true
                         }
                     } label: {
                         Label("Add source", systemImage: "plus")
@@ -330,32 +276,6 @@ struct BrowseView: View {
                 Button("OK", role: .cancel) { importError = nil }
             } message: {
                 Text(importError ?? "")
-            }
-            .fileImporter(
-                isPresented: $isImportingLocal,
-                allowedContentTypes: archiveTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                switch result {
-                case .success(let urls):
-                    Task {
-                        for url in urls {
-                            do {
-                                _ = try await store.importLocalFile(url: url)
-                            } catch {
-                                importError = UserFacingError.message(
-                                    for: error,
-                                    fallback: "Couldn't import that archive. Check the file and try again."
-                                )
-                            }
-                        }
-                    }
-                case .failure(let error):
-                    importError = UserFacingError.message(
-                        for: error,
-                        fallback: "Couldn't open that file. Try again."
-                    )
-                }
             }
             .navigationDestination(for: SourceRoute.self) { route in
                 SourceBrowserView(sourceID: route.id)
@@ -498,13 +418,11 @@ struct SourceBrowserView: View {
     let sourceID: String
 
     @Environment(AppStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mangas: [Manga] = []
     @State private var subSources: [SubSource] = []
     @State private var didLoadSubSources = false
     @State private var query = ""
-    @State private var showsSearch = false
     @State private var isLoading = true
     @State private var errorMessage: String?
 
@@ -545,16 +463,8 @@ struct SourceBrowserView: View {
                 }
             } else if subSources.isEmpty {
                 VStack(spacing: 0) {
-                    if source?.supportsLatest == true || filters.hasEditableFilters {
-                        SourceListingBar(
-                            mode: $mode,
-                            showsListings: source?.supportsLatest == true,
-                            filterActive: didApplyFilters,
-                            onFilter: filters.hasEditableFilters ? {
-                                draftFilters = filters
-                                isShowingFilters = true
-                            } : nil
-                        )
+                    if source?.supportsLatest == true {
+                        SourceListingBar(mode: $mode)
                     }
 
                     mangaGrid
@@ -575,22 +485,26 @@ struct SourceBrowserView: View {
         }
         .navigationTitle(source?.name ?? "Source")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: subSources.isEmpty ? "Search source" : "Search extensions")
         .navigationDestination(for: Manga.self) { manga in
             MangaDetailView(manga: manga)
         }
-        .toolbar(showsSearch ? .hidden : .visible, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if showsSearch {
-                SourceSearchBar(
-                    text: $query,
-                    prompt: subSources.isEmpty ? "Search source" : "Search extensions",
-                    onSubmit: { Task { await load() } },
-                    onClose: closeSearch
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .toolbar {
+            if filters.hasEditableFilters {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        draftFilters = filters
+                        isShowingFilters = true
+                    } label: {
+                        Label(
+                            didApplyFilters ? "Filters, applied" : "Filters",
+                            systemImage: didApplyFilters
+                                ? "line.3.horizontal.decrease.circle.fill"
+                                : "line.3.horizontal.decrease.circle"
+                        )
+                    }
+                }
+            }
             if let source, !source.packageName.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -598,15 +512,6 @@ struct SourceBrowserView: View {
                     } label: {
                         Label("Source settings", systemImage: "slider.horizontal.3")
                     }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-                        showsSearch = true
-                    }
-                } label: {
-                    Label("Search", systemImage: "magnifyingglass")
                 }
             }
         }
@@ -643,14 +548,6 @@ struct SourceBrowserView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
-        }
-    }
-
-    /// Hides the search field and returns the catalogue to its popular list.
-    private func closeSearch() {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-            query = ""
-            showsSearch = false
         }
     }
 

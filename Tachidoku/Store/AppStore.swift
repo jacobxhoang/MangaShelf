@@ -192,7 +192,10 @@ final class AppStore {
             if !removedLocalBooks {
                 removedLocalBooks = true
                 let stale = library
-                    .filter { $0.manga.sourceID == "local" && !localFiles.contains(url: $0.manga.url) }
+                    .filter {
+                        $0.manga.sourceID == LocalLibrarySource.sourceID
+                            && !localFiles.contains(url: $0.manga.url)
+                    }
                     .map(\.manga.id)
                 if !stale.isEmpty {
                     let ids = Set(stale)
@@ -830,7 +833,10 @@ final class AppStore {
             return cachedSummaries
         }
         var items: [SourceSummary] = scriptedSources.map { summary(for: $0) }
-        items.append(contentsOf: cachedRuntimeSources.map { summary(for: $0) })
+        // Local files are listed on the Extensions page instead of among the sources.
+        items.append(contentsOf: cachedRuntimeSources
+            .filter { $0.id != LocalLibrarySource.sourceID }
+            .map { summary(for: $0) })
         cachedSummaries = items
         summaryCacheRepositoriesRevision = repositoriesRevision
         return items
@@ -1892,7 +1898,10 @@ final class AppStore {
         removeBooks(from: "demo")
         let missingLocal = Set(
             library
-                .filter { $0.manga.sourceID == "local" && !localFiles.contains(url: $0.manga.url) }
+                .filter {
+                    $0.manga.sourceID == LocalLibrarySource.sourceID
+                        && !localFiles.contains(url: $0.manga.url)
+                }
                 .map(\.manga.id)
         )
         if !missingLocal.isEmpty {
@@ -2051,7 +2060,7 @@ final class AppStore {
     /// The local-file source is gone: its imports leave the library with what was read of
     /// them, and the folder they were copied into is removed.
     private func removeLocalBooks() {
-        removeBooks(from: "local")
+        removeBooks(from: LocalLibrarySource.sourceID)
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("Local", isDirectory: true))
     }
 

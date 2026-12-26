@@ -569,11 +569,6 @@ struct AboutSettingsView: View {
                 LabeledContent("Version", value: bundleValue("CFBundleShortVersionString"))
                 LabeledContent("Build", value: bundleValue("CFBundleVersion"))
             }
-            Section {
-                Text("Everything runs on this device: extensions installed from a repository run on the Java runtime embedded in the app, and JavaScript sources run in JavaScriptCore.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
         }
         .navigationTitle("About")
         .settingsForm()

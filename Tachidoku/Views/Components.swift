@@ -109,141 +109,25 @@ struct SourceCoverCell: View {
     }
 }
 
-/// One listing pill of a source's switch, as Aidoku draws them: Liquid Glass, tinted with the
-/// accent color and white text when chosen.
-private struct ListingPill: View {
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 8)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .glassEffect(selected ? .regular.tint(Color.accentColor) : .regular)
-        }
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-}
-
-/// The control row above a source's catalogue: the row of Liquid Glass listing pills Aidoku
-/// uses, with the filter pill at the right end when the source offers filters.
+/// The control row above a source's catalogue: the native segmented switch between a source's
+/// popular and latest lists.
 struct SourceListingBar: View {
     @Binding var mode: BrowseMode
     var showsListings = true
-    var filterActive = false
-    var onFilter: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 6) {
-            if showsListings {
+        if showsListings {
+            Picker("List", selection: $mode) {
                 ForEach(BrowseMode.allCases) { option in
-                    ListingPill(title: option.title, selected: mode == option) {
-                        mode = option
-                    }
+                    Text(option.title).tag(option)
                 }
             }
-
-            Spacer(minLength: 0)
-
-            if let onFilter {
-                Button(action: onFilter) {
-                    Image(systemName: filterActive
-                          ? "line.3.horizontal.decrease.circle.fill"
-                          : "line.3.horizontal.decrease.circle")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(filterActive ? Color.white : Color.primary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .glassEffect(filterActive ? .regular.tint(Color.accentColor) : .regular)
-                }
-                .accessibilityLabel(filterActive ? "Filters, applied" : "Filters")
-            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, Space.edge)
+            .padding(.top, Space.snug)
+            .padding(.bottom, 12)
         }
-        .padding(.horizontal, Space.edge)
-        .padding(.top, Space.tight)
-        .padding(.bottom, 16)
-    }
-}
-
-/// The search field a source's catalogue expands into the navigation bar in place of the toolbar
-/// buttons: a glass capsule with a magnifier and a clear button, focused as soon as it appears
-/// so the keyboard comes up.
-struct SourceSearchField: View {
-    @Binding var text: String
-    let prompt: String
-    var onSubmit: () -> Void = {}
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        HStack(spacing: Space.inline) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            TextField(prompt, text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($isFocused)
-                .onSubmit(onSubmit)
-
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, text.isEmpty ? 16 : 4)
-        .frame(minHeight: 44)
-        .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: Capsule())
-        .onAppear {
-            // Opened from the toolbar icon: bring the keyboard up for it.
-            Task { @MainActor in
-                isFocused = true
-            }
-        }
-    }
-}
-
-/// The search bar a source's catalogue shows in place of the navigation bar while searching:
-/// a full-width glass field with an X button to close it, as Aidoku's search does.
-struct SourceSearchBar: View {
-    @Binding var text: String
-    let prompt: String
-    var onSubmit: () -> Void = {}
-    let onClose: () -> Void
-
-    var body: some View {
-        HStack(spacing: Space.tight) {
-            SourceSearchField(text: $text, prompt: prompt, onSubmit: onSubmit)
-
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .accessibilityLabel("Close search")
-        }
-        .padding(.horizontal, Space.edge)
-        .padding(.vertical, Space.tight)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .top))
     }
 }
 

@@ -77,9 +77,7 @@ struct MoreView: View {
                 } header: {
                     Text("Sources")
                 } footer: {
-                    if store.scriptErrors.isEmpty {
-                        Text("Install extensions from a repository, import a Mihon/Tachiyomi or Aniyomi package, or add a JavaScript source from Files. Added sources appear in Browse.")
-                    } else {
+                    if !store.scriptErrors.isEmpty {
                         Text(store.scriptErrors.joined(separator: "\n"))
                     }
                 }

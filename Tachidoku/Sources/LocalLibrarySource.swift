@@ -32,7 +32,11 @@ final class LocalLibrarySource: MangaSource, @unchecked Sendable {
         }
     }
 
-    var id: String { "local" }
+    /// The source's fixed id: the local-files entry lives on the Extensions page, not in the
+    /// source lists, and library titles still look their source up by this id.
+    static let sourceID = "local"
+
+    var id: String { Self.sourceID }
     var name: String { "Local files" }
     var summary: String { "CBZ archives imported from Files." }
     var symbol: String { "folder" }

@@ -16,11 +16,9 @@ struct SubSourceBrowserView: View {
     var supportsLatest = false
 
     @Environment(AppStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mangas: [Manga] = []
     @State private var query = ""
-    @State private var showsSearch = false
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var mode: BrowseMode = .popular
@@ -53,29 +51,7 @@ struct SubSourceBrowserView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(showsSearch ? .hidden : .visible, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if showsSearch {
-                SourceSearchBar(
-                    text: $query,
-                    prompt: "Search \(title)",
-                    onSubmit: { Task { await reload() } },
-                    onClose: closeSearch
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-                        showsSearch = true
-                    }
-                } label: {
-                    Label("Search", systemImage: "magnifyingglass")
-                }
-            }
-        }
+        .searchable(text: $query, prompt: "Search \(title)")
         .task(id: "\(query)|\(mode.rawValue)") {
             // Typing shouldn't ask the server on every keystroke: wait for a pause first.
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -94,14 +70,6 @@ struct SubSourceBrowserView: View {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
-        }
-    }
-
-    /// Hides the search field and returns the catalogue to its popular list.
-    private func closeSearch() {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-            query = ""
-            showsSearch = false
         }
     }
 

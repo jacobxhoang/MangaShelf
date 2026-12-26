@@ -25,12 +25,6 @@ struct BackupView: View {
 
         Form {
             Section {
-                Text("A backup holds your library, reading progress and read marks, and settings.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
                 Button {
                     showsNamePrompt = true
                 } label: {
@@ -83,8 +77,6 @@ struct BackupView: View {
                 }
             } header: {
                 Text("Automatic backups")
-            } footer: {
-                Text("Saved when Tachidoku opens or comes back to the front. The last 5 are kept.")
             }
 
             Section {

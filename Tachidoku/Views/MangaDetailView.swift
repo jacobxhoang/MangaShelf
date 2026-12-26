@@ -459,12 +459,14 @@ struct MangaDetailView: View {
             Text(primaryTitle)
                 .font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderedProminent)
-        .controlSize(.large)
+        .controlSize(.regular)
+        .buttonBorderShape(.roundedRectangle(radius: 10))
         .disabled(hasSeasons ? seasons.isEmpty : chapters.isEmpty)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
         .padding(.horizontal, Space.edge)
         .padding(.bottom, Space.section)
     }
