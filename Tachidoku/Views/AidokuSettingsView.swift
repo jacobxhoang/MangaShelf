@@ -295,7 +295,7 @@ struct DictionarySettingsView: View {
                     }
                 }
             } footer: {
-                Text("Look up text on a page with the text-viewfinder button in the reader.")
+                Text("Press and hold text on a page to select, copy or look it up.")
             }
         }
         .navigationTitle("Dictionaries")

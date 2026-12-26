@@ -8,93 +8,69 @@
 
 import SwiftUI
 
-/// The row of shelves above the library grid, with the way to manage them.
+/// The shelf picker above the library grid, opened from the current shelf's name the way
+/// Aidoku puts its category menu at the top of the library.
 struct CategoryBar: View {
     @Binding var selection: String?
     var onManage: () -> Void
 
     @Environment(AppStore.self) private var store
 
-    var body: some View {
-        // Counted once for the whole bar: one pass over the library, not one per category.
-        let counts = categoryCounts
-
-        ScrollView(.horizontal) {
-            HStack(spacing: Space.tight) {
-                chip(title: "All", count: store.library.count, isSelected: selection == nil) {
-                    selection = nil
-                }
-
-                ForEach(store.categories) { category in
-                    chip(
-                        title: category.name,
-                        count: counts[category.id] ?? 0,
-                        isSelected: selection == category.id
-                    ) {
-                        selection = category.id
-                    }
-                }
-
-                Button {
-                    onManage()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.secondary.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.secondary)
-                        // The capsule stays small; the whole 44-point height takes the tap.
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressedButtonStyle())
-                .accessibilityLabel("Manage categories")
-            }
-            .padding(.horizontal, Space.edge)
-        }
-        .scrollIndicators(.hidden)
-        .padding(.top, Space.tight)
+    private var currentTitle: String {
+        guard let selection,
+              let category = store.categories.first(where: { $0.id == selection })
+        else { return "All" }
+        return category.name
     }
 
-    private func chip(title: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title)
-                Text("\(count)")
-                    .monospacedDigit()
-                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
-            }
-            .font(.subheadline.weight(.bold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background {
-                if isSelected {
-                    Capsule().fill(Color.accentColor)
+    var body: some View {
+        Menu {
+            Button {
+                selection = nil
+            } label: {
+                if selection == nil {
+                    Label("All", systemImage: "checkmark")
                 } else {
-                    Capsule().fill(Color.secondary.opacity(0.12))
+                    Text("All")
                 }
             }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            // The capsule stays small; the whole 44-point height takes the tap.
+
+            if !store.categories.isEmpty {
+                Section("Categories") {
+                    ForEach(store.categories) { category in
+                        Button {
+                            selection = category.id
+                        } label: {
+                            if selection == category.id {
+                                Label(category.name, systemImage: "checkmark")
+                            } else {
+                                Text(category.name)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button("Manage Categories", systemImage: "slider.horizontal.3") {
+                onManage()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(currentTitle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(.primary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressedButtonStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), \(count) titles")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    /// How many titles are on each shelf, counted once for the whole bar.
-    private var categoryCounts: [String: Int] {
-        var counts: [String: Int] = [:]
-        for entry in store.library {
-            for id in entry.categoryIDs {
-                counts[id, default: 0] += 1
-            }
-        }
-        return counts
+        .accessibilityLabel("Category")
+        .accessibilityValue(currentTitle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.edge)
     }
 }
 

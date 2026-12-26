@@ -63,8 +63,6 @@ struct ReaderView: View {
     /// In webtoon mode, pages advance on their own while this is on.
     @State var autoScroll = false
     @State var autoScrollTask: Task<Void, Never>?
-    /// The page being looked up in the imported dictionaries.
-    @State var lookupPage: PageRef?
 
     /// The title's chapters, for the way on from the last page. Empty when it could not be read.
     @State var chapters: [Chapter] = []
@@ -177,31 +175,8 @@ struct ReaderView: View {
             }
 
             if showChrome && !isLoading {
+                topShadow
                 chrome
-            }
-
-            if showChrome && !isLoading && !pages.isEmpty && store.settings.aidoku.dictionaryEnabled {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button {
-                            openLookup()
-                        } label: {
-                            Image(systemName: "text.viewfinder")
-                                .font(.title3.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .accessibilityLabel("Look up text on this page")
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 92)
-                    }
-                }
-                .transition(.opacity)
             }
 
             if incognito && !(showChrome && !isLoading) {
@@ -321,9 +296,11 @@ struct ReaderView: View {
                 open(next, finished: false)
             }
         }
-        .sheet(item: $lookupPage) { page in
-            PageLookupSheet(page: page, manga: manga, chapter: chapter, dictionary: store.dictionary)
-        }
+    }
+
+    /// Live Text on the pages: press and hold to select text right on the page.
+    var liveTextEnabled: Bool {
+        store.settings.aidoku.liveText && store.settings.aidoku.dictionaryEnabled
     }
 
     // MARK: - Content
@@ -346,7 +323,8 @@ struct ReaderView: View {
                                 manga: manga,
                                 chapter: section.chapter,
                                 page: page,
-                                ink: ink
+                                ink: ink,
+                                liveTextEnabled: liveTextEnabled
                             ) {
                                 toggleChrome()
                             }
@@ -385,6 +363,7 @@ struct ReaderView: View {
                                 reversed: false,
                                 background: readerBackground,
                                 ink: ink,
+                                liveTextEnabled: liveTextEnabled,
                                 onTap: { fraction in handleTap(fraction) },
                                 onZoom: { zoomed in isZoomed = zoomed },
                                 onAspect: { id, ratio in
@@ -439,6 +418,7 @@ struct ReaderView: View {
                                 reversed: mode == .pagedRTL,
                                 background: readerBackground,
                                 ink: ink,
+                                liveTextEnabled: liveTextEnabled,
                                 onTap: { fraction in handleTap(fraction) },
                                 onZoom: { zoomed in isZoomed = zoomed },
                                 onAspect: { id, ratio in
@@ -530,6 +510,26 @@ struct ReaderView: View {
     }
 
     // MARK: - Chrome
+
+    /// A dark shadow fading down from the top edge of the page, behind the controls and the
+    /// status bar, so both stay readable over a light page.
+    private var topShadow: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black.opacity(0.65), location: 0),
+                .init(color: .black.opacity(0.28), location: 0.45),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: 150)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .transition(.opacity)
+    }
 
     /// The reader's controls float in Liquid Glass over the page: a pill with the title
     /// between the close, chapter list and options buttons at the top, and the page slider
@@ -776,13 +776,6 @@ struct ReaderView: View {
                 }
             }
         )
-    }
-
-    /// Looks up the text on the page on screen in the imported dictionaries.
-    func openLookup() {
-        let list = mode.isWebtoonLike ? webtoonSections.flatMap(\.pages) : pages
-        guard !list.isEmpty else { return }
-        lookupPage = list.first { $0.id == currentPageID } ?? list.first
     }
 
     /// Advances the webtoon a page at a time without touching the screen.

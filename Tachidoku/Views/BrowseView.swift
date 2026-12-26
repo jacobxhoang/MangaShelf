@@ -183,8 +183,6 @@ struct BrowseView: View {
                         }
                     } header: {
                         Text("Anime sources")
-                    } footer: {
-                        Text("Aniyomi extensions run on the app’s runtime; their episodes play in the app.")
                     }
                 }
 

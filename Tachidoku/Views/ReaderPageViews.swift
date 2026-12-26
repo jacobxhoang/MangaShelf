@@ -20,6 +20,7 @@ struct PagedSpreadView: View {
     let background: Color
     /// What sits on the page: the spinner has to contrast with the background.
     let ink: Color
+    let liveTextEnabled: Bool
     let onTap: (CGFloat) -> Void
     let onZoom: (Bool) -> Void
     let onAspect: (String, CGFloat) -> Void
@@ -45,6 +46,7 @@ struct PagedSpreadView: View {
         reversed: Bool,
         background: Color,
         ink: Color,
+        liveTextEnabled: Bool,
         onTap: @escaping (CGFloat) -> Void,
         onZoom: @escaping (Bool) -> Void,
         onAspect: @escaping (String, CGFloat) -> Void,
@@ -59,6 +61,7 @@ struct PagedSpreadView: View {
         self.reversed = reversed
         self.background = background
         self.ink = ink
+        self.liveTextEnabled = liveTextEnabled
         self.onTap = onTap
         self.onZoom = onZoom
         self.onAspect = onAspect
@@ -185,9 +188,7 @@ struct PagedSpreadView: View {
     }
 
     private func pageImage(_ image: UIImage) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
+        LiveTextPageImage(image: image, liveTextEnabled: liveTextEnabled)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -251,15 +252,24 @@ struct WebtoonPageView: View {
     let chapter: Chapter
     let page: PageRef
     let ink: Color
+    let liveTextEnabled: Bool
     let onTap: () -> Void
 
     @State private var image: UIImage?
 
-    init(manga: Manga, chapter: Chapter, page: PageRef, ink: Color, onTap: @escaping () -> Void) {
+    init(
+        manga: Manga,
+        chapter: Chapter,
+        page: PageRef,
+        ink: Color,
+        liveTextEnabled: Bool,
+        onTap: @escaping () -> Void
+    ) {
         self.manga = manga
         self.chapter = chapter
         self.page = page
         self.ink = ink
+        self.liveTextEnabled = liveTextEnabled
         self.onTap = onTap
         // A page prefetched is drawn on the first frame, with no placeholder before it.
         _image = State(initialValue: ImageStore.shared.cachedPageImage(for: page, manga: manga, chapter: chapter))
@@ -268,9 +278,8 @@ struct WebtoonPageView: View {
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                LiveTextPageImage(image: image, liveTextEnabled: liveTextEnabled)
+                    .aspectRatio(image.size.width / max(image.size.height, 1), contentMode: .fit)
                     .frame(maxWidth: .infinity)
             } else {
                 Rectangle()

@@ -16,6 +16,7 @@ struct LibraryView: View {
     let initialSection: LibrarySection
     @State private var reading: ReadingRequest?
     @State private var selectedCategory: String?
+    @State private var kind: LibraryKind = .manga
     @State private var showsCategories = false
     @State private var showsBrowse = false
     @State private var removalRequest: RemovalRequest?
@@ -81,9 +82,34 @@ struct LibraryView: View {
         }
     }
 
+    /// Whether a title belongs to an anime source rather than a manga one.
+    private func kind(of manga: Manga) -> LibraryKind {
+        store.source(id: manga.sourceID)?.kind == .anime ? .anime : .manga
+    }
+
+    private var hasMangaTitles: Bool {
+        store.library.contains { kind(of: $0.manga) == .manga }
+    }
+
+    private var hasAnimeTitles: Bool {
+        store.library.contains { kind(of: $0.manga) == .anime }
+    }
+
+    /// The Manga / Anime switch shows only when the library holds both kinds; a library of
+    /// one kind shows that kind without asking.
+    private var showsKindPicker: Bool {
+        hasMangaTitles && hasAnimeTitles
+    }
+
+    private var activeKind: LibraryKind {
+        if showsKindPicker { return kind }
+        return hasAnimeTitles && !hasMangaTitles ? .anime : .manga
+    }
+
     private var entries: [LibraryEntry] {
         // Before the first sort has run (the first frame), the library is shown as it stands.
         let base = sorted.isEmpty ? store.library : sorted
+        let wantedKind = activeKind
 
         // One pass over the downloads, not one per title, when the offline filter is on.
         let offline = store.settings.libraryFilter == .offline
@@ -91,6 +117,7 @@ struct LibraryView: View {
             : []
 
         let filtered = base.filter { entry in
+            if kind(of: entry.manga) != wantedKind { return false }
             if let selectedCategory, !entry.categoryIDs.contains(selectedCategory) { return false }
 
             switch store.settings.libraryFilter {
@@ -155,6 +182,21 @@ struct LibraryView: View {
                 }
 
                 if section == .shelf {
+                    if showsKindPicker {
+                        Picker("Type", selection: $kind) {
+                            ForEach(LibraryKind.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal, Space.edge)
+                        .padding(.top, showsSectionPicker ? Space.tight : Space.snug)
+                        .onChange(of: kind) { _, _ in
+                            if isSelecting { selection = [] }
+                        }
+                    }
+
                     if !store.library.isEmpty || !store.categories.isEmpty {
                         CategoryBar(selection: $selectedCategory) {
                             showsCategories = true
@@ -406,12 +448,14 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.plain)
+            .refreshable { await store.checkForUpdates() }
         } else {
             MangaGrid(columns: gridColumns) {
                 ForEach(entries) { entry in
                     libraryGridCell(entry)
                 }
             }
+            .refreshable { await store.checkForUpdates() }
         }
     }
 
@@ -446,7 +490,11 @@ struct LibraryView: View {
             Button {
                 toggleSelection(entry.manga.id)
             } label: {
-                LibraryCell(entry: entry, isSelected: selection.contains(entry.manga.id))
+                LibraryCell(
+                    entry: entry,
+                    isSelected: selection.contains(entry.manga.id),
+                    isSelecting: true
+                )
             }
             .buttonStyle(PressedButtonStyle())
         } else if store.settings.aidoku.opensReaderView,
@@ -454,7 +502,7 @@ struct LibraryView: View {
             Button {
                 reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
             } label: {
-                LibraryCell(entry: entry, isSelected: false)
+                LibraryCell(entry: entry)
             }
             .buttonStyle(PressedButtonStyle())
             .contextMenu {
@@ -462,7 +510,7 @@ struct LibraryView: View {
             }
         } else {
             NavigationLink(value: entry.manga) {
-                LibraryCell(entry: entry, isSelected: false)
+                LibraryCell(entry: entry)
             }
             .buttonStyle(PressedButtonStyle())
             .contextMenu {
@@ -477,7 +525,11 @@ struct LibraryView: View {
             Button {
                 toggleSelection(entry.manga.id)
             } label: {
-                LibraryListCell(entry: entry, isSelected: selection.contains(entry.manga.id))
+                LibraryListCell(
+                    entry: entry,
+                    isSelected: selection.contains(entry.manga.id),
+                    isSelecting: true
+                )
             }
             .buttonStyle(PressedButtonStyle())
         } else if store.settings.aidoku.opensReaderView,
@@ -485,7 +537,7 @@ struct LibraryView: View {
             Button {
                 reading = ReadingRequest(manga: entry.manga, chapter: last.chapter)
             } label: {
-                LibraryListCell(entry: entry, isSelected: false)
+                LibraryListCell(entry: entry)
             }
             .buttonStyle(PressedButtonStyle())
             .contextMenu {
@@ -493,7 +545,7 @@ struct LibraryView: View {
             }
         } else {
             NavigationLink(value: entry.manga) {
-                LibraryListCell(entry: entry, isSelected: false)
+                LibraryListCell(entry: entry)
             }
             .buttonStyle(PressedButtonStyle())
             .contextMenu {
@@ -707,6 +759,21 @@ enum LibrarySection {
     case updates
 }
 
+/// The two kinds of title a library can hold, for the Manga / Anime switch.
+private enum LibraryKind: String, CaseIterable, Identifiable {
+    case manga
+    case anime
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .manga: return "Manga"
+        case .anime: return "Anime"
+        }
+    }
+}
+
 /// The Updates screen when Updates is a tab of its own.
 struct UpdatesView: View {
     var body: some View {
@@ -759,110 +826,150 @@ private struct ReadingRequest: Identifiable {
 private struct LibraryCell: View {
     let entry: LibraryEntry
     var isSelected: Bool = false
-
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        MangaGridCell(
-            manga: entry.manga,
-            source: store.source(id: entry.manga.sourceID),
-            subtitle: subtitle,
-            progress: readingFraction
-        )
-        .overlay(alignment: .topLeading) {
-            if entry.pinned == true {
-                Image(systemName: "pin.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(5)
-                    .background(.black.opacity(0.55), in: Circle())
-                    .padding(6)
-                    .accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.accentColor)
-                    .padding(6)
-                    .accessibilityLabel("Selected")
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel([entry.pinned == true ? "Pinned" : nil, entry.manga.title, subtitle].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    private var readingFraction: Double? {
-        guard let progress = store.readingProgress(for: entry.manga), progress.totalPages > 0 else {
-            return nil
-        }
-        return Double(progress.pageIndex + 1) / Double(progress.totalPages)
-    }
-
-    private var subtitle: String? {
-        let newChapters = store.settings.aidoku.unreadChapterBadges
-            ? store.newChapters(for: entry.manga).count
-            : 0
-        if let progress = store.readingProgress(for: entry.manga), progress.totalPages > 0 {
-            let page = "Page \(progress.pageIndex + 1) of \(progress.totalPages)"
-            return newChapters > 0 ? "\(newChapters) new · \(page)" : page
-        }
-        if newChapters > 0 {
-            return newChapters == 1 ? "1 new chapter" : "\(newChapters) new chapters"
-        }
-        return entry.manga.statusSubtitle
-    }
-}
-
-/// A title in the library's compact list: its cover, name, how many chapters it has and
-/// how many of them are still unread.
-private struct LibraryListCell: View {
-    let entry: LibraryEntry
-    var isSelected: Bool = false
+    var isSelecting: Bool = false
 
     @Environment(AppStore.self) private var store
     @State private var cachedChapters: [Chapter] = []
 
     var body: some View {
-        HStack(spacing: Space.snug) {
-            MangaCover(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
-                .frame(width: 40)
+        SourceCoverCell(manga: entry.manga, source: store.source(id: entry.manga.sourceID))
+            .overlay {
+                if isSelecting {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.black.opacity(isSelected ? 0 : 0.5))
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if !isSelecting {
+                    LibraryBadges(unread: unreadBadge, downloaded: downloadedBadge)
+                        .padding(5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if entry.pinned == true, !isSelecting {
+                    Image(systemName: "bookmark.fill")
+                        .font(.title3)
+                        .foregroundStyle(.tint)
+                        .padding(.top, 4)
+                        .padding(.trailing, 8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(
+                            isSelected ? Color.white : Color.white.opacity(0.85),
+                            isSelected ? Color.accentColor : Color.black.opacity(0.3)
+                        )
+                        .padding(8)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: "\(entry.manga.id)|\(entry.chapterCount ?? -1)|\(entry.unreadCount ?? -1)") {
+                if let cached = await store.chaptersCache.entry(for: entry.manga.id), !cached.chapters.isEmpty {
+                    cachedChapters = cached.chapters
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityText)
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.manga.title)
-                    .font(.subheadline.weight(.medium))
+    private var unread: Int? {
+        if !cachedChapters.isEmpty {
+            return cachedChapters.reduce(0) { $0 + (store.isRead($1) ? 0 : 1) }
+        }
+        return entry.unreadCount
+    }
+
+    private var unreadBadge: Int {
+        store.settings.aidoku.unreadChapterBadges ? max(unread ?? 0, 0) : 0
+    }
+
+    private var downloadedBadge: Int {
+        store.settings.aidoku.downloadedChapterBadges
+            ? store.downloads.entries(for: entry.manga.id).count
+            : 0
+    }
+
+    private var accessibilityText: String {
+        var parts = [entry.manga.title]
+        if entry.pinned == true { parts.append("Pinned") }
+        let unread = unreadBadge
+        if unread == 1 { parts.append("1 unread chapter") } else if unread > 1 { parts.append("\(unread) unread chapters") }
+        let downloaded = downloadedBadge
+        if downloaded == 1 { parts.append("1 downloaded chapter") } else if downloaded > 1 { parts.append("\(downloaded) downloaded chapters") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// A title in the library's list: its cover, title, author and tags, with the unread and
+/// downloaded counts at the right, laid out the way Aidoku lists its library.
+private struct LibraryListCell: View {
+    let entry: LibraryEntry
+    var isSelected: Bool = false
+    var isSelecting: Bool = false
+
+    @Environment(AppStore.self) private var store
+    @State private var cachedChapters: [Chapter] = []
+
+    var body: some View {
+        let manga = entry.manga
+        return HStack(spacing: Space.snug) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(
+                        isSelected ? Color.white : Color.secondary,
+                        isSelected ? Color.accentColor : Color.clear
+                    )
+                    .accessibilityHidden(true)
+            }
+
+            MangaCover(manga: manga, source: store.source(id: manga.sourceID), cornerRadius: 5)
+                .frame(width: 66)
+                .opacity(isSelecting && !isSelected ? 0.5 : 1)
+                .overlay(alignment: .topTrailing) {
+                    if entry.pinned == true, !isSelecting {
+                        Image(systemName: "bookmark.fill")
+                            .font(.title3)
+                            .foregroundStyle(.tint)
+                            .padding(.top, 2)
+                            .padding(.trailing, 6)
+                            .accessibilityHidden(true)
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(manga.title)
+                    .font(.body)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                Text(countsLine)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+                if !manga.author.isEmpty {
+                    Text(manga.author)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if !manga.genres.isEmpty {
+                    tagRow(manga.genres)
+                }
             }
 
             Spacer(minLength: Space.tight)
 
-            if entry.pinned == true {
-                Image(systemName: "pin.fill")
-                    .font(.caption)
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
-            }
-
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.accentColor)
-                    .accessibilityLabel("Selected")
+            if !isSelecting {
+                LibraryBadges(unread: unreadBadge, downloaded: downloadedBadge)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .task(id: "\(entry.manga.id)|\(entry.chapterCount ?? -1)|\(entry.unreadCount ?? -1)") {
             if let cached = await store.chaptersCache.entry(for: entry.manga.id), !cached.chapters.isEmpty {
@@ -870,35 +977,86 @@ private struct LibraryListCell: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([entry.pinned == true ? "Pinned" : nil, entry.manga.title, countsLine].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    private var chapterCount: Int? {
-        if let stored = entry.chapterCount { return stored }
-        return cachedChapters.isEmpty ? nil : cachedChapters.count
+    private func tagRow(_ tags: [String]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+                ForEach(Array(tags.prefix(12).enumerated()), id: \.offset) { _, tag in
+                    Text(tag)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Color(uiColor: .tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
     }
 
-    private var unreadCount: Int? {
+    private var unread: Int? {
         if !cachedChapters.isEmpty {
             return cachedChapters.reduce(0) { $0 + (store.isRead($1) ? 0 : 1) }
         }
         return entry.unreadCount
     }
 
-    private var countsLine: String {
-        let unreadText: String? = store.settings.aidoku.unreadChapterBadges
-            ? unreadCount.map { unread in
-                if unread == 0 { return "All read" }
-                return unread == 1 ? "1 unread" : "\(unread) unread"
-            }
-            : nil
+    private var unreadBadge: Int {
+        store.settings.aidoku.unreadChapterBadges ? max(unread ?? 0, 0) : 0
+    }
 
-        if let count = chapterCount {
-            let chapters = count == 1 ? "1 chapter" : "\(count) chapters"
-            if let unreadText { return "\(chapters) · \(unreadText)" }
-            return chapters
+    private var downloadedBadge: Int {
+        store.settings.aidoku.downloadedChapterBadges
+            ? store.downloads.entries(for: entry.manga.id).count
+            : 0
+    }
+
+    private var accessibilityText: String {
+        var parts = [entry.manga.title]
+        if !entry.manga.author.isEmpty { parts.append(entry.manga.author) }
+        if entry.pinned == true { parts.append("Pinned") }
+        let unread = unreadBadge
+        if unread == 1 { parts.append("1 unread chapter") } else if unread > 1 { parts.append("\(unread) unread chapters") }
+        let downloaded = downloadedBadge
+        if downloaded == 1 { parts.append("1 downloaded chapter") } else if downloaded > 1 { parts.append("\(downloaded) downloaded chapters") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The unread and downloaded counts a library cover or row shows, as the small joined chips
+/// Aidoku draws on its library cells.
+private struct LibraryBadges: View {
+    let unread: Int
+    let downloaded: Int
+
+    var body: some View {
+        if unread > 0 || downloaded > 0 {
+            HStack(spacing: 0) {
+                if unread > 0 {
+                    chip(unread, color: .accentColor)
+                }
+                if downloaded > 0 {
+                    chip(downloaded, color: .indigo)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityHidden(true)
         }
-        return unreadText ?? "Chapters not loaded"
+    }
+
+    private func chip(_ value: Int, color: Color) -> some View {
+        Text("\(value)")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(height: 20)
+            .background(color)
     }
 }

@@ -1426,6 +1426,12 @@ final class AppStore {
         save()
     }
 
+    /// Removes every chapter of a title from the history, as Aidoku's remove-all does.
+    func removeMangaFromHistory(_ manga: Manga) {
+        history.removeAll { $0.manga.id == manga.id }
+        save()
+    }
+
     func clearHistory() {
         guard !history.isEmpty else { return }
         history.removeAll()
