@@ -168,20 +168,21 @@ nonisolated struct YomuList<Item: Decodable>: Decodable {
 /// web view for a challenge.
 nonisolated func yomuSourceCall<Result: Decodable>(
     _ method: String,
-    _ params: [String: String]
+    _ params: [String: String],
+    priority: Bool = false
 ) async throws -> Result {
     do {
-        return try await ExtensionRuntime.shared.call(method, params)
+        return try await ExtensionRuntime.shared.call(method, params, priority: priority)
     } catch let ExtensionRuntime.RuntimeError.host(message, type)
         where ExtensionFailure(message: message, type: type).isTransient {
         let busy = ExtensionFailure(message: message, type: type) == .http(429)
         try await Task.sleep(for: .seconds(busy ? 3 : 1.5))
-        return try await ExtensionRuntime.shared.call(method, params)
+        return try await ExtensionRuntime.shared.call(method, params, priority: priority)
     } catch let ExtensionRuntime.RuntimeError.cloudflare(url, message) {
         var passed = await CloudflareSolver.shared.solve(url)
         if !passed { passed = await CloudflarePrompt.shared.ask(url) }
         guard passed else { throw ExtensionRuntime.RuntimeError.cloudflare(url: url, message: message) }
-        return try await ExtensionRuntime.shared.call(method, params)
+        return try await ExtensionRuntime.shared.call(method, params, priority: priority)
     }
 }
 
@@ -307,7 +308,7 @@ final class YomuRuntimeSource: MangaSource {
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
         // Anime sources that list seasons need their fetch type to keep it through the details call.
         if isAnime { params["seasons"] = manga.hasSeasons == true ? "true" : "false" }
-        let entry: YomuEntry = try await sourceCall("details", params)
+        let entry: YomuEntry = try await sourceCall("details", params, priority: true)
         guard var fresh = self.manga(from: entry) else { return manga }
         // A season entry holds episodes, even if its source marks every anime as having seasons.
         if manga.seasonNumber != nil { fresh.hasSeasons = nil }
@@ -330,7 +331,7 @@ final class YomuRuntimeSource: MangaSource {
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
         if isAnime { params["seasons"] = wantsSeasons ? "true" : "false" }
 
-        let update: YomuTitleUpdate = try await sourceCall("titleUpdate", params)
+        let update: YomuTitleUpdate = try await sourceCall("titleUpdate", params, priority: true)
         var result = TitleUpdateResult()
         if let entry = update.details, let fresh = self.manga(from: entry) {
             var merged = manga.merging(fresh)
@@ -385,7 +386,7 @@ final class YomuRuntimeSource: MangaSource {
     func seasons(for manga: Manga) async throws -> [Manga] {
         var params = ["url": manga.url, "title": manga.title]
         if let memo = manga.memo, !memo.isEmpty { params["memo"] = memo }
-        let list: YomuList<YomuEntry> = try await sourceCall("seasons", params)
+        let list: YomuList<YomuEntry> = try await sourceCall("seasons", params, priority: true)
         return seasonEntries(from: list.items, of: manga)
     }
 
@@ -412,7 +413,7 @@ final class YomuRuntimeSource: MangaSource {
         if let preview = episode.previewURL?.absoluteString, !preview.isEmpty { params["previewUrl"] = preview }
         if let memo = episode.memo, !memo.isEmpty { params["memo"] = memo }
 
-        let list: YomuList<VideoHoster> = try await sourceCall("videos", params)
+        let list: YomuList<VideoHoster> = try await sourceCall("videos", params, priority: true)
         return list.items
     }
 
@@ -445,7 +446,7 @@ final class YomuRuntimeSource: MangaSource {
         if let scanlator = chapter.scanlator, !scanlator.isEmpty { params["scanlator"] = scanlator }
         if let memo = chapter.memo, !memo.isEmpty { params["memo"] = memo }
 
-        let list: YomuList<YomuPage> = try await sourceCall("pages", params)
+        let list: YomuList<YomuPage> = try await sourceCall("pages", params, priority: true)
         return list.items.map { page in
             PageRef(
                 id: "\(chapter.id)|\(page.index)",
@@ -477,11 +478,15 @@ final class YomuRuntimeSource: MangaSource {
         return URL(string: trimmedBase + path)
     }
 
-    private func sourceCall<Result: Decodable>(_ method: String, _ params: [String: String] = [:]) async throws -> Result {
+    private func sourceCall<Result: Decodable>(
+        _ method: String,
+        _ params: [String: String] = [:],
+        priority: Bool = false
+    ) async throws -> Result {
         var body = params
         body["source"] = info.id
         body["package"] = info.packageName
-        return try await yomuSourceCall(method, body)
+        return try await yomuSourceCall(method, body, priority: priority)
     }
 
     private func mangas(from page: YomuEntriesPage) -> [Manga] {

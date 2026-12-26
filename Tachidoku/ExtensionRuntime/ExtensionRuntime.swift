@@ -48,14 +48,17 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
     /// library updates go to the host side by side: most of each call is the site's answer,
     /// with the JVM and the extension's client waiting on it.
     nonisolated static let workerCount = 8
+    /// Threads of their own for the calls a person is waiting on (a title opening, a chapter's
+    /// pages), so cover downloads and background updates never queue them.
+    private static let priorityWorkerCount = 2
     private static let workerStackSize = 64 << 20
     private static let maxHeapMB: Int32 = 768
 
     private let lock = NSLock()
     private var jobs: [@Sendable () -> Void] = []
     private let jobAvailable = DispatchSemaphore(value: 0)
-    /// Quick calls of their own thread: opening the runtime screen never waits behind the
-    /// extension loading that may keep every worker busy.
+    /// Quick calls of their own threads: opening a title or a chapter never waits behind the
+    /// extension loading or cover downloads that may keep every worker busy.
     private var priorityJobs: [@Sendable () -> Void] = []
     private let priorityAvailable = DispatchSemaphore(value: 0)
     private var events: [@Sendable () -> Void] = []
@@ -70,11 +73,13 @@ nonisolated final class ExtensionRuntime: @unchecked Sendable {
             thread.qualityOfService = .userInitiated
             thread.start()
         }
-        let priorityThread = Thread { [unowned self] in self.priorityLoop() }
-        priorityThread.name = "ExtensionRuntime-priority"
-        priorityThread.stackSize = Self.workerStackSize
-        priorityThread.qualityOfService = .userInitiated
-        priorityThread.start()
+        for index in 0..<Self.priorityWorkerCount {
+            let priorityThread = Thread { [unowned self] in self.priorityLoop() }
+            priorityThread.name = "ExtensionRuntime-priority-\(index)"
+            priorityThread.stackSize = Self.workerStackSize
+            priorityThread.qualityOfService = .userInitiated
+            priorityThread.start()
+        }
         // Web view events have a thread of their own: every worker may be waiting for one.
         let eventThread = Thread { [unowned self] in self.eventLoop() }
         eventThread.name = "ExtensionRuntime-events"

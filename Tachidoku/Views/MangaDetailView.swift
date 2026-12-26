@@ -84,12 +84,22 @@ struct MangaDetailView: View {
         chapters.reduce(0) { $0 + (store.isRead($1) ? 1 : 0) }
     }
 
+    /// The chapter with the lowest number, read from the sorted list instead of scanning the
+    /// whole chapter list again on every redraw.
+    private var earliestChapter: Chapter? {
+        guard !chapters.isEmpty else { return nil }
+        let list = sortedChapters.isEmpty
+            ? ChapterOrdering.sorted(chapters, newestFirst: store.settings.chapterOrder == .newest)
+            : sortedChapters
+        return store.settings.chapterOrder == .newest ? list.last : list.first
+    }
+
     private var resumeChapter: Chapter? {
         if let saved = store.readingProgress(for: shown),
            let matching = chapters.first(where: { $0.url == saved.chapterURL }) {
             return matching
         }
-        return chapters.min { $0.number < $1.number }
+        return earliestChapter
     }
 
     var body: some View {
@@ -524,7 +534,7 @@ struct MangaDetailView: View {
                 ? "Continue Watching Ep. \(chapter.numberText)"
                 : "Continue Reading Ch. \(chapter.numberText)"
         }
-        if let first = chapters.min(by: { $0.number < $1.number }) {
+        if let first = earliestChapter {
             return isAnime
                 ? "Start Watching Ep. \(first.numberText)"
                 : "Start Reading Ch. \(first.numberText)"
@@ -556,7 +566,9 @@ struct MangaDetailView: View {
     }
 
     private var chapterSettings: some View {
-        Menu {
+        let unread = unreadChapters
+        let allRead = chapters.allSatisfy(store.isRead)
+        return Menu {
             Picker("Order", selection: chapterOrder) {
                 ForEach(ChapterOrder.allCases) { order in
                     Label(order.title, systemImage: order.symbol).tag(order)
@@ -573,21 +585,21 @@ struct MangaDetailView: View {
 
             Divider()
 
-            if !isAnime, !unreadChapters.isEmpty {
+            if !isAnime, !unread.isEmpty {
                 Button(
-                    unreadChapters.count == 1
+                    unread.count == 1
                         ? "Download unread chapter"
-                        : "Download \(unreadChapters.count) unread chapters",
+                        : "Download \(unread.count) unread chapters",
                     systemImage: "arrow.down.circle"
                 ) {
-                    store.downloads.enqueue(chapters: unreadChapters, manga: shown)
+                    store.downloads.enqueue(chapters: unread, manga: shown)
                 }
             }
 
             Button(isAnime ? "Mark all watched" : "Mark all read", systemImage: "checkmark.circle") {
                 store.markAllRead(chapters, manga: shown)
             }
-            .disabled(chapters.allSatisfy(store.isRead))
+            .disabled(allRead)
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.title3)

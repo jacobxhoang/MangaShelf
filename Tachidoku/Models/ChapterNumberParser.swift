@@ -65,18 +65,23 @@ enum ChapterNumberParser {
     /// The text with its escapes turned into plain characters, lowercased.
     private static func cleaned(_ text: String) -> String {
         var cleaned = text
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-        cleaned = cleaned.replacingOccurrences(
-            of: #"&#(x?[0-9a-f]+);"#,
-            with: " ",
-            options: [.regularExpression, .caseInsensitive]
-        )
+        if cleaned.contains("&") {
+            cleaned = cleaned
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&apos;", with: "'")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+            if cleaned.contains("&#") {
+                cleaned = cleaned.replacingOccurrences(
+                    of: #"&#(x?[0-9a-f]+);"#,
+                    with: " ",
+                    options: [.regularExpression, .caseInsensitive]
+                )
+            }
+        }
         return cleaned.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

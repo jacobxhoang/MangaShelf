@@ -47,7 +47,10 @@ Each page is one image, and for extension sources one call through the host:
 - **Eight at a time** (`ExtensionRuntime.workerCount`): the host runs eight calls at once, and
   the app matches it — prefetch (`ImageStore.prefetch`), the width scan, chapter downloads
   (`DownloadStore.parallelDownloads`) and global search/update checks all run eight in parallel.
-  A spread loads its two pages together, and two chapters download side by side.
+  A spread loads its two pages together, and two chapters download side by side. Two threads of
+  their own (`ExtensionRuntime.priorityWorkerCount`) take the calls a person is waiting on —
+  opening a title, its details, a chapter's pages — so cover downloads and background updates
+  never queue ahead of them.
 - **Decoded to size, straight from the file** (`ImageStore.prepared`): ImageIO makes the
   thumbnail directly at the display width (2000 px for pages, 512 px for covers) instead of
   decoding the full scan or holding it in a `Data` first, and runs away from the main thread.
@@ -83,7 +86,11 @@ Each page is one image, and for extension sources one call through the host:
   separately so one error does not hide the other. Newer updates hand back suspend callbacks; the
   host runs the details and chapter callbacks side by side and holds a title's update calls one at
   a time, so a source that refuses concurrent updates (Keiyoushi's `KeiSource`) never collides
-  with itself.
+  with itself. In the interpreter (`RuntimeSource.titleUpdate`), the details and chapter list
+  are asked separately on two machines at once, so opening a title waits for the slower half
+  instead of both one after another, and the combined call remains the fallback whenever either
+  half is missing or fails. The title screen reads its earliest chapter and its chapter-menu
+  counts from the sorted list instead of scanning every chapter again on each redraw.
 
 ## Lists and search
 

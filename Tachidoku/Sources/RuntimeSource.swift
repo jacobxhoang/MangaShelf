@@ -514,10 +514,104 @@ final class RuntimeSource: MangaSource {
 
     /// One combined update: the extension answers its details and chapter list from one call
     /// when it can, and the halves are asked separately if the combined call fails.
+    /// The two halves run in parallel on their own machines, so opening a title waits for the
+    /// slower of the two sites' answers instead of both one after the other.
     func titleUpdate(for manga: Manga) async throws -> TitleUpdateResult {
         if kind == .anime {
             return try await animeTitleUpdate(for: manga)
         }
+        async let detailsHalf = titleUpdateDetails(for: manga)
+        async let chaptersHalf = titleUpdateChapters(for: manga)
+        let (detailsResult, chaptersResult) = await (detailsHalf, chaptersHalf)
+        if detailsResult.value != nil, chaptersResult.value != nil {
+            var result = TitleUpdateResult()
+            result.details = detailsResult.value
+            result.items = chaptersResult.value
+            return result
+        }
+
+        // A source whose chapter list needs its details in the same call, or one half that
+        // failed, still gets the combined call; whatever the split calls found is kept.
+        var result = try await combinedTitleUpdate(for: manga)
+        if result.details == nil {
+            if let details = detailsResult.value {
+                result.details = details
+                result.detailsError = nil
+            } else if result.detailsError == nil {
+                result.detailsError = detailsResult.error
+            }
+        }
+        if result.items == nil {
+            if let items = chaptersResult.value {
+                result.items = items
+                result.itemsError = nil
+            } else if result.itemsError == nil {
+                result.itemsError = chaptersResult.error
+            }
+        }
+        return result
+    }
+
+    /// The details half of a title update, on a machine of its own.
+    private func titleUpdateDetails(for manga: Manga) async -> (value: Manga?, error: String?) {
+        do {
+            return try await perform { vm, source in
+                let outcome = try vm.call(
+                    method: "getMangaUpdate",
+                    descriptor: "(Leu/kanade/tachiyomi/source/model/SManga;Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                    on: source,
+                    arguments: [
+                        .object(Self.handle(for: manga, vm: vm)),
+                        .object(vm.listHandle([])),
+                        .int(1),
+                        .int(0),
+                        .object(0),
+                    ]
+                )
+                guard case .object(let updateHandle) = outcome.value,
+                      let parts = try vm.resolveMangaUpdate(updateHandle),
+                      let fresh = Self.manga(from: parts.manga, vm: vm, sourceID: self.id)
+                else { return (nil, nil) }
+                return (manga.merging(fresh), nil)
+            }
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// The chapter list half of a title update, on a machine of its own.
+    private func titleUpdateChapters(for manga: Manga) async -> (value: [Chapter]?, error: String?) {
+        do {
+            return try await perform { vm, source in
+                let outcome = try vm.call(
+                    method: "getMangaUpdate",
+                    descriptor: "(Leu/kanade/tachiyomi/source/model/SManga;Ljava/util/List;ZZLkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                    on: source,
+                    arguments: [
+                        .object(Self.handle(for: manga, vm: vm)),
+                        .object(vm.listHandle([])),
+                        .int(0),
+                        .int(1),
+                        .object(0),
+                    ]
+                )
+                guard case .object(let updateHandle) = outcome.value,
+                      let parts = try vm.resolveMangaUpdate(updateHandle)
+                else { return (nil, nil) }
+                let list = Self.chapters(
+                    from: parts.chapters,
+                    vm: vm,
+                    mangaID: manga.id,
+                    title: manga.title
+                )
+                return (list, nil)
+            }
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    private func combinedTitleUpdate(for manga: Manga) async throws -> TitleUpdateResult {
         return try await perform { vm, source in
             let mangaHandle = Self.handle(for: manga, vm: vm)
             var result = TitleUpdateResult()
