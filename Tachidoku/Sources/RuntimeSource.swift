@@ -523,10 +523,10 @@ final class RuntimeSource: MangaSource {
         async let detailsHalf = titleUpdateDetails(for: manga)
         async let chaptersHalf = titleUpdateChapters(for: manga)
         let (detailsResult, chaptersResult) = await (detailsHalf, chaptersHalf)
-        if detailsResult.value != nil, chaptersResult.value != nil {
+        if detailsResult.value != nil, let list = chaptersResult.value, !list.isEmpty {
             var result = TitleUpdateResult()
             result.details = detailsResult.value
-            result.items = chaptersResult.value
+            result.items = list
             return result
         }
 
@@ -1167,7 +1167,12 @@ final class RuntimeSource: MangaSource {
         session.lock.lock()
         sessionLock.lock()
         let existing = sessions[key]
-        let kept = existing?.size == size && existing?.modified == modified ? existing!.sessions : []
+        let kept: [Session]
+        if let existing, existing.size == size, existing.modified == modified {
+            kept = existing.sessions
+        } else {
+            kept = []
+        }
         if kept.count < sessionLimit {
             sessions[key] = SessionEntry(size: size, modified: modified, sessions: kept + [session])
         }

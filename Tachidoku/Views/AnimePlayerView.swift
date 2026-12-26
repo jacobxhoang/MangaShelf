@@ -203,6 +203,9 @@ struct AnimePlayerView: View {
     @State private var playlist: [Chapter] = []
     @State private var selectedSubtitle: VideoTrack?
     @State private var subtitleCues: [SubtitleCue] = []
+    /// Bumped when the episode's streams are asked for again, so an answer for the episode
+    /// left behind does not land over the one now open.
+    @State private var streamGeneration = 0
 
     private var source: (any MangaSource)? { store.source(id: manga.sourceID) }
 
@@ -667,6 +670,8 @@ struct AnimePlayerView: View {
     // MARK: - Loading streams
 
     private func loadHosters() async {
+        streamGeneration += 1
+        let generation = streamGeneration
         isLoading = true
         errorMessage = nil
         hosters = []
@@ -676,19 +681,19 @@ struct AnimePlayerView: View {
         subtitleCues = []
         didMarkWatched = false
         playback.stop()
+        defer { if generation == streamGeneration { isLoading = false } }
 
         guard let source else {
             errorMessage = "The extension that provided this source is not installed anymore."
-            isLoading = false
             return
         }
 
         do {
             let found = try await source.hosters(for: activeEpisode, in: manga)
+            guard generation == streamGeneration, !Task.isCancelled else { return }
             hosters = found
             guard !found.isEmpty else {
                 errorMessage = "No streams were found for this episode."
-                isLoading = false
                 return
             }
 
@@ -700,12 +705,12 @@ struct AnimePlayerView: View {
                 errorMessage = found.compactMap(\.error).first ?? "No streams were found for this episode."
             }
         } catch {
+            guard generation == streamGeneration else { return }
             errorMessage = UserFacingError.message(
                 for: error,
                 fallback: "Couldn't load this episode's streams. Check your connection and try again."
             )
         }
-        isLoading = false
     }
 
     private func choose(_ hoster: VideoHoster) async {
@@ -719,16 +724,19 @@ struct AnimePlayerView: View {
         }
         guard let source else { return }
 
+        let generation = streamGeneration
         loadingHosterID = hoster.id
         let hadStream = selectedStream != nil
         if !hadStream { isLoading = true }
         defer {
-            loadingHosterID = nil
-            if !hadStream { isLoading = false }
+            if loadingHosterID == hoster.id { loadingHosterID = nil }
+            if !hadStream, generation == streamGeneration { isLoading = false }
         }
 
         do {
             let resolved = try await source.resolve(hoster: hoster, in: manga)
+            // Another episode or another server was picked while this one was loading.
+            guard generation == streamGeneration, loadingHosterID == hoster.id else { return }
             if let index = hosters.firstIndex(where: { $0.id == hoster.id }) {
                 hosters[index] = resolved
             } else {
@@ -740,6 +748,7 @@ struct AnimePlayerView: View {
                 select(resolved)
             }
         } catch {
+            guard generation == streamGeneration, loadingHosterID == hoster.id else { return }
             errorMessage = UserFacingError.message(
                 for: error,
                 fallback: "Couldn't load this episode's streams. Check your connection and try again."

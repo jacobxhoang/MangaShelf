@@ -374,6 +374,7 @@ extension ReaderView {
         pages = []
         currentPageID = nil
         aspect = [:]
+        loadGeneration += 1
         aspectsTask?.cancel()
         aspectsTask = nil
         chapterRefreshTask?.cancel()
@@ -398,6 +399,8 @@ extension ReaderView {
 
     func load() async {
         guard pages.isEmpty else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
 
         // The mode is the reader's own from the chapter on: a change made while reading should
         // not be undone by turning to the next chapter.
@@ -426,9 +429,12 @@ extension ReaderView {
         } else if let source = store.source(id: manga.sourceID) {
             do {
                 let list = try await source.pages(for: chapter, in: manga)
+                // Another chapter was opened while this one's pages were on their way.
+                guard generation == loadGeneration, pages.isEmpty else { return }
                 pages = list
                 store.storePages(list, for: chapter)
             } catch {
+                guard generation == loadGeneration else { return }
                 errorMessage = UserFacingError.message(
                     for: error,
                     fallback: "Couldn't load this chapter. Check your connection and try again."
@@ -437,6 +443,8 @@ extension ReaderView {
         } else {
             errorMessage = DownloadError.noSource.localizedDescription
         }
+
+        guard generation == loadGeneration else { return }
 
         // A source that answers with nothing leaves the reader on a blank page: say so, with a
         // way to ask again, rather than showing nothing at all.

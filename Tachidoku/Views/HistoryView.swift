@@ -182,7 +182,7 @@ struct HistoryView: View {
             pieces.append("Page \(entry.page + 1) of \(entry.total)")
         }
         pieces.append(entry.date.formatted(date: .omitted, time: .shortened))
-        return pieces.joined(separator: " - ")
+        return pieces.joined(separator: " · ")
     }
 
     private func dayTitle(_ day: Date) -> String {

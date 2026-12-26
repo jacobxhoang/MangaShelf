@@ -1156,6 +1156,9 @@ final class AppStore {
 
         isCheckingUpdates = true
         updateProgress = 0
+        // However the check ends — even if the screen that asked for it goes away — the
+        // spinner and the pull-to-refresh release the library afterwards.
+        defer { isCheckingUpdates = false }
 
         let jobs: [UpdateJob] = library.compactMap { entry in
             guard let source = source(id: entry.manga.sourceID) else { return nil }
@@ -1224,7 +1227,6 @@ final class AppStore {
         }
 
         lastUpdateCheck = Date()
-        isCheckingUpdates = false
         save()
     }
 

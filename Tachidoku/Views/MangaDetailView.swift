@@ -33,6 +33,9 @@ struct MangaDetailView: View {
     @State private var selectedSeason: Manga?
     @State private var showsSourceSettings = false
     @State private var confirmsRemoveLibrary = false
+    /// Bumped for each load: a refresh started while an earlier answer was still on its way
+    /// wins, so the older answer never lands over the newer one.
+    @State private var loadGeneration = 0
 
     /// Heights of the summary at full length and at three lines, measured to know whether
     /// the preview cuts it off, whatever the screen width and text size.
@@ -896,6 +899,8 @@ struct MangaDetailView: View {
     /// opens: the extension can often answer both from one page, and each half still applies on
     /// its own when one of them fails.
     private func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         guard let source = store.source(id: shown.sourceID) else {
             isLoading = false
             if chapters.isEmpty && seasons.isEmpty {
@@ -906,13 +911,14 @@ struct MangaDetailView: View {
 
         isLoading = true
         loadError = nil
-        await loadTitle(source)
-        isLoading = false
+        await loadTitle(source, generation: generation)
+        if generation == loadGeneration { isLoading = false }
     }
 
-    private func loadTitle(_ source: any MangaSource) async {
+    private func loadTitle(_ source: any MangaSource, generation: Int) async {
         do {
             let update = try await source.titleUpdate(for: shown)
+            guard generation == loadGeneration else { return }
             if let fresh = update.details {
                 details = fresh
                 detailsError = nil
@@ -935,7 +941,7 @@ struct MangaDetailView: View {
                     didLoadSeasons = true
                 } else {
                     // The listing left seasons out but the details page says the anime has them.
-                    await loadSeasons(source)
+                    await loadSeasons(source, generation: generation)
                 }
             } else if let list = update.items {
                 applyChapters(list)
@@ -960,6 +966,7 @@ struct MangaDetailView: View {
                 }
             }
         } catch {
+            guard generation == loadGeneration else { return }
             let message = UserFacingError.message(
                 for: error,
                 fallback: "Couldn't load this title. Check your connection and try again."
@@ -969,18 +976,20 @@ struct MangaDetailView: View {
         }
     }
 
-    private func loadSeasons(_ source: any MangaSource) async {
+    private func loadSeasons(_ source: any MangaSource, generation: Int? = nil) async {
         didLoadSeasons = true
         isLoadingSeasons = true
         defer { isLoadingSeasons = false }
 
         do {
             let list = try await source.seasons(for: shown)
+            if let generation, generation != loadGeneration { return }
             seasons = list
             seasonsError = nil
             loadError = nil
             store.chaptersCache.update(mangaID: shown.id, seasons: list)
         } catch {
+            if let generation, generation != loadGeneration { return }
             seasonsError = UserFacingError.message(
                 for: error,
                 fallback: "Couldn't load seasons. Check your connection and try again."

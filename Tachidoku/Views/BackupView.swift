@@ -123,13 +123,19 @@ struct BackupView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-
-                if let data = try? Data(contentsOf: url) {
-                    pendingRestore = data
-                } else {
-                    errorMessage = "That file could not be read."
+                // Read off the main thread: a large backup should not freeze the screen that
+                // picked it while the file is read.
+                Task {
+                    let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        return try? Data(contentsOf: url)
+                    }.value
+                    if let data {
+                        pendingRestore = data
+                    } else {
+                        errorMessage = "That file could not be read."
+                    }
                 }
             case .failure(let error):
                 errorMessage = UserFacingError.message(for: error, fallback: "Couldn't complete the backup. Try again.")

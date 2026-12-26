@@ -20,6 +20,9 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
 
     private static let stackSize = 16 << 20
     private static let bodyCacheLimit = 24
+    /// A module call that never answers (a promise that never settles, a loop that never ends)
+    /// is handed back as an error instead of holding the screen's spinner up forever.
+    private static let callTimeout: TimeInterval = 180
 
     private let lock = NSCondition()
     private var jobs: [@Sendable () -> Void] = []
@@ -37,7 +40,8 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 60
         session = URLSession(configuration: configuration)
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         folder = support.appendingPathComponent("Modules", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -166,14 +170,30 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
             nextCall += 1
             calls[id] = continuation
             lock.unlock()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.callTimeout) { [weak self] in
+                self?.finish(id, Self.failure("The extension took too long to answer.", type: "ModuleException"))
+            }
             enqueue { [unowned self] in
                 guard let runtime = self.prepared()?.objectForKeyedSubscript("YomuModules"), !runtime.isUndefined else {
-                    self.finish(id, Data(#"{"error":"The JavaScript runtime didn't load.","type":"ModuleException"}"#.utf8))
+                    self.finish(id, Self.failure("The JavaScript runtime didn't load.", type: "ModuleException"))
                     return
                 }
-                runtime.invokeMethod("call", withArguments: [id, method, paramsJSON])
+                _ = runtime.invokeMethod("call", withArguments: [id, method, paramsJSON])
+                // A module that throws before it hands back its promise would never call `done`:
+                // the exception is the answer, so the caller hears it instead of waiting.
+                if let exception = self.context?.exception {
+                    self.context?.exception = nil
+                    let message = exception.toString() ?? "The extension failed to start."
+                    self.finish(id, Self.failure(message, type: "ModuleException"))
+                }
             }
         }
+    }
+
+    private static func failure(_ message: String, type: String) -> Data {
+        let payload: [String: Any] = ["error": message, "type": type]
+        return (try? JSONSerialization.data(withJSONObject: payload))
+            ?? Data(#"{"error":"The extension failed.","type":"ModuleException"}"#.utf8)
     }
 
     private func finish(_ id: Int, _ data: Data) {
@@ -216,8 +236,15 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
             let text = exception?.toString() ?? "unknown"
             AppLogger.plugin.error("JavaScript extension error: \(text, privacy: .public)")
         }
-        context.setObject(makeNative(in: context), forKeyedSubscript: "__yomu" as NSString)
+        if let native = makeNative(in: context) {
+            context.setObject(native, forKeyedSubscript: "__yomu" as NSString)
+        } else {
+            AppLogger.plugin.error("The JavaScript extension runtime's native bridge couldn't be made.")
+        }
         context.evaluateScript(source, withSourceURL: script)
+        // The exception handler has logged whatever went wrong while the runtime loaded; a
+        // leftover exception would otherwise read as every later call having thrown.
+        context.exception = nil
         self.context = context
         return context
     }
@@ -231,7 +258,7 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
 
     // MARK: - Natives (see ModuleRuntime/src/native.js)
 
-    private func makeNative(in context: JSContext) -> JSValue {
+    private func makeNative(in context: JSContext) -> JSValue? {
         let request: @convention(block) (Int, String) -> Void = { [unowned self] id, json in self.request(id, json) }
         let body: @convention(block) (Int) -> String? = { [unowned self] id in
             self.lock.lock()
@@ -275,7 +302,7 @@ nonisolated final class ModuleRuntime: @unchecked Sendable {
             return String(data: data, encoding: encoding)
         }
         let done: @convention(block) (Int, String) -> Void = { [unowned self] id, json in self.finish(id, Data(json.utf8)) }
-        let native = JSValue(newObjectIn: context)!
+        guard let native = JSValue(newObjectIn: context) else { return nil }
         let functions: [(String, AnyObject)] = [
             ("request", unsafeBitCast(request, to: AnyObject.self)),
             ("body", unsafeBitCast(body, to: AnyObject.self)),

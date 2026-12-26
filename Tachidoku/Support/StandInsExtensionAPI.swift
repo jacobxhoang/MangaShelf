@@ -521,7 +521,8 @@ extension VirtualMachine {
             ) else { return .object(0) }
             if case .object(let handle) = selected, handle != 0,
                let text = try vm.extensionCall(handle, "text", "()Ljava/lang/String;"),
-               case .object(let textHandle) = text, vm.handle(args, 2) == 0 || !vm.string(at: textHandle)!.isEmpty {
+               case .object(let textHandle) = text,
+               vm.handle(args, 2) == 0 || !(vm.string(at: textHandle) ?? "").isEmpty {
                 return .object(textHandle)
             }
             return .object(vm.handle(args, 2))

@@ -254,10 +254,9 @@ final class DownloadStore {
     func remove(_ entry: Entry) {
         entries.removeAll { $0.key == entry.key }
         entryByKey[entry.key] = nil
-        let folder = folderURL(for: entry.key)
-        Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: folder)
-        }
+        // Removed here and now: a chapter asked for again straight after would otherwise have
+        // its new files deleted by a cleanup that had not run yet.
+        try? FileManager.default.removeItem(at: folderURL(for: entry.key))
         save()
     }
 

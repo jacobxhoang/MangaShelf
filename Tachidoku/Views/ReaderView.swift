@@ -70,6 +70,9 @@ struct ReaderView: View {
     /// every next-chapter check.
     @State var orderedChapters: [Chapter] = []
     @State var didLoadOnce = false
+    /// Bumped for each chapter opened: an answer for the chapter left behind never lands in
+    /// the one now on screen.
+    @State var loadGeneration = 0
 
     /// Width over height of a page's image, once it has loaded.
     @State var aspect: [String: CGFloat] = [:]
