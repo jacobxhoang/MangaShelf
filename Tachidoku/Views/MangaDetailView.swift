@@ -147,16 +147,12 @@ struct MangaDetailView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await reload() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-            }
-
-            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        Task { await reload() }
+                    }
+                    .disabled(isLoading)
+                    Divider()
                     pinButton
                     categoriesButton
                     migrateButton
@@ -224,7 +220,7 @@ struct MangaDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             MangaCover(manga: shown, source: source, cornerRadius: 5)
                 .frame(width: 114)
 
@@ -252,7 +248,7 @@ struct MangaDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minHeight: 171, alignment: .bottom)
+        .frame(minHeight: 171, alignment: .top)
         .padding(.top, 10)
         .padding(.horizontal, Space.edge)
         .padding(.bottom, 14)
@@ -261,7 +257,7 @@ struct MangaDetailView: View {
     @ViewBuilder
     private var labelsRow: some View {
         let sourceName = source?.name ?? ""
-        if shown.status != .unknown || isAnime || (store.isInLibrary(shown) && !sourceName.isEmpty) {
+        if shown.status != .unknown || isAnime || !sourceName.isEmpty {
             HStack(spacing: 6) {
                 if shown.status != .unknown {
                     DetailLabelPill(text: shown.status.title)
@@ -269,7 +265,7 @@ struct MangaDetailView: View {
                 if isAnime {
                     DetailLabelPill(text: "Anime")
                 }
-                if store.isInLibrary(shown), !sourceName.isEmpty {
+                if !sourceName.isEmpty {
                     DetailLabelPill(
                         text: sourceName,
                         background: Color(red: 0.25, green: 0.55, blue: 1).opacity(0.24)
@@ -284,7 +280,7 @@ struct MangaDetailView: View {
     }
 
     private var headerButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button {
                 if store.isInLibrary(shown) {
                     confirmsRemoveLibrary = true
@@ -346,11 +342,11 @@ struct MangaDetailView: View {
                             Text(genre)
                                 .lineLimit(1)
                                 .foregroundStyle(.primary)
-                                .font(.footnote)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
+                                .font(.subheadline)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
                                 .background(Color(uiColor: .tertiarySystemFill))
-                                .clipShape(RoundedRectangle(cornerRadius: 100, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .frame(minHeight: 44)
@@ -395,35 +391,51 @@ struct MangaDetailView: View {
         }
     }
 
-    /// Three lines of summary, with a way to open the rest so the chapter list
-    /// stays within reach.
+    /// Four lines of summary with an inline "more" at the end of the cut text, as Aidoku
+    /// shows it, so the chapter list stays within reach.
     private var summary: some View {
-        VStack(alignment: .leading, spacing: Space.tight) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(shown.summary)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .lineLimit(showsFullSummary ? nil : 3)
+                .lineLimit(showsFullSummary ? nil : 4)
                 .background(alignment: .topLeading) {
                     measuredSummary(lineLimit: nil, key: FullSummaryHeightKey.self)
                 }
                 .background(alignment: .topLeading) {
-                    measuredSummary(lineLimit: 3, key: LimitedSummaryHeightKey.self)
+                    measuredSummary(lineLimit: 4, key: LimitedSummaryHeightKey.self)
                 }
                 .onPreferenceChange(FullSummaryHeightKey.self) { fullSummaryHeight = $0 }
                 .onPreferenceChange(LimitedSummaryHeightKey.self) { limitedSummaryHeight = $0 }
-
-            if isSummaryLong {
-                Button(showsFullSummary ? "Less" : "More") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        showsFullSummary.toggle()
+                .overlay(alignment: .bottomTrailing) {
+                    if isSummaryLong, !showsFullSummary {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                showsFullSummary = true
+                            }
+                        } label: {
+                            Text("more")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.tint)
+                                .padding(.leading, 12)
+                                .background(Color(uiColor: .systemBackground))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show full summary")
                     }
                 }
-                .font(.footnote.weight(.semibold))
+
+            if isSummaryLong, showsFullSummary {
+                Button("Less") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showsFullSummary = false
+                    }
+                }
+                .font(.callout.weight(.medium))
                 .buttonStyle(PressedButtonStyle())
                 .foregroundStyle(.tint)
-                .frame(minHeight: 44)
-                .accessibilityLabel(showsFullSummary ? "Show less of the summary" : "Show more of the summary")
+                .accessibilityLabel("Show less of the summary")
             }
         }
     }
@@ -630,7 +642,7 @@ struct MangaDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.snug) {
                 Text(chapterHeaderTitle(visible))
-                    .font(.headline)
+                    .font(.title3.weight(.bold))
 
                 Spacer()
 
@@ -688,6 +700,7 @@ struct MangaDetailView: View {
 
             if !visible.isEmpty {
                 Divider()
+                    .padding(.horizontal, Space.edge)
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(visible) { chapter in
                         Button {
@@ -728,6 +741,7 @@ struct MangaDetailView: View {
 
                         if chapter.id != visible.last?.id {
                             Divider()
+                                .padding(.horizontal, Space.edge)
                         }
                     }
                 }
@@ -774,7 +788,7 @@ struct MangaDetailView: View {
             VStack(alignment: .leading, spacing: 8 / 3) {
                 Text(title)
                     .foregroundStyle(isRead ? .secondary : .primary)
-                    .font(.callout)
+                    .font(.body)
                     .lineLimit(2)
 
                 Text(chapterSubtitle(chapter))
@@ -825,7 +839,11 @@ struct MangaDetailView: View {
             pieces.append("Page \(saved.pageIndex + 1)")
         }
         pieces.append(chapter.dateUpload.formatted(date: .abbreviated, time: .omitted))
-        if let scanlator = chapter.scanlator, !scanlator.isEmpty { pieces.append(scanlator) }
+        if let scanlator = chapter.scanlator?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !scanlator.isEmpty,
+           scanlator.caseInsensitiveCompare("Unknown") != .orderedSame {
+            pieces.append(scanlator)
+        }
         if isAnime, chapter.filler == true { pieces.append("Filler") }
         return pieces.joined(separator: " · ")
     }

@@ -2,13 +2,11 @@
 //  DictionaryStore.swift
 //  Tachidoku
 //
-//  Yomitan-compatible term dictionaries and OCR of a reader page for lookups.
+//  Yomitan-compatible term dictionaries and word lookups.
 //
 
 import Foundation
 import Observation
-import UIKit
-import Vision
 
 @Observable
 final class DictionaryStore: @unchecked Sendable {
@@ -227,22 +225,5 @@ final class DictionaryStore: @unchecked Sendable {
             if let content = dict["content"] { return plain(content) }
         }
         return ""
-    }
-}
-
-/// Reads the text on a reader page with the system's text recognizer.
-enum PageTextRecognizer {
-    static func recognize(in image: UIImage) async -> [String] {
-        guard let cgImage = image.cgImage else { return [] }
-        return await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            request.automaticallyDetectsLanguage = true
-            request.recognitionLanguages = ["ja-JP", "en-US"]
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try? handler.perform([request])
-            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        }.value
     }
 }

@@ -590,7 +590,7 @@ struct LibraryView: View {
         } description: {
             if let selectedCategory,
                let category = store.categories.first(where: { $0.id == selectedCategory }) {
-                Text("No title is filed under “\(category.name)” with this filter. Pick titles and file them from the Categories action.")
+                Text("No title is filed under “\(category.name)” with this filter. Pick titles, then choose Categories to file them.")
             } else if store.settings.libraryFilter == .all {
                 Text("No title matches that search.")
             } else {
@@ -982,9 +982,12 @@ private struct LibraryListCell: View {
     }
 
     private func tagRow(_ tags: [String]) -> some View {
-        ScrollView(.horizontal) {
+        let uniqueTags = tags.reduce(into: [String]()) { result, tag in
+            if result.count < 12, !result.contains(tag) { result.append(tag) }
+        }
+        return ScrollView(.horizontal) {
             HStack(spacing: 4) {
-                ForEach(Array(tags.prefix(12).enumerated()), id: \.offset) { _, tag in
+                ForEach(uniqueTags, id: \.self) { tag in
                     Text(tag)
                         .font(.caption2)
                         .foregroundStyle(.secondary)

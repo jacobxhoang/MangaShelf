@@ -68,6 +68,7 @@ struct MangaSeasonsSection: View {
                     .padding(.vertical, 16)
             } else {
                 Divider()
+                    .padding(.horizontal, Space.edge)
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(seasons) { season in
                         NavigationLink {
@@ -79,6 +80,7 @@ struct MangaSeasonsSection: View {
 
                         if season.id != seasons.last?.id {
                             Divider()
+                                .padding(.horizontal, Space.edge)
                         }
                     }
                 }
@@ -140,15 +142,15 @@ struct DetailLabelPill: View {
         Text(text)
             .lineLimit(1)
             .foregroundStyle(.primary)
-            .font(.caption2)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 8)
+            .font(.footnote.weight(.medium))
+            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
             .background(background)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
-/// The 44 by 44 action buttons of the details header: filled with the accent when selected,
+/// The 46 by 46 action buttons of the details header: filled with the accent when selected,
 /// a soft grey otherwise.
 struct DetailActionButtonStyle: ButtonStyle {
     var selected = false
@@ -158,9 +160,9 @@ struct DetailActionButtonStyle: ButtonStyle {
             .foregroundStyle(selected ? Color.white : Color.accentColor)
             .opacity(configuration.isPressed ? 0.45 : 1)
             .font(.callout.weight(.bold))
-            .frame(width: 44, height: 44)
+            .frame(width: 46, height: 46)
             .background(selected ? Color.accentColor : Color(uiColor: .secondarySystemFill))
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
     }
 }

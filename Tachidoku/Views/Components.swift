@@ -42,39 +42,6 @@ struct MangaCover: View {
     }
 }
 
-struct MangaGridCell: View {
-    let manga: Manga
-    var source: MangaSource?
-    var subtitle: String?
-    /// How far into the title reading has got, from 0 to 1, drawn along the bottom of the cover.
-    var progress: Double? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.inline) {
-            MangaCover(manga: manga, source: source)
-                .overlay(alignment: .bottom) {
-                    if let progress, progress > 0.001, progress < 0.999 {
-                        CoverProgressBar(progress: progress)
-                    }
-                }
-
-            Text(manga.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-}
-
 /// A cover in a source's listing, laid out the way Aidoku shows them: the title sits on the
 /// cover over a dark gradient at the bottom, with tight corners and a hairline border.
 struct SourceCoverCell: View {
@@ -128,27 +95,6 @@ struct SourceListingBar: View {
             .padding(.top, Space.snug)
             .padding(.bottom, 12)
         }
-    }
-}
-
-/// A thin reading progress bar over the bottom of a cover.
-private struct CoverProgressBar: View {
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.black.opacity(0.35))
-                Capsule()
-                    .fill(Color.white)
-                    .frame(width: max(geometry.size.width * progress, 4))
-            }
-        }
-        .frame(height: 3)
-        .padding(.horizontal, 6)
-        .padding(.bottom, 6)
-        .accessibilityHidden(true)
     }
 }
 

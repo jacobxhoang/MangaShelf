@@ -2,12 +2,11 @@
 //  DictionaryView.swift
 //  Tachidoku
 //
-//  Imported Yomitan dictionaries, word lookups, and the OCR lookup sheet of the reader.
+//  Imported Yomitan dictionaries and word lookups.
 //
 
 import SwiftUI
 import UniformTypeIdentifiers
-import UIKit
 
 struct DictionaryView: View {
     @Environment(AppStore.self) private var store
@@ -177,115 +176,5 @@ struct DictionaryEntryRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 2)
-    }
-}
-
-/// Reads the text on a reader page with the system recognizer and looks it up in the imported
-/// dictionaries. The recognized lines can be copied or tapped to search for them.
-struct PageLookupSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let page: PageRef
-    let manga: Manga
-    let chapter: Chapter
-    let dictionary: DictionaryStore
-
-    @State private var query = ""
-    @State private var lines: [String] = []
-    @State private var results: [DictionaryStore.Entry] = []
-    @State private var isScanning = true
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if isScanning {
-                    Section {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Reading the page…")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } else if lines.isEmpty {
-                    Section {
-                        Text("No text was found on this page.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                            Button {
-                                query = line
-                            } label: {
-                                Text(line)
-                                    .foregroundStyle(.primary)
-                                    .multilineTextAlignment(.leading)
-                            }
-                        }
-                        Button("Copy text", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.string = lines.joined(separator: "\n")
-                        }
-                    } header: {
-                        Text("Page text")
-                    } footer: {
-                        Text("Tap a line to look it up.")
-                    }
-                }
-
-                Section("Look up") {
-                    TextField("Word or sentence", text: $query)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if results.isEmpty {
-                            Text(dictionary.dictionaries.isEmpty ? "Import a dictionary in More > Dictionary." : "No entries found.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(results, id: \.self) { entry in
-                                DictionaryEntryRow(entry: entry)
-                                    .contextMenu {
-                                        Button("Save to Vocabulary", systemImage: "bookmark") {
-                                            dictionary.addToVocabulary(entry)
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Look up")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .task {
-                let image = await ImageStore.shared.pageImage(for: page, manga: manga, chapter: chapter)
-                let recognized = await PageTextRecognizer.recognize(in: image)
-                lines = recognized
-                isScanning = false
-                if query.isEmpty, let first = recognized.first {
-                    query = first
-                }
-            }
-            .task(id: query) {
-                let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    results = []
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                let found = await Task.detached(priority: .userInitiated) {
-                    dictionary.lookup(text)
-                }.value
-                guard !Task.isCancelled else { return }
-                results = found
-            }
-        }
-        .presentationDetents([.large])
     }
 }

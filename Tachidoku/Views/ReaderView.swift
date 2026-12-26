@@ -597,6 +597,20 @@ struct ReaderView: View {
                     }
                     if mode.isWebtoonLike {
                         Toggle("Continue to next chapter", isOn: $webtoonNextChapter)
+                        if store.settings.aidoku.autoScroll {
+                            Toggle(isOn: Binding(
+                                get: { autoScroll },
+                                set: { newValue in
+                                    guard newValue != autoScroll else { return }
+                                    toggleAutoScroll()
+                                }
+                            )) {
+                                Label(
+                                    autoScroll ? "Pause auto-scroll" : "Auto-scroll",
+                                    systemImage: autoScroll ? "pause.fill" : "play.fill"
+                                )
+                            }
+                        }
                     }
                     Divider()
                     downloadAction
@@ -680,43 +694,36 @@ struct ReaderView: View {
     }
 
     var bottomBar: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 10) {
-                Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
-                    .accessibilityLabel("Page")
-                    .accessibilityValue("Page \(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
+        VStack(spacing: 2) {
+            Slider(value: pageBinding, in: 1...Double(max(pages.count, 2)), step: 1)
+                .accessibilityLabel("Page")
+                .accessibilityValue("Page \(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
 
-                if mode.isWebtoonLike, store.settings.aidoku.autoScroll {
-                    Button {
-                        toggleAutoScroll()
-                    } label: {
-                        Image(systemName: autoScroll ? "pause.fill" : "play.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(autoScroll ? "Pause auto-scroll" : "Start auto-scroll")
+            HStack(spacing: 8) {
+                if store.settings.showPageNumber {
+                    Text("\(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
+                        .foregroundStyle(.primary)
                 }
+                Spacer(minLength: 0)
+                Text(pagesLeftLabel)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-
-            if store.settings.showPageNumber {
-                Text("\(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 10)
-            }
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
         }
         .frame(maxWidth: 600)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, 8)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 4)
+    }
+
+    var pagesLeftLabel: String {
+        let left = max(pages.count - (currentIndex + 1), 0)
+        guard left > 0 else { return "" }
+        return left == 1 ? "1 page left" : "\(left) pages left"
     }
 
     var pageBinding: Binding<Double> {

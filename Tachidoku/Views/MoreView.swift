@@ -41,11 +41,6 @@ struct MoreView: View {
                         Label("Reader", systemImage: "book")
                     }
                     NavigationLink {
-                        DictionarySettingsView()
-                    } label: {
-                        Label("Dictionaries", systemImage: "character.book.closed")
-                    }
-                    NavigationLink {
                         TrackingSettingsView()
                     } label: {
                         Label("Tracking", systemImage: "clock.arrow.2.circlepath")

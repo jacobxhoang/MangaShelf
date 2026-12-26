@@ -469,7 +469,10 @@ struct AnimePlayerView: View {
                             Text("Off")
                         }
                     }
-                    ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                    let uniqueTracks = tracks.reduce(into: [VideoTrack]()) { result, track in
+                        if !result.contains(track) { result.append(track) }
+                    }
+                    ForEach(uniqueTracks, id: \.self) { track in
                         Button {
                             selectSubtitle(track)
                         } label: {
