@@ -29,6 +29,33 @@ struct LiveTextPageImage: UIViewRepresentable {
     }
 }
 
+/// Runs at most a couple of page analyses at once: webtoon pages can fill the screen quickly,
+/// and running the text recognizer on every one of them together is what ran the app short of
+/// memory and time.
+private actor LiveTextAnalysisGate {
+    static let shared = LiveTextAnalysisGate()
+
+    private var available = 2
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if available > 0 {
+            available -= 1
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        if let next = waiters.first {
+            waiters.removeFirst()
+            next.resume()
+        } else {
+            available += 1
+        }
+    }
+}
+
 /// The UIImageView Live Text attaches to, kept apart from SwiftUI so the interaction
 /// covers the image itself and not the surrounding page space.
 final class LiveTextImageView: UIView {
@@ -67,28 +94,50 @@ final class LiveTextImageView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            startAnalysisIfNeeded()
+        } else {
+            // Off screen: no need to spend the recognizer on a page no one is looking at.
+            cancelInFlight()
+        }
+    }
+
     func setImage(_ image: UIImage, liveTextEnabled: Bool) {
         let enabled = liveTextEnabled && ImageAnalyzer.isSupported
         if currentImage !== image {
             currentImage = image
             imageView.image = image
             interaction.analysis = nil
-            analysisTask?.cancel()
-            analysisTask = nil
-            generation += 1
+            cancelInFlight()
         }
         liveTextOn = enabled
         interaction.preferredInteractionTypes = enabled ? .textSelection : []
-        guard enabled, interaction.analysis == nil, analysisTask == nil else { return }
-        startAnalysis(for: image, generation: generation)
+        startAnalysisIfNeeded()
     }
 
-    private func startAnalysis(for image: UIImage, generation requestGeneration: Int) {
+    private func startAnalysisIfNeeded() {
+        guard liveTextOn, window != nil, let image = currentImage else { return }
+        guard interaction.analysis == nil, analysisTask == nil else { return }
+        let requestGeneration = generation
         analysisTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            let prepared = await Task.detached(priority: .utility) {
+                Self.downscaledForAnalysis(image)
+            }.value
+            guard !Task.isCancelled else { return }
+
+            await LiveTextAnalysisGate.shared.acquire()
+            guard !Task.isCancelled else {
+                await LiveTextAnalysisGate.shared.release()
+                return
+            }
             let analyzer = ImageAnalyzer()
             let configuration = ImageAnalyzer.Configuration(.text)
-            let analysis = try? await analyzer.analyze(image, configuration: configuration)
+            let analysis = try? await analyzer.analyze(prepared, configuration: configuration)
+            await LiveTextAnalysisGate.shared.release()
+
             guard !Task.isCancelled else { return }
             guard self.currentImage === image,
                   self.generation == requestGeneration,
@@ -101,9 +150,34 @@ final class LiveTextImageView: UIView {
         }
     }
 
-    func cancelAnalysis() {
+    /// The system's recognizer is happiest with a page around a few thousand pixels across;
+    /// a very long webtoon strip is scaled down to that for analysis.
+    private nonisolated static func downscaledForAnalysis(_ image: UIImage) -> UIImage {
+        let maxDimension: CGFloat = 4096
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension, longest > 0 else { return image }
+        let scale = maxDimension / longest
+        let target = CGSize(
+            width: max(floor(size.width * scale), 1),
+            height: max(floor(size.height * scale), 1)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
+    private func cancelInFlight() {
         analysisTask?.cancel()
         analysisTask = nil
+        generation += 1
+    }
+
+    func cancelAnalysis() {
+        cancelInFlight()
         interaction.analysis = nil
     }
 }

@@ -591,7 +591,7 @@ extension VirtualMachine {
                 default: resultType = md
                 }
                 register("\(owner).\(resultName)(\(function))\(resultType)") { vm, args in
-                    let stream = try vm.rxStream(args[0])
+                    let stream = try vm.rxStream(args[safe: 0])
                     let transform = vm.handle(args, 1)
                     let className = flatType == singleSource ? single : (flatType == completableSource ? completer : maybe)
                     return .object(vm.allocateForeign(className, NativeRxStream { vm in
@@ -613,35 +613,35 @@ extension VirtualMachine {
                 .object(try filterStream(args, owner, keep: false))
             }
             register("\(owner).take(I)\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let count = max(Int(vm.int(args, 1)), 0)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     Array(try stream.producer(vm).prefix(count))
                 }))
             }
             register("\(owner).skip(I)\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let count = max(Int(vm.int(args, 1)), 0)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     Array(try stream.producer(vm).dropFirst(count))
                 }))
             }
             register("\(owner).takeLast(I)\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let count = max(Int(vm.int(args, 1)), 0)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     Array(try stream.producer(vm).suffix(count))
                 }))
             }
             register("\(owner).distinct()\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     var seen = Set<UInt32>()
                     return try stream.producer(vm).filter { seen.insert($0).inserted }
                 }))
             }
             register("\(owner).distinctUntilChanged()\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     var last: UInt32?
                     return try stream.producer(vm).filter { value in
@@ -651,13 +651,13 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).toList()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     [vm.listHandle(try stream.producer(vm))]
                 }))
             }
             register("\(owner).toSingle()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     let values = try stream.producer(vm)
                     guard let first = values.first else {
@@ -667,7 +667,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).toSingle(\(objectD))\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let fallback = vm.handle(args, 1)
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     let values = try stream.producer(vm)
@@ -675,7 +675,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).firstOrError()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     let values = try stream.producer(vm)
                     guard let first = values.first else {
@@ -685,7 +685,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).lastOrError()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     let values = try stream.producer(vm)
                     guard let last = values.last else {
@@ -695,7 +695,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).singleOrError()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     let values = try stream.producer(vm)
                     guard values.count == 1 else {
@@ -709,25 +709,25 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).toMaybe()\(md)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                     Array(try stream.producer(vm).prefix(1))
                 }))
             }
             register("\(owner).firstElement()\(md)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                     Array(try stream.producer(vm).prefix(1))
                 }))
             }
             register("\(owner).lastElement()\(md)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                     Array(try stream.producer(vm).suffix(1))
                 }))
             }
             register("\(owner).toCompletable()\(cd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(completer, NativeRxStream { vm in
                     _ = try stream.producer(vm)
                     return []
@@ -737,19 +737,19 @@ extension VirtualMachine {
                 .object(vm.handle(args, 0))
             }
             register("\(owner).isEmpty()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     [vm.boxedBoolean(try stream.producer(vm).isEmpty)]
                 }))
             }
             register("\(owner).count()\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     [vm.boxedLong(Int64(try stream.producer(vm).count))]
                 }))
             }
             register("\(owner).any(\(predicate))\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let predicateHandle = vm.handle(args, 1)
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     for value in try stream.producer(vm) {
@@ -761,7 +761,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).all(\(predicate))\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let predicateHandle = vm.handle(args, 1)
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     for value in try stream.producer(vm) {
@@ -773,7 +773,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).contains(\(objectD))\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let wanted = vm.handle(args, 1)
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     [vm.boxedBoolean(try stream.producer(vm).contains(wanted))]
@@ -791,7 +791,7 @@ extension VirtualMachine {
                 .object(try sideEffect(args, owner, callback: vm.handle(args, 1), onError: true))
             }
             register("\(owner).doOnComplete(\(action))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let callback = vm.handle(args, 1)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     let values = try stream.producer(vm)
@@ -800,7 +800,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).doOnSubscribe(\(consumer))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let callback = vm.handle(args, 1)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     if callback != 0 {
@@ -826,14 +826,14 @@ extension VirtualMachine {
                 .object(try catching(args, owner, fallback: nil, mapper: vm.handle(args, 1), fallbackItem: nil))
             }
             register("\(owner).onErrorResumeNext(\(observableSourceD))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
-                let fallback = try vm.rxStream(args[1])
+                let stream = try vm.rxStream(args[safe: 0])
+                let fallback = try vm.rxStream(args[safe: 1])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     do { return try stream.producer(vm) } catch { return try fallback.producer(vm) }
                 }))
             }
             register("\(owner).onErrorComplete()\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     (try? stream.producer(vm)) ?? []
                 }))
@@ -845,7 +845,7 @@ extension VirtualMachine {
                 .object(vm.handle(args, 0))
             }
             register("\(owner).cache()\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 var cached: [UInt32]?
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     if let cached { return cached }
@@ -858,36 +858,36 @@ extension VirtualMachine {
                 .object(vm.handle(args, 0))
             }
             register("\(owner).startWith(\(observableSourceD))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
-                let prefix = try vm.rxStream(args[1])
+                let stream = try vm.rxStream(args[safe: 0])
+                let prefix = try vm.rxStream(args[safe: 1])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     try prefix.producer(vm) + stream.producer(vm)
                 }))
             }
             register("\(owner).startWith(\(objectD))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let first = vm.handle(args, 1)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     [first] + (try stream.producer(vm))
                 }))
             }
             register("\(owner).concatWith(\(observableSourceD))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
-                let next = try vm.rxStream(args[1])
+                let stream = try vm.rxStream(args[safe: 0])
+                let next = try vm.rxStream(args[safe: 1])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     try stream.producer(vm) + next.producer(vm)
                 }))
             }
             register("\(owner).mergeWith(\(observableSourceD))\(ownerD)") { vm, args in
-                let stream = try vm.rxStream(args[0])
-                let next = try vm.rxStream(args[1])
+                let stream = try vm.rxStream(args[safe: 0])
+                let next = try vm.rxStream(args[safe: 1])
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     try stream.producer(vm) + next.producer(vm)
                 }))
             }
             register("\(owner).zipWith(\(observableSourceD)\(biFunction))\(ownerD)") { vm, args in
-                let left = try vm.rxStream(args[0])
-                let right = try vm.rxStream(args[1])
+                let left = try vm.rxStream(args[safe: 0])
+                let right = try vm.rxStream(args[safe: 1])
                 let combine = vm.handle(args, 2)
                 return .object(vm.allocateForeign(owner, NativeRxStream { vm in
                     let a = try left.producer(vm)
@@ -901,7 +901,7 @@ extension VirtualMachine {
                 }))
             }
             register("\(owner).flatMapSingle(\(function))\(sd)") { vm, args in
-                let stream = try vm.rxStream(args[0])
+                let stream = try vm.rxStream(args[safe: 0])
                 let transform = vm.handle(args, 1)
                 return .object(vm.allocateForeign(single, NativeRxStream { vm in
                     var output: [UInt32] = []
@@ -918,7 +918,7 @@ extension VirtualMachine {
             // Subscription and blocking terminals
             register("\(owner).subscribe(\(consumer))\(disposableD)") { vm, args in
                 let disposableHandle = try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: 0,
                     onComplete: 0,
@@ -928,7 +928,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe(\(consumer)\(consumer))\(disposableD)") { vm, args in
                 let disposableHandle = try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: vm.handle(args, 2),
                     onComplete: 0,
@@ -938,7 +938,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe(\(consumer)\(consumer)\(action))\(disposableD)") { vm, args in
                 let disposableHandle = try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: vm.handle(args, 2),
                     onComplete: vm.handle(args, 3),
@@ -948,7 +948,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe()\(disposableD)") { vm, args in
                 let disposableHandle = try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: 0,
                     onError: 0,
                     onComplete: 0,
@@ -957,27 +957,27 @@ extension VirtualMachine {
                 return .object(disposableHandle)
             }
             register("\(owner).subscribe(\(observerD))\(disposableD)") { vm, args in
-                let disposableHandle = try vm.subscribeObserver(args[0], observer: args[1], disposableClass: disposable, disposableD: disposableD)
+                let disposableHandle = try vm.subscribeObserver(args[safe: 0], observer: args[safe: 1], disposableClass: disposable, disposableD: disposableD)
                 return .object(disposableHandle)
             }
             register("\(owner).subscribeWith(\(observerD))\(observerD)") { vm, args in
-                _ = try vm.subscribeObserver(args[0], observer: args[1], disposableClass: disposable, disposableD: disposableD)
-                return .object(args[1])
+                _ = try vm.subscribeObserver(args[safe: 0], observer: args[safe: 1], disposableClass: disposable, disposableD: disposableD)
+                return .object(args[safe: 1])
             }
             register("\(owner).blockingSubscribe()V") { vm, args in
-                _ = try vm.rxStream(args[0]).producer(vm)
+                _ = try vm.rxStream(args[safe: 0]).producer(vm)
                 return .void
             }
             register("\(owner).blockingSubscribe(\(consumer))V") { vm, args in
                 let callback = vm.handle(args, 1)
-                for value in try vm.rxStream(args[0]).producer(vm) {
+                for value in try vm.rxStream(args[safe: 0]).producer(vm) {
                     _ = try vm.callLambda(callback, [.object(value)])
                 }
                 return .void
             }
             register("\(owner).blockingSubscribe(\(consumer)\(consumer))V") { vm, args in
                 do {
-                    let values = try vm.rxStream(args[0]).producer(vm)
+                    let values = try vm.rxStream(args[safe: 0]).producer(vm)
                     for value in values {
                         _ = try vm.callLambda(vm.handle(args, 1), [.object(value)])
                     }
@@ -989,25 +989,25 @@ extension VirtualMachine {
             }
             register("\(owner).blockingForEach(\(consumer))V") { vm, args in
                 let callback = vm.handle(args, 1)
-                for value in try vm.rxStream(args[0]).producer(vm) {
+                for value in try vm.rxStream(args[safe: 0]).producer(vm) {
                     _ = try vm.callLambda(callback, [.object(value)])
                 }
                 return .void
             }
             register("\(owner).blockingFirst()\(objectD)") { vm, args in
-                guard let first = try vm.rxStream(args[0]).producer(vm).first else {
+                guard let first = try vm.rxStream(args[safe: 0]).producer(vm).first else {
                     throw InterpreterError.javaException("NoSuchElementException: Sequence contains no elements")
                 }
                 return .object(first)
             }
             register("\(owner).blockingLast()\(objectD)") { vm, args in
-                guard let last = try vm.rxStream(args[0]).producer(vm).last else {
+                guard let last = try vm.rxStream(args[safe: 0]).producer(vm).last else {
                     throw InterpreterError.javaException("NoSuchElementException: Sequence contains no elements")
                 }
                 return .object(last)
             }
             register("\(owner).blockingIterable()Ljava/lang/Iterable;") { vm, args in
-                .object(vm.listHandle(try vm.rxStream(args[0]).producer(vm)))
+                .object(vm.listHandle(try vm.rxStream(args[safe: 0]).producer(vm)))
             }
         }
 
@@ -1032,8 +1032,8 @@ extension VirtualMachine {
             .object(vm.allocateForeign(single, NativeRxStream(completes: false) { _ in [] }))
         }
         register("\(single).zip(\(singleSourceD)\(singleSourceD)\(biFunction))\(sd)") { vm, args in
-            let left = try vm.rxStream(args[0])
-            let right = try vm.rxStream(args[1])
+            let left = try vm.rxStream(args[safe: 0])
+            let right = try vm.rxStream(args[safe: 1])
             let combine = vm.handle(args, 2)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 guard let a = try left.producer(vm).first, let b = try right.producer(vm).first else {
@@ -1054,7 +1054,7 @@ extension VirtualMachine {
             }
         }
         register("\(single).map(\(function))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 guard let value = try stream.producer(vm).first else { return [] }
@@ -1062,7 +1062,7 @@ extension VirtualMachine {
             }))
         }
         register("\(single).flatMap(\(function))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 var output: [UInt32] = []
@@ -1076,7 +1076,7 @@ extension VirtualMachine {
             }))
         }
         register("\(single).flatMapObservable(\(function))\(od)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(observable, NativeRxStream { vm in
                 var output: [UInt32] = []
@@ -1090,7 +1090,7 @@ extension VirtualMachine {
             }))
         }
         register("\(single).flatMapCompletable(\(function))\(cd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(completer, NativeRxStream { vm in
                 for value in try stream.producer(vm) {
@@ -1103,7 +1103,7 @@ extension VirtualMachine {
             }))
         }
         register("\(single).filter(\(predicate))\(md)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let predicateHandle = vm.handle(args, 1)
             return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                 guard let value = try stream.producer(vm).first else { return [] }
@@ -1112,16 +1112,16 @@ extension VirtualMachine {
             }))
         }
         register("\(single).toObservable()\(od)") { vm, args in
-            .object(vm.allocateForeign(observable, try vm.rxStream(args[0])))
+            .object(vm.allocateForeign(observable, try vm.rxStream(args[safe: 0])))
         }
         register("\(single).toFlowable()\(fd)") { vm, args in
-            .object(vm.allocateForeign(flowable, try vm.rxStream(args[0])))
+            .object(vm.allocateForeign(flowable, try vm.rxStream(args[safe: 0])))
         }
         register("\(single).toMaybe()\(md)") { vm, args in
-            .object(vm.allocateForeign(maybe, try vm.rxStream(args[0])))
+            .object(vm.allocateForeign(maybe, try vm.rxStream(args[safe: 0])))
         }
         register("\(single).toCompletable()\(cd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             return .object(vm.allocateForeign(completer, NativeRxStream { vm in
                 _ = try stream.producer(vm)
                 return []
@@ -1146,8 +1146,8 @@ extension VirtualMachine {
             .object(try catching(args, single, fallback: nil, mapper: nil, fallbackItem: vm.handle(args, 1)))
         }
         register("\(single).onErrorResumeNext(\(singleSourceD))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
-            let fallback = try vm.rxStream(args[1])
+            let stream = try vm.rxStream(args[safe: 0])
+            let fallback = try vm.rxStream(args[safe: 1])
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 do { return try stream.producer(vm) } catch { return try fallback.producer(vm) }
             }))
@@ -1162,7 +1162,7 @@ extension VirtualMachine {
             .object(vm.handle(args, 0))
         }
         register("\(single).cache()\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             var cached: [UInt32]?
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 if let cached { return cached }
@@ -1173,7 +1173,7 @@ extension VirtualMachine {
         }
         register("\(single).subscribe(\(consumer))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: vm.handle(args, 1),
                 onError: 0,
                 onComplete: 0,
@@ -1182,7 +1182,7 @@ extension VirtualMachine {
         }
         register("\(single).subscribe(\(consumer)\(consumer))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: vm.handle(args, 1),
                 onError: vm.handle(args, 2),
                 onComplete: 0,
@@ -1191,7 +1191,7 @@ extension VirtualMachine {
         }
         register("\(single).subscribe()\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: 0,
                 onError: 0,
                 onComplete: 0,
@@ -1199,18 +1199,18 @@ extension VirtualMachine {
             ))
         }
         register("\(single).blockingGet()\(objectD)") { vm, args in
-            guard let first = try vm.rxStream(args[0]).producer(vm).first else {
+            guard let first = try vm.rxStream(args[safe: 0]).producer(vm).first else {
                 throw InterpreterError.javaException("NoSuchElementException: Sequence contains no elements")
             }
             return .object(first)
         }
         register("\(single).blockingSubscribe()V") { vm, args in
-            _ = try vm.rxStream(args[0]).producer(vm)
+            _ = try vm.rxStream(args[safe: 0]).producer(vm)
             return .void
         }
         register("\(single).blockingSubscribe(\(consumer))V") { vm, args in
             let callback = vm.handle(args, 1)
-            for value in try vm.rxStream(args[0]).producer(vm) {
+            for value in try vm.rxStream(args[safe: 0]).producer(vm) {
                 _ = try vm.callLambda(callback, [.object(value)])
             }
             return .void
@@ -1240,23 +1240,23 @@ extension VirtualMachine {
             return .object(vm.allocateForeign(completer, NativeRxStream { _ in throw failure }))
         }
         register("\(completer).andThen(\(observableSourceD))\(od)") { vm, args in
-            let first = try vm.rxStream(args[0])
-            let second = try vm.rxStream(args[1])
+            let first = try vm.rxStream(args[safe: 0])
+            let second = try vm.rxStream(args[safe: 1])
             return .object(vm.allocateForeign(observable, NativeRxStream { vm in
                 _ = try first.producer(vm)
                 return try second.producer(vm)
             }))
         }
         register("\(completer).andThen(\(singleSourceD))\(sd)") { vm, args in
-            let first = try vm.rxStream(args[0])
-            let second = try vm.rxStream(args[1])
+            let first = try vm.rxStream(args[safe: 0])
+            let second = try vm.rxStream(args[safe: 1])
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 _ = try first.producer(vm)
                 return try second.producer(vm)
             }))
         }
         register("\(completer).doOnComplete(\(action))\(cd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let callback = vm.handle(args, 1)
             return .object(vm.allocateForeign(completer, NativeRxStream { vm in
                 _ = try stream.producer(vm)
@@ -1271,14 +1271,14 @@ extension VirtualMachine {
             .object(try afterTerminal(args, completer, callback: vm.handle(args, 1)))
         }
         register("\(completer).toObservable()\(od)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             return .object(vm.allocateForeign(observable, NativeRxStream { vm in
                 _ = try stream.producer(vm)
                 return []
             }))
         }
         register("\(completer).toSingleDefault(\(objectD))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let value = vm.handle(args, 1)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 _ = try stream.producer(vm)
@@ -1287,7 +1287,7 @@ extension VirtualMachine {
         }
         register("\(completer).subscribe()\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: 0,
                 onError: 0,
                 onComplete: 0,
@@ -1296,7 +1296,7 @@ extension VirtualMachine {
         }
         register("\(completer).subscribe(\(action))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: 0,
                 onError: 0,
                 onComplete: vm.handle(args, 1),
@@ -1305,7 +1305,7 @@ extension VirtualMachine {
         }
         register("\(completer).subscribe(\(action)\(consumer))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: 0,
                 onError: vm.handle(args, 2),
                 onComplete: vm.handle(args, 1),
@@ -1313,11 +1313,11 @@ extension VirtualMachine {
             ))
         }
         register("\(completer).blockingAwait()V") { vm, args in
-            _ = try vm.rxStream(args[0]).producer(vm)
+            _ = try vm.rxStream(args[safe: 0]).producer(vm)
             return .void
         }
         register("\(completer).blockingGet()V") { vm, args in
-            _ = try vm.rxStream(args[0]).producer(vm)
+            _ = try vm.rxStream(args[safe: 0]).producer(vm)
             return .void
         }
 
@@ -1349,7 +1349,7 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).map(\(function))\(md)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                 guard let value = try stream.producer(vm).first else { return [] }
@@ -1357,7 +1357,7 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).flatMapSingle(\(function))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 guard let value = try stream.producer(vm).first else { return [] }
@@ -1366,7 +1366,7 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).flatMap(\(function))\(md)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let transform = vm.handle(args, 1)
             return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                 var output: [UInt32] = []
@@ -1383,7 +1383,7 @@ extension VirtualMachine {
             .object(try filterStream(args, maybe, keep: true))
         }
         register("\(maybe).defaultIfEmpty(\(objectD))\(md)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let fallback = vm.handle(args, 1)
             return .object(vm.allocateForeign(maybe, NativeRxStream { vm in
                 let values = try stream.producer(vm)
@@ -1391,7 +1391,7 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).toSingle()\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 let values = try stream.producer(vm)
                 guard !values.isEmpty else {
@@ -1401,7 +1401,7 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).toSingle(\(objectD))\(sd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             let fallback = vm.handle(args, 1)
             return .object(vm.allocateForeign(single, NativeRxStream { vm in
                 let values = try stream.producer(vm)
@@ -1409,10 +1409,10 @@ extension VirtualMachine {
             }))
         }
         register("\(maybe).toObservable()\(od)") { vm, args in
-            .object(vm.allocateForeign(observable, try vm.rxStream(args[0])))
+            .object(vm.allocateForeign(observable, try vm.rxStream(args[safe: 0])))
         }
         register("\(maybe).toCompletable()\(cd)") { vm, args in
-            let stream = try vm.rxStream(args[0])
+            let stream = try vm.rxStream(args[safe: 0])
             return .object(vm.allocateForeign(completer, NativeRxStream { vm in
                 _ = try stream.producer(vm)
                 return []
@@ -1435,7 +1435,7 @@ extension VirtualMachine {
         }
         register("\(maybe).subscribe(\(consumer))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: vm.handle(args, 1),
                 onError: 0,
                 onComplete: 0,
@@ -1444,7 +1444,7 @@ extension VirtualMachine {
         }
         register("\(maybe).subscribe(\(consumer)\(consumer))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: vm.handle(args, 1),
                 onError: vm.handle(args, 2),
                 onComplete: 0,
@@ -1453,7 +1453,7 @@ extension VirtualMachine {
         }
         register("\(maybe).subscribe(\(consumer)\(consumer)\(action))\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: vm.handle(args, 1),
                 onError: vm.handle(args, 2),
                 onComplete: vm.handle(args, 3),
@@ -1462,7 +1462,7 @@ extension VirtualMachine {
         }
         register("\(maybe).subscribe()\(disposableD)") { vm, args in
             .object(try vm.rxSubscribe(
-                args[0],
+                args[safe: 0],
                 onNext: 0,
                 onError: 0,
                 onComplete: 0,
@@ -1470,7 +1470,7 @@ extension VirtualMachine {
             ))
         }
         register("\(maybe).blockingGet()\(objectD)") { vm, args in
-            .object(try vm.rxStream(args[0]).producer(vm).first ?? 0)
+            .object(try vm.rxStream(args[safe: 0]).producer(vm).first ?? 0)
         }
 
         // MARK: Emitters
@@ -1770,7 +1770,7 @@ extension VirtualMachine {
             let ownerD = descriptor(owner)
             register("\(owner).subscribe(\(consumer))\(disposableD)") { vm, args in
                 .object(try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: 0,
                     onComplete: 0,
@@ -1779,7 +1779,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe(\(consumer)\(consumer))\(disposableD)") { vm, args in
                 .object(try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: vm.handle(args, 2),
                     onComplete: 0,
@@ -1788,7 +1788,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe(\(consumer)\(consumer)\(action))\(disposableD)") { vm, args in
                 .object(try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: vm.handle(args, 1),
                     onError: vm.handle(args, 2),
                     onComplete: vm.handle(args, 3),
@@ -1797,7 +1797,7 @@ extension VirtualMachine {
             }
             register("\(owner).subscribe()\(disposableD)") { vm, args in
                 .object(try vm.rxSubscribe(
-                    args[0],
+                    args[safe: 0],
                     onNext: 0,
                     onError: 0,
                     onComplete: 0,
@@ -1858,5 +1858,14 @@ extension VirtualMachine {
             }
         }
         return disposableHandle
+    }
+}
+
+
+
+private extension Array where Element == UInt32 {
+    /// The argument at a position, or 0 when a call hands fewer values than its signature says.
+    subscript(safe index: Int) -> UInt32 {
+        indices.contains(index) ? self[index] : 0
     }
 }

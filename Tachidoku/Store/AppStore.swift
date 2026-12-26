@@ -170,6 +170,7 @@ final class AppStore {
             updates = state.updates ?? [:]
             lastUpdateCheck = state.lastUpdateCheck
             history = state.history ?? []
+            sanitizeHistory()
             recentSearches = state.recentSearches ?? []
             lastBackup = state.lastBackup
             categories = state.categories ?? []
@@ -1440,6 +1441,20 @@ final class AppStore {
         save()
     }
 
+    /// Keeps the history to one entry per chapter, newest first, and within its limit: a state
+    /// or backup file written by an older build can carry duplicates, which would break lists
+    /// that identify rows by chapter.
+    private func sanitizeHistory() {
+        var seen = Set<String>()
+        var cleaned: [HistoryEntry] = []
+        for entry in history.sorted(by: { $0.date > $1.date }) {
+            guard seen.insert(entry.id).inserted else { continue }
+            cleaned.append(entry)
+            if cleaned.count >= Self.historyLimit { break }
+        }
+        history = cleaned
+    }
+
     // MARK: - Recent searches
 
     /// The last searches made in Browse, newest first, offered when a search field is tapped.
@@ -1897,6 +1912,7 @@ final class AppStore {
         readChapters = backup.readChapters
         settings = backup.settings
         history = backup.history
+        sanitizeHistory()
         categories = backup.categories
         readingTime.restore(backup.readingTime ?? [:])
         trackerLinks = backup.trackerLinks ?? [:]

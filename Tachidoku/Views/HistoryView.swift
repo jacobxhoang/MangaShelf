@@ -103,17 +103,17 @@ struct HistoryView: View {
         List {
             ForEach(sections) { section in
                 Section {
-                    ForEach(section.entries) { entry in
+                    ForEach(section.entries) { row in
                         Button {
-                            reading = HistoryReading(manga: entry.manga, chapter: entry.chapter)
+                            reading = HistoryReading(manga: row.entry.manga, chapter: row.entry.chapter)
                         } label: {
-                            row(entry)
+                            rowView(row)
                         }
                         .buttonStyle(PressedButtonStyle())
                         .listRowSeparator(.hidden, edges: .top)
                         .swipeActions(edge: .trailing) {
                             Button {
-                                entryToDelete = entry
+                                entryToDelete = row.entry
                                 showsDeleteDialog = true
                             } label: {
                                 Label("Delete", systemImage: "trash")
@@ -133,7 +133,8 @@ struct HistoryView: View {
         .environment(\.defaultMinListRowHeight, 1)
     }
 
-    private func row(_ entry: HistoryEntry) -> some View {
+    private func rowView(_ row: HistoryRow) -> some View {
+        let entry = row.entry
         let isAnime = store.source(id: entry.manga.sourceID)?.kind == .anime
         let detail = subtitle(entry, isAnime: isAnime)
 
@@ -156,6 +157,14 @@ struct HistoryView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+
+                if row.additionalCount > 0 {
+                    Text("+\(row.additionalCount) more")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                }
             }
 
             Spacer(minLength: 0)
@@ -163,7 +172,14 @@ struct HistoryView: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.manga.title), \(detail)")
+        .accessibilityLabel(accessibilityLabel(entry: entry, detail: detail, row: row))
+    }
+
+    private func accessibilityLabel(entry: HistoryEntry, detail: String, row: HistoryRow) -> String {
+        if row.additionalCount > 0 {
+            return "\(entry.manga.title), \(detail), +\(row.additionalCount) more"
+        }
+        return "\(entry.manga.title), \(detail)"
     }
 
     private func subtitle(_ entry: HistoryEntry, isAnime: Bool) -> String {
@@ -193,6 +209,8 @@ struct HistoryView: View {
     }
 
     /// The history entries the search leaves, grouped by the day they were read, newest first.
+    /// Like Aidoku, each title shows only its most recent chapter for the day, with a count of
+    /// the other chapters read that day.
     private var sections: [HistorySection] {
         let calendar = Calendar.current
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -200,7 +218,6 @@ struct HistoryView: View {
             ? store.history
             : store.history.filter { entry in
                 entry.manga.title.localizedCaseInsensitiveContains(trimmed)
-                    || entry.chapter.name.localizedCaseInsensitiveContains(trimmed)
             }
 
         var grouped: [Date: [HistoryEntry]] = [:]
@@ -210,13 +227,42 @@ struct HistoryView: View {
         }
         return grouped.keys
             .sorted(by: >)
-            .map { HistorySection(day: $0, entries: grouped[$0] ?? []) }
+            .map { day in
+                HistorySection(day: day, entries: rows(for: grouped[day] ?? []))
+            }
     }
+
+    private func rows(for entries: [HistoryEntry]) -> [HistoryRow] {
+        let sorted = entries.sorted { $0.date > $1.date }
+        var counts: [String: Int] = [:]
+        var rows: [HistoryRow] = []
+        for entry in sorted {
+            let mangaID = entry.manga.id
+            if counts[mangaID] != nil {
+                counts[mangaID, default: 0] += 1
+                continue
+            }
+            counts[mangaID] = 0
+            rows.append(HistoryRow(entry: entry, additionalCount: 0))
+        }
+        for index in rows.indices {
+            let extra = counts[rows[index].entry.manga.id] ?? 0
+            rows[index] = HistoryRow(entry: rows[index].entry, additionalCount: extra)
+        }
+        return rows
+    }
+}
+
+private struct HistoryRow: Identifiable {
+    let entry: HistoryEntry
+    let additionalCount: Int
+
+    var id: String { entry.id }
 }
 
 private struct HistorySection: Identifiable {
     let day: Date
-    let entries: [HistoryEntry]
+    let entries: [HistoryRow]
 
     var id: Date { day }
 }

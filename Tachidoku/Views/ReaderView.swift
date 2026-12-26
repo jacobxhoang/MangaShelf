@@ -703,48 +703,20 @@ struct ReaderView: View {
             .padding(.horizontal, 14)
             .padding(.top, 6)
 
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    if incognito {
-                        Image(systemName: "theatermasks.fill")
-                    }
-                    Image(systemName: mode.symbol)
-                    Text(mode.title)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if store.settings.showPageNumber {
-                    Text("\(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                }
-
-                Spacer(minLength: 4)
-
-                Text(pagesLeftLabel)
+            if store.settings.showPageNumber {
+                Text("\(pages.isEmpty ? 0 : currentIndex + 1) of \(pages.count)")
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 10)
         }
         .frame(maxWidth: 600)
         .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 8)
-    }
-
-    var pagesLeftLabel: String {
-        let left = max(pages.count - (currentIndex + 1), 0)
-        guard left > 0 else { return "" }
-        return left == 1 ? "1 page left" : "\(left) pages left"
     }
 
     var pageBinding: Binding<Double> {
